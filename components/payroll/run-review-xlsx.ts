@@ -183,11 +183,13 @@ export async function generateRunReviewWorkbook(review: RunReview): Promise<Blob
 
   sum.addRow([]);
   sum.addRow(["Signed off"]).font = { bold: true, size: 11 };
+  // Two hands, not four — and Checked by with no post named beside it, so
+  // whoever checks writes their own name and date. The approvals that
+  // release the money are taken on the vouchers, not here. Same block as the
+  // printed sheet, deliberately.
   for (const [role, who] of [
     ["Prepared by", "Finance"],
-    ["Checked by", "Finance Executive"],
-    ["Reviewed by", "General Manager"],
-    ["Approved by", "Treasurer / Bishop"],
+    ["Checked by", ""],
   ]) {
     const r = sum.addRow([role, "", who]);
     r.getCell(2).border = { bottom: { style: "thin" } };

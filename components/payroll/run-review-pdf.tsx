@@ -68,8 +68,11 @@ const s = StyleSheet.create({
   sumAmt: { fontSize: 9, fontFamily: "Helvetica-Bold", marginTop: 1 },
   sumSub: { fontSize: 5.5, color: SUB, marginTop: 1 },
 
-  signWrap: { marginTop: 16, flexDirection: "row", gap: 18 },
-  signCol: { flex: 1 },
+  signWrap: { marginTop: 16, flexDirection: "row", gap: 24 },
+  // A fixed width, not flex: with two blocks left to share the page each
+  // rule would run half a landscape sheet, which reads as a ruled form
+  // rather than a place to sign.
+  signCol: { width: 200 },
   signLine: { borderBottomWidth: 0.75, borderColor: "#57534e", height: 26 },
   signRole: { fontSize: 6.5, fontFamily: "Helvetica-Bold", marginTop: 3 },
   signHint: { fontSize: 5.5, color: SUB, marginTop: 1 },
@@ -291,19 +294,26 @@ export function RunReviewPDF({ review, church = "LUTHERAN CHURCH IN MALAYSIA" }:
           </View>
         </View>
 
+        {/* Two hands, not four. This sheet is the check itself — the point
+            at which somebody who did not key the run satisfies themselves it
+            is right. The approvals that release the money happen on the
+            vouchers afterwards, and printing them here invited a signature
+            against a draft.
+
+            Checked by carries no role underneath. Whoever checks writes
+            their own name and date, which is the whole value of the line:
+            a hint naming the post in advance says who was expected to check
+            rather than who did. */}
         <View style={s.signWrap} wrap={false}>
-          {[
-            ["Prepared by", "Finance"],
-            ["Checked by", "Finance Executive"],
-            ["Reviewed by", "General Manager"],
-            ["Approved by", "Treasurer / Bishop"],
-          ].map(([role, who]) => (
-            <View key={role} style={s.signCol}>
-              <View style={s.signLine} />
-              <Text style={s.signRole}>{role}</Text>
-              <Text style={s.signHint}>{who} · name, signature, date</Text>
-            </View>
-          ))}
+          <View style={s.signCol}>
+            <View style={s.signLine} />
+            <Text style={s.signRole}>Prepared by</Text>
+            <Text style={s.signHint}>Finance · name, signature, date</Text>
+          </View>
+          <View style={s.signCol}>
+            <View style={s.signLine} />
+            <Text style={s.signRole}>Checked by</Text>
+          </View>
         </View>
 
         <View style={s.foot} fixed>
