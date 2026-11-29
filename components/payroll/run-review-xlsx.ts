@@ -11,7 +11,7 @@
 // and the sign-off, so the person who prints only the first page still gets
 // something that says what it is and whether it adds up.
 
-import { costParts, deductionParts, colKey, type RunReview } from "@/lib/payroll/run-review";
+import { costParts, deductionParts, standingOf, colKey, type RunReview } from "@/lib/payroll/run-review";
 
 const MONEY = "#,##0.00";
 const INK = "FF1C1917";
@@ -24,7 +24,8 @@ export async function generateRunReviewWorkbook(review: RunReview): Promise<Blob
   wb.creator = "Lutheran Church in Malaysia";
   wb.created = review.generatedAt;
 
-  const draft = review.status.toUpperCase() !== "FINALIZED";
+  const standing = standingOf(review.status);
+  const draft = !standing.finalized;
 
   // ── The figures ─────────────────────────────────────────────────────
   const ws = wb.addWorksheet("Run", {
@@ -69,7 +70,7 @@ export async function generateRunReviewWorkbook(review: RunReview): Promise<Blob
 
   const sub = ws.addRow([
     `Lutheran Church in Malaysia · ${review.rows.length} employees · `
-    + `${draft ? "DRAFT — for review, nothing is paid yet" : "FINALIZED"} · `
+    + `${standing.stamp} · `
     + `prepared ${review.generatedAt.toLocaleString("en-MY")}`,
   ]);
   sub.font = { size: 10, color: { argb: draft ? "FFB45309" : GREY }, bold: draft };
@@ -148,7 +149,8 @@ export async function generateRunReviewWorkbook(review: RunReview): Promise<Blob
 
   const sTitle = sum.addRow([`Payroll Run — ${review.periodLabel}`]);
   sTitle.font = { bold: true, size: 14 };
-  const sStatus = sum.addRow([draft ? "DRAFT — for review" : "FINALIZED"]);
+  const sStatus = sum.addRow([standing.stamp]);
+  sum.addRow([standing.note]).font = { size: 9, color: { argb: GREY } };
   sStatus.font = { bold: true, size: 11, color: { argb: draft ? "FFB45309" : "FF15803D" } };
   sum.addRow([`Prepared ${review.generatedAt.toLocaleString("en-MY")}`])
      .font = { size: 9, color: { argb: GREY } };

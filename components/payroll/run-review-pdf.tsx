@@ -19,7 +19,7 @@
 
 import { Document, Page, Text, View, StyleSheet } from "@react-pdf/renderer";
 import type { Style } from "@react-pdf/types";
-import { colKey, costParts, deductionParts, type RunReview, type RunReviewColumn } from "@/lib/payroll/run-review";
+import { colKey, costParts, deductionParts, standingOf, type RunReview, type RunReviewColumn } from "@/lib/payroll/run-review";
 
 const n = (v: number) =>
   Number(v).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -77,8 +77,13 @@ const s = StyleSheet.create({
   signRole: { fontSize: 6.5, fontFamily: "Helvetica-Bold", marginTop: 3 },
   signHint: { fontSize: 5.5, color: SUB, marginTop: 1 },
 
+  // The note takes the room that is left and wraps; the page number keeps
+  // its own. Laid out by space-between alone, a long note ran off the right
+  // edge of the sheet rather than on to a second line.
   foot: { position: "absolute", bottom: 14, left: 24, right: 24, flexDirection: "row",
           justifyContent: "space-between", fontSize: 5.5, color: SUB },
+  footNote: { flex: 1, paddingRight: 12 },
+  footPage: { flexShrink: 0 },
 });
 
 interface Col { key: string; head: string; width: number; align?: "right" }
@@ -201,7 +206,8 @@ export function RunReviewPDF({ review, church = "LUTHERAN CHURCH IN MALAYSIA" }:
     </View>
   );
 
-  const draft = review.status.toUpperCase() !== "FINALIZED";
+  const standing = standingOf(review.status);
+  const draft = !standing.finalized;
 
   return (
     <Document title={`Payroll Run — ${review.periodLabel}`} author={church}>
@@ -219,7 +225,7 @@ export function RunReviewPDF({ review, church = "LUTHERAN CHURCH IN MALAYSIA" }:
           </View>
           <Text style={[s.stamp, { color: draft ? "#b45309" : "#15803d",
                                    borderColor: draft ? "#b45309" : "#15803d" }]}>
-            {draft ? "DRAFT — FOR REVIEW" : "FINALIZED"}
+            {standing.stamp}
           </Text>
         </View>
 
@@ -262,8 +268,14 @@ export function RunReviewPDF({ review, church = "LUTHERAN CHURCH IN MALAYSIA" }:
         )}
 
         {/* What the run costs, as against what is paid out. The difference is
-            the employer's own contributions, which never reach a payslip. */}
-        <View style={s.sumBox} wrap={false}>
+            the employer's own contributions, which never reach a payslip.
+
+            The cards and the signatures travel as one block. Left to break
+            between them, a run whose rows ended high on the last page kept
+            the cards and sent the signatures over alone, on to a sheet that
+            held a column header, two rules and nothing else. */}
+        <View wrap={false}>
+          <View style={s.sumBox}>
           <View style={s.sumCard}>
             <Text style={s.sumLbl}>Gross wages</Text>
             <Text style={s.sumAmt}>RM {n(totals.gross)}</Text>
@@ -304,7 +316,7 @@ export function RunReviewPDF({ review, church = "LUTHERAN CHURCH IN MALAYSIA" }:
             their own name and date, which is the whole value of the line:
             a hint naming the post in advance says who was expected to check
             rather than who did. */}
-        <View style={s.signWrap} wrap={false}>
+        <View style={s.signWrap}>
           <View style={s.signCol}>
             <View style={s.signLine} />
             <Text style={s.signRole}>Prepared by</Text>
@@ -315,14 +327,12 @@ export function RunReviewPDF({ review, church = "LUTHERAN CHURCH IN MALAYSIA" }:
             <Text style={s.signRole}>Checked by</Text>
           </View>
         </View>
+        </View>
 
         <View style={s.foot} fixed>
-          <Text>
-            {draft
-              ? "Draft — figures may still change. Nothing is paid until the run is finalised and the vouchers approved."
-              : "Finalised. These are the figures the payslips and vouchers were produced from."}
-          </Text>
-          <Text render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`} />
+          <Text style={s.footNote}>{standing.note}</Text>
+          <Text style={s.footPage}
+                render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`} />
         </View>
       </Page>
     </Document>

@@ -16,6 +16,7 @@ import { logPayrollAudit } from "@/lib/payroll/audit";
 import { dueFromBalance } from "@/lib/payroll/loan";
 import { ptptnDue, type PtptnDirection, type PtptnDeduction } from "@/lib/payroll/ptptn";
 import { inForceByPerson } from "@/lib/payroll/salary-in-force";
+import { pcbForMonth } from "@/lib/payroll/pcb";
 
 /**
  * A handful of names in a warning, without becoming a wall of them: three, then
@@ -72,6 +73,8 @@ export default function PayrollRunDetailPage() {
   const [lines, setLines] = useState<PayrollLine[]>([]);
   const [vouchers, setVouchers] = useState<PayrollVoucher[]>([]);
   const [pcb, setPcb] = useState<Record<string, number>>({});
+  /** PCB keyed on the yearly sheet for this month, per employee — migration 283. */
+  const [keyedPcb, setKeyedPcb] = useState<Record<string, number>>({});
   const [empCustomItems, setEmpCustomItems] = useState<Record<string, CustomPayrollItem[]>>({});
   // Corrections landing in this run's month, per employee.
   const [empAdjustments, setEmpAdjustments] = useState<Record<string, PayrollAdjustmentSnapshot[]>>({});
@@ -200,6 +203,23 @@ export default function PayrollRunDetailPage() {
     }
     setEmpAdjustments(adjByEmp);
 
+    // What Finance keyed for this month on the yearly sheet. The run used to
+    // ignore it and seed every box from the standing monthly figure, which
+    // got two things wrong at once: a projection typed on the sheet never
+    // reached the run that pays it, and a 13TH MONTH was seeded with the
+    // ordinary monthly PCB — the one thing lib/payroll/pcb.ts says never to
+    // do, since a bonus is taxed on its own footing and is not the monthly
+    // deduction repeated.
+    const { data: keyedPcbRows } = await supabase
+      .from("payroll_sheet_pcb")
+      .select("employee_id, amount")
+      .eq("year", runRow.year).eq("month", runRow.month);
+    const keyedBy: Record<string, number> = {};
+    for (const k of (keyedPcbRows as { employee_id: string; amount: number }[]) ?? []) {
+      keyedBy[k.employee_id] = Number(k.amount);
+    }
+    setKeyedPcb(keyedBy);
+
     const { data: unpaidRows } = await supabase
       .from("payroll_unpaid_leave")
       .select("employee_id, days")
@@ -223,26 +243,34 @@ export default function PayrollRunDetailPage() {
   useEffect(() => { loadUser(); load(); }, [load]);
 
   /**
-   * Start each PCB box at the employee's standing figure.
+   * Start each PCB box where the yearly sheet says this month stands.
+   *
+   * pcbForMonth is the shared rule: a figure keyed for the month wins over
+   * the standing monthly figure, and for a 13th month the standing figure is
+   * not used at all. Seeding straight from fixed_pcb, as this did, meant the
+   * run disagreed with the sheet about the same month and taxed a bonus at
+   * the monthly rate.
+   *
+   * No run is passed for the paid figure: a draft has withheld nothing, and
+   * a finalised run does not use these boxes.
    *
    * Only fills a box that is still untouched, so a figure typed for this run
    * is never overwritten by a later load, and a keyed run does not revert on
    * a refresh.
    */
   useEffect(() => {
-    if (!employees.length) return;
+    if (!employees.length || !run) return;
     setPcb(prev => {
       const next = { ...prev };
       let changed = false;
       for (const e of employees) {
-        if (next[e.id] === undefined && e.fixed_pcb != null) {
-          next[e.id] = Number(e.fixed_pcb);
-          changed = true;
-        }
+        if (next[e.id] !== undefined) continue;
+        const seed = pcbForMonth(run.month, null, keyedPcb[e.id], e.fixed_pcb).amount;
+        if (seed > 0) { next[e.id] = seed; changed = true; }
       }
       return changed ? next : prev;
     });
-  }, [employees]);
+  }, [employees, keyedPcb, run]);
 
 
   if (loading) return <div className="max-w-5xl mx-auto px-4 py-16 text-center text-stone-400 text-sm">Loading…</div>;

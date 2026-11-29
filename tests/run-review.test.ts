@@ -6,7 +6,7 @@
 // trusted again.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildRunReview, colKey, costParts, deductionParts, type RunReviewInput } from "@/lib/payroll/run-review";
+import { buildRunReview, colKey, costParts, deductionParts, standingOf, type RunReviewInput } from "@/lib/payroll/run-review";
 
 const meta = { periodLabel: "December 2026", status: "DRAFT" };
 
@@ -233,4 +233,28 @@ test("a column says whether its figure is already inside the gross", () => {
   assert.equal(col("Salary difference").inGross, true);
   assert.equal(col("COLA").inGross, false);
   assert.equal(r.rows[0].allowances, 450, "and only the outside one is paid on top");
+});
+
+test("a projection is not a draft, and says so", () => {
+  // A draft exists and can be finalised. A projection has no run behind it —
+  // it is what a month would come to if somebody opened one, which is the
+  // sheet a 13th month is decided on before it is created. Under a DRAFT
+  // stamp it would invite a signature against a run that does not exist.
+  const p = standingOf("PROJECTED");
+  assert.equal(p.finalized, false);
+  assert.match(p.stamp, /NO RUN YET/);
+  assert.match(p.note, /No run has been opened/);
+
+  const d = standingOf("DRAFT");
+  assert.equal(d.finalized, false);
+  assert.equal(d.stamp, "DRAFT — FOR REVIEW");
+  assert.notEqual(d.stamp, p.stamp, "the two must not read the same");
+
+  const f = standingOf("FINALIZED");
+  assert.equal(f.finalized, true);
+  assert.equal(f.stamp, "FINALIZED");
+
+  // Anything unrecognised is treated as unfinalised, never as paid.
+  assert.equal(standingOf("").finalized, false);
+  assert.equal(standingOf("whatever").finalized, false);
 });

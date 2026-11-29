@@ -120,6 +120,42 @@ export const colKey = (c: RunReviewColumn) => `${c.label}|${c.type}`;
  *
  * and this says it in the words of whichever of those parts exist.
  */
+/**
+ * What the page says it is, and what a signature on it would mean.
+ *
+ * Three states, and the difference between them is not cosmetic. A finalised
+ * run has paid; a draft exists and can be finalised; a PROJECTION has no run
+ * behind it at all — it is what a month would come to if somebody opened one,
+ * which is the sheet a 13th month is decided on before it is created. Printing
+ * a projection under a DRAFT stamp would invite a signature against a run that
+ * does not exist.
+ *
+ * Here rather than in either export, so the paper and the workbook cannot
+ * describe the same sheet's standing differently.
+ */
+export function standingOf(status: string): {
+  finalized: boolean; stamp: string; note: string;
+} {
+  const s = status.toUpperCase();
+  if (s === "FINALIZED") {
+    return {
+      finalized: true, stamp: "FINALIZED",
+      note: "Finalised. These are the figures the payslips and vouchers were produced from.",
+    };
+  }
+  if (s === "PROJECTED") {
+    return {
+      finalized: false, stamp: "PROJECTED — NO RUN YET",
+      note: "Projected. No run has been opened for this month — these are the figures one would produce today.",
+    };
+  }
+  return {
+    finalized: false, stamp: "DRAFT — FOR REVIEW",
+    note: "Draft — figures may still change. Nothing is paid until the run is finalised "
+      + "and the vouchers approved.",
+  };
+}
+
 export function costParts(review: RunReview): string {
   const t = review.totals;
   let out = "Gross wages plus the employer's EPF, SOCSO and EIS";

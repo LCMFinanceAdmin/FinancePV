@@ -43,6 +43,7 @@ import { thirteenthMonthFor } from "../lib/payroll/thirteenth-month.ts";
 import { dueFromBalance } from "../lib/payroll/loan.ts";
 import { ptptnDue, type PtptnDirection, type PtptnDeduction } from "../lib/payroll/ptptn.ts";
 import { inForceByPerson } from "../lib/payroll/salary-in-force.ts";
+import { pcbForMonth } from "../lib/payroll/pcb.ts";
 import type {
   PayrollEmployee, PayrollSalary, EmployeeLoan, PayrollRun, CustomPayrollItem,
   PayrollEmployeeCustomItem, PayrollAdjustmentSnapshot,
@@ -69,10 +70,22 @@ const SQL = `
 with r as (select * from payroll_runs where year = ${year} and month = ${month} limit 1)
 select json_build_object(
   'run',        (select to_jsonb(r) from r),
-  'employer',   (select to_jsonb(e) from payroll_employers e, r where e.id = r.employer_id),
+  -- The run's employer, or — projecting a month nobody has opened yet — the
+  -- one the year's other runs were for, else the only active employer.
+  'employer',   coalesce(
+                  (select to_jsonb(e) from payroll_employers e, r where e.id = r.employer_id),
+                  (select to_jsonb(e) from payroll_employers e where e.id =
+                     (select employer_id from payroll_runs where year = ${year}
+                      order by month desc limit 1)),
+                  (select to_jsonb(e) from payroll_employers e where e.active
+                   order by e.code limit 1)),
   'rates',      (select to_jsonb(t) from payroll_statutory_rates t, r where t.year = r.year limit 1),
   'bands',      coalesce((select json_agg(to_jsonb(t) order by t.wage_from) from payroll_contribution_bands t, r where t.year = r.year), '[]'::json),
-  'employees',  coalesce((select json_agg(to_jsonb(t) order by t.full_name) from payroll_employees t, r where t.employer_id = r.employer_id), '[]'::json),
+  'employees',  coalesce((select json_agg(to_jsonb(t) order by t.full_name) from payroll_employees t
+                  where t.employer_id = coalesce(
+                    (select employer_id from r),
+                    (select employer_id from payroll_runs where year = ${year} order by month desc limit 1),
+                    (select id from payroll_employers where active order by code limit 1))), '[]'::json),
   'salaries',   coalesce((select json_agg(to_jsonb(t) order by t.effective_from desc) from payroll_salary t), '[]'::json),
   'loans',      coalesce((select json_agg(to_jsonb(t)) from employee_loans t where t.status = 'ACTIVE'), '[]'::json),
   'repayments', coalesce((select json_agg(json_build_object('loan_id', t.loan_id, 'amount', t.amount, 'payroll_run_id', t.payroll_run_id)) from loan_repayments t), '[]'::json),
@@ -81,7 +94,8 @@ select json_build_object(
   'custom',     coalesce((select json_agg(to_jsonb(t)) from payroll_employee_custom_items t), '[]'::json),
   'adjustments',coalesce((select json_agg(json_build_object('employee_id', t.employee_id, 'category', t.category, 'amount', t.amount, 'reason', t.reason)) from payroll_adjustments t, r where t.year = r.year and t.month = r.month), '[]'::json),
   'unpaid',     coalesce((select json_agg(json_build_object('employee_id', t.employee_id, 'days', t.days)) from payroll_unpaid_leave t, r where t.year = r.year and t.month = r.month), '[]'::json),
-  'lines',      coalesce((select json_agg(to_jsonb(t) order by t.employee_name) from payroll_lines t, r where t.run_id = r.id), '[]'::json)
+  'lines',      coalesce((select json_agg(to_jsonb(t) order by t.employee_name) from payroll_lines t, r where t.run_id = r.id), '[]'::json),
+  'keyed_pcb',  coalesce((select json_agg(json_build_object('employee_id', t.employee_id, 'amount', t.amount)) from payroll_sheet_pcb t where t.year = ${year} and t.month = ${month}), '[]'::json)
 ) as payload;
 `;
 
@@ -101,6 +115,7 @@ interface Payload {
   unpaid: { employee_id: string; days: number }[];
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   lines: any[];
+  keyed_pcb: { employee_id: string; amount: number }[];
 }
 
 function fetchPayload(): Payload {
@@ -122,11 +137,19 @@ function fetchPayload(): Payload {
 }
 
 const d = fetchPayload();
-if (!d.run) {
-  console.error(`There is no ${MONTH_LABELS[month]} ${year} run.`);
+// A month nobody has opened a run for is still worth seeing: a 13th month is
+// decided on before it is created, and this is the sheet that decision wants.
+// It is computed exactly as a draft would be, and labelled so nobody mistakes
+// it for one.
+const projected = !d.run;
+const run: PayrollRun = d.run ?? {
+  id: "", year, month, status: "DRAFT",
+  employer_id: d.employer?.id ?? "",
+} as PayrollRun;
+if (projected && !run.employer_id) {
+  console.error(`There is no ${MONTH_LABELS[month]} ${year} run and no employer to project one for.`);
   process.exit(1);
 }
-const run = d.run;
 const is13th = run.month === 13;
 const ageMonth = is13th ? 12 : run.month;
 const isDraft = run.status === "DRAFT";
@@ -143,6 +166,8 @@ const adjByEmp: Record<string, PayrollAdjustmentSnapshot[]> = {};
 for (const a of d.adjustments) {
   (adjByEmp[a.employee_id] ??= []).push({ category: a.category, amount: Number(a.amount), reason: a.reason });
 }
+const keyedPcbByEmp: Record<string, number> = {};
+for (const k of d.keyed_pcb) keyedPcbByEmp[k.employee_id] = Number(k.amount);
 const unpaidDaysByEmp: Record<string, number> = {};
 for (const u of d.unpaid) unpaidDaysByEmp[u.employee_id] = Number(u.days) || 0;
 const customByEmp: Record<string, CustomPayrollItem[]> = {};
@@ -176,11 +201,12 @@ const computed: { emp: PayrollEmployee; line: CalcLine }[] = d.employees
       isOrangAsli: e.is_orang_asli, voluntaryEpf: Number(e.epf_voluntary_ee_amount) || 0,
       skbbkOptedOut: e.skbbk_opted_out, epfOver60Contributing: e.epf_over60_contributing,
       isForeigner: e.is_foreigner, epfForeignerElected: e.epf_foreigner_elected,
-      // The page seeds each PCB box from the employee's standing figure, and
-      // this is that seed. A figure typed into a box during the session has
-      // nowhere to live yet for a month that is not the 13th, so a run keyed
-      // by hand will differ from this by exactly what was typed.
-      manualPcb: Number(e.fixed_pcb) || 0,
+      // The seed the page starts each PCB box at: a figure keyed for this
+      // month on the yearly sheet, else the standing monthly figure, and for
+      // a 13th month never the standing figure — pcbForMonth decides, and
+      // both read it. A box typed over during the session and not saved to
+      // the sheet will differ from this by exactly what was typed.
+      manualPcb: pcbForMonth(run.month, null, keyedPcbByEmp[e.id], e.fixed_pcb).amount,
       eplDeduction: epl, ptptnDeduction: ptptn,
       unpaidLeave: {
         days: is13th ? 0 : (unpaidDaysByEmp[e.id] ?? 0),
@@ -227,7 +253,10 @@ const reviewInput: RunReviewInput[] = isDraft
 
 const review = buildRunReview(reviewInput, {
   periodLabel: `${MONTH_LABELS[run.month]} ${run.year}`,
-  status: run.status,
+  // PROJECTED is not DRAFT. A draft exists and can be finalised; a projection
+  // is what a run would come to if one were opened, and the page has to say
+  // which, because a signature means different things against them.
+  status: projected ? "PROJECTED" : run.status,
 });
 
 // ── Write them out ──────────────────────────────────────────────────────────
@@ -235,15 +264,18 @@ const dir = process.env.OUT_DIR
   ?? join(process.env.USERPROFILE ?? process.env.HOME ?? ".", "Downloads");
 mkdirSync(dir, { recursive: true });
 const stem = `Payroll_${MONTH_LABELS[run.month].replace(/\s+/g, "")}_${run.year}`
-  + `_${isDraft ? "DRAFT" : "FINAL"}_Review`;
+  + `_${projected ? "PROJECTED" : isDraft ? "DRAFT" : "FINAL"}_Review`;
 const pdfOut = join(dir, `${stem}.pdf`);
 const xlsxOut = join(dir, `${stem}.xlsx`);
 
 await renderToFile(createElement(RunReviewPDF, { review }), pdfOut);
 writeFileSync(xlsxOut, Buffer.from(await (await generateRunReviewWorkbook(review)).arrayBuffer()));
 
-console.log(`\n${d.employer?.name ?? "—"} · ${MONTH_LABELS[run.month]} ${run.year} · ${run.status}`
-  + `${isDraft ? " (lines recomputed, as the page does)" : " (stored lines)"}`);
+console.log(`
+${d.employer?.name ?? "—"} · ${MONTH_LABELS[run.month]} ${run.year} · `
+  + (projected
+      ? "NO RUN EXISTS — projected, as one would compute today"
+      : `${run.status}${isDraft ? " (lines recomputed, as the page does)" : " (stored lines)"}`));
 console.log(`${review.rows.length} employees of ${d.employees.length} on the register`);
 if (skipped.length) console.log(`Left out: ${skipped.join("; ")}`);
 console.log(`\nGross      ${money(review.totals.gross).padStart(12)}`);
