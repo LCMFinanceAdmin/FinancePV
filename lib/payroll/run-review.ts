@@ -55,7 +55,20 @@ export interface RunReviewRow extends RunReviewInput {
   reconciles: boolean;
 }
 
-export interface RunReviewColumn { label: string; type: "allowance" | "deduction" }
+export interface RunReviewColumn {
+  label: string;
+  type: "allowance" | "deduction";
+  /**
+   * Whether the amount is already inside the Gross column.
+   *
+   * Two custom columns can look identical on the page and behave in opposite
+   * ways: one inside the gross has had EPF, SOCSO and PCB worked out on it
+   * and is NOT added again to reach net, while one outside is paid on top and
+   * is. A reviewer cannot tell which is which from a figure, so the column
+   * says so.
+   */
+  inGross: boolean;
+}
 
 export interface RunReview {
   periodLabel: string;
@@ -76,6 +89,58 @@ export interface RunReview {
 const round2 = (n: number) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 export const colKey = (c: RunReviewColumn) => `${c.label}|${c.type}`;
 
+/**
+ * What the Deductions figure is actually made of, this run.
+ *
+ * Named rather than assumed. The caption under that figure read "PCB, EPF,
+ * SOCSO, SKBBK, EIS, EPL, PTPTN" whatever the run contained — so a month with
+ * unpaid leave or a custom deduction in the total had a caption that did not
+ * say so, and a reader adding up the named parts would come up short with no
+ * way of knowing why. A caption on a document somebody signs has to list what
+ * is in the number, and nothing that is not.
+ *
+ * Here rather than in either export, for the reason everything else in this
+ * file is here: the PDF and the workbook must not describe the same figure
+ * differently.
+ */
+/**
+ * What the Total cost to LCM is made of, this run.
+ *
+ * The workbook described it as "net pay plus every contribution, employee and
+ * employer". That is true only of a month in which nobody took an unpaid day:
+ * the cost falls by what is not paid, so with 372.58 of unpaid leave in the
+ * run the stated recipe came to 307,183.20 against a printed 306,810.62, and
+ * a Treasurer checking the arithmetic would have found the document wrong
+ * about its own largest figure.
+ *
+ * The identity the line actually holds to is
+ *
+ *     gross + employer contributions + allowances on top + net corrections
+ *       − unpaid days
+ *
+ * and this says it in the words of whichever of those parts exist.
+ */
+export function costParts(review: RunReview): string {
+  const t = review.totals;
+  let out = "Gross wages plus the employer's EPF, SOCSO and EIS";
+  if (Number(t.allowances) !== 0) out += ", plus allowances paid on top";
+  if (Number(t.netAdjustment) !== 0) out += ", plus net corrections";
+  if (Number(t.unpaid) !== 0) out += ", less the unpaid days";
+  return out;
+}
+
+export function deductionParts(review: RunReview): string {
+  const t = review.totals;
+  const named = ([
+    ["PCB", t.pcb], ["EPF", t.epfEe], ["SOCSO", t.socsoEe], ["SKBBK", t.skbbk],
+    ["EIS", t.eisEe], ["EPL", t.epl], ["PTPTN", t.ptptn], ["unpaid leave", t.unpaid],
+  ] as const).filter(([, v]) => Number(v) !== 0).map(([k]) => k);
+  const custom = review.customCols
+    .filter(c => c.type === "deduction" && Number(t.custom[colKey(c)] ?? 0) !== 0)
+    .map(c => c.label);
+  return [...named, ...custom].join(", ") || "nothing deducted";
+}
+
 export function buildRunReview(
   input: readonly RunReviewInput[],
   meta: { periodLabel: string; status: string; generatedAt?: Date },
@@ -88,7 +153,10 @@ export function buildRunReview(
   for (const r of input) {
     for (const i of r.customItems) {
       const k = `${i.label}|${i.type}`;
-      if (!seen.has(k)) { seen.add(k); customCols.push({ label: i.label, type: i.type }); }
+      if (!seen.has(k)) {
+        seen.add(k);
+        customCols.push({ label: i.label, type: i.type, inGross: !!i.inGross });
+      }
     }
   }
 

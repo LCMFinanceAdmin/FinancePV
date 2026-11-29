@@ -6,7 +6,7 @@
 // trusted again.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildRunReview, colKey, type RunReviewInput } from "@/lib/payroll/run-review";
+import { buildRunReview, colKey, costParts, deductionParts, type RunReviewInput } from "@/lib/payroll/run-review";
 
 const meta = { periodLabel: "December 2026", status: "DRAFT" };
 
@@ -151,4 +151,86 @@ test("an empty run produces an empty sheet rather than a broken one", () => {
   assert.equal(r.totals.net, 0);
   assert.deepEqual(r.problems, []);
   assert.deepEqual(r.customCols, []);
+});
+
+test("the deductions caption names what is in the figure, and only that", () => {
+  // It used to read "PCB, EPF, SOCSO, SKBBK, EIS, EPL, PTPTN" whatever the
+  // run held — naming schemes nobody paid into and omitting unpaid leave,
+  // which IS in the total. On a figure somebody signs, that is the caption
+  // lying about its own number.
+  const quiet = buildRunReview([plain()], meta);
+  assert.equal(deductionParts(quiet), "PCB, EPF, SOCSO, SKBBK, EIS");
+
+  const busy = buildRunReview([plain({
+    epl: 280, ptptn: 182.3, unpaid: 100,
+    customItems: [{ label: "Staff welfare", type: "deduction", amount: 30 }],
+    net: 3000 - 1065.8,
+  })], meta);
+  assert.equal(deductionParts(busy),
+    "PCB, EPF, SOCSO, SKBBK, EIS, EPL, PTPTN, unpaid leave, Staff welfare");
+
+  // An allowance is not a deduction, however it is keyed.
+  const cola = buildRunReview([plain({
+    customItems: [{ label: "COLA", type: "allowance", amount: 450 }],
+    net: 3000 - 473.5 + 450,
+  })], meta);
+  assert.ok(!deductionParts(cola).includes("COLA"));
+});
+
+test("a run with nothing taken off says so rather than listing nothing", () => {
+  const free = buildRunReview([plain({
+    pcb: 0, epfEe: 0, socsoEe: 0, skbbk: 0, eisEe: 0, net: 3000,
+  })], meta);
+  assert.equal(deductionParts(free), "nothing deducted");
+});
+
+test("the cost line names what it is made of, and holds when it says it", () => {
+  // It read "net pay plus every contribution, employee and employer" however
+  // the run was shaped. With unpaid days in it that recipe overstates the
+  // cost by exactly what was not paid, so the document was wrong about its
+  // own largest figure — the one the Treasurer signs against.
+  const quiet = buildRunReview([plain()], meta);
+  assert.equal(costParts(quiet), "Gross wages plus the employer's EPF, SOCSO and EIS");
+
+  const docked = buildRunReview([plain({ unpaid: 100, net: 2426.5, totalLcm: 3348.5 })], meta);
+  assert.equal(docked.rows[0].reconciles, true);
+  assert.match(costParts(docked), /less the unpaid days$/);
+
+  const both = buildRunReview([plain({
+    unpaid: 100, netAdjustment: -75,
+    customItems: [{ label: "COLA", type: "allowance", amount: 450 }],
+    net: 3000 - 573.5 + 450 - 75,
+    // What calcLine would put on the line: gross, the employer's own
+    // contributions, the allowance paid on top and the correction, less the
+    // day not worked. The sentence below has to name exactly these.
+    totalLcm: 3000 + 390 + 52.5 + 6 + 450 - 75 - 100,
+  })], meta);
+  assert.equal(costParts(both),
+    "Gross wages plus the employer's EPF, SOCSO and EIS, plus allowances paid on top,"
+    + " plus net corrections, less the unpaid days");
+
+  // And the sentence is the arithmetic: what it names comes to what is shown.
+  const t = both.totals;
+  assert.equal(
+    Math.round((t.gross + t.epfEr + t.socsoEr + t.eisEr + t.allowances
+      + t.netAdjustment - t.unpaid) * 100) / 100,
+    t.totalLcm);
+});
+
+test("a column says whether its figure is already inside the gross", () => {
+  // Two custom columns can look identical and behave in opposite ways: one
+  // inside the gross has had EPF, SOCSO and PCB worked out on it and is not
+  // added again to reach net; one outside is paid on top and is. Nothing in
+  // the figure itself tells a reviewer which they are looking at.
+  const r = buildRunReview([plain({
+    customItems: [
+      { label: "Salary difference", type: "allowance", amount: 870, inGross: true },
+      { label: "COLA", type: "allowance", amount: 450 },
+    ],
+    net: 3000 - 473.5 + 450,
+  })], meta);
+  const col = (label: string) => r.customCols.find(c => c.label === label)!;
+  assert.equal(col("Salary difference").inGross, true);
+  assert.equal(col("COLA").inGross, false);
+  assert.equal(r.rows[0].allowances, 450, "and only the outside one is paid on top");
 });

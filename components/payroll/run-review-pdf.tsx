@@ -19,7 +19,7 @@
 
 import { Document, Page, Text, View, StyleSheet } from "@react-pdf/renderer";
 import type { Style } from "@react-pdf/types";
-import { colKey, type RunReview, type RunReviewColumn } from "@/lib/payroll/run-review";
+import { colKey, costParts, deductionParts, type RunReview, type RunReviewColumn } from "@/lib/payroll/run-review";
 
 const n = (v: number) =>
   Number(v).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -45,8 +45,12 @@ const s = StyleSheet.create({
            borderWidth: 1, borderRadius: 2 },
 
   tr: { flexDirection: "row", borderBottomWidth: 0.5, borderColor: RULE },
+  // justifyContent sits the heads on the rule rather than at the top of the
+  // row: one head wrapping to four lines must not leave every other head
+  // floating above the column it names.
   th: { backgroundColor: "#eef2f7", paddingVertical: 3, paddingHorizontal: 2,
-        fontFamily: "Helvetica-Bold", fontSize: 6, borderBottomWidth: 1, borderColor: HEAD },
+        fontFamily: "Helvetica-Bold", fontSize: 6, borderBottomWidth: 1, borderColor: HEAD,
+        justifyContent: "flex-end" },
   td: { paddingVertical: 2.5, paddingHorizontal: 2 },
   right: { textAlign: "right" },
   zebra: { backgroundColor: "#fafaf9" },
@@ -76,6 +80,46 @@ const s = StyleSheet.create({
 
 interface Col { key: string; head: string; width: number; align?: "right" }
 
+/**
+ * Column headers that are sentences.
+ *
+ * A custom column is named by whoever keyed it, so the head can be "Salary
+ * Difference from 2024 and 2025". Left to itself @react-pdf hyphenates, and
+ * the head comes out "Salary Dif-ference from 2024 and 2025" — a word broken
+ * in half on a document somebody signs. Turning hyphenation off is a global
+ * switch that would reach the payslips too, so instead the head is broken
+ * into lines HERE, each rendered as its own Text. A line the renderer never
+ * has to break is a line it never hyphenates.
+ *
+ * Helvetica-Bold at 6pt runs well under 3.72pt a character for mixed case;
+ * the figure is deliberately generous, since a line that comes out short
+ * costs nothing and a line that comes out long is the fault being fixed.
+ */
+const HEAD_CHAR = 3.72;
+const HEAD_PAD = 4;
+
+/** Wide enough that the longest word fits whole, within sane bounds. */
+function headWidth(label: string, min: number): number {
+  const longest = label.split(/\s+/).reduce((m, w) => Math.max(m, w.length), 0);
+  return Math.min(96, Math.max(min, Math.ceil(longest * HEAD_CHAR) + HEAD_PAD));
+}
+
+/** The head broken into lines that fit, greedily, never inside a word. */
+function headLines(label: string, width: number): string[] {
+  const fits = Math.max(1, Math.floor((width - HEAD_PAD) / HEAD_CHAR));
+  const lines: string[] = [];
+  for (const word of label.split(/\s+/).filter(Boolean)) {
+    const last = lines[lines.length - 1];
+    if (last !== undefined && last.length + 1 + word.length <= fits) {
+      lines[lines.length - 1] = `${last} ${word}`;
+    } else {
+      lines.push(word);
+    }
+  }
+  return lines.length ? lines : [label];
+}
+
+
 export function RunReviewPDF({ review, church = "LUTHERAN CHURCH IN MALAYSIA" }: {
   review: RunReview;
   church?: string;
@@ -97,10 +141,17 @@ export function RunReviewPDF({ review, church = "LUTHERAN CHURCH IN MALAYSIA" }:
     ...(review.hasEpl ? [{ key: "epl", head: "EPL", width: 42, align: "right" as const }] : []),
     ...(review.hasPtptn ? [{ key: "ptptn", head: "PTPTN", width: 44, align: "right" as const }] : []),
     ...(review.hasUnpaid ? [{ key: "unpaid", head: "Unpaid", width: 42, align: "right" as const }] : []),
+    // A custom column is named by whoever keyed it, and those names are
+    // sentences: "Salary Difference from 2024 and 2025". Cut to fourteen
+    // characters that read "Salary Differ…", which tells a signer nothing
+    // about what they are signing. So the head wraps in full instead, and the
+    // column is widened to fit its longest WORD, which is what decides
+    // whether the wrap is clean or breaks a word in half.
     ...customCols.map((c: RunReviewColumn) => ({
       key: `c:${colKey(c)}`,
-      head: c.label.length > 14 ? `${c.label.slice(0, 13)}…` : c.label,
-      width: 46, align: "right" as const,
+      head: c.inGross ? `${c.label} (in gross)` : c.label,
+      width: headWidth(c.label, 46),
+      align: "right" as const,
     })),
     { key: "deductions", head: "Deductions", width: 52, align: "right" },
     { key: "net", head: "NET PAY", width: 56, align: "right" },
@@ -138,9 +189,11 @@ export function RunReviewPDF({ review, church = "LUTHERAN CHURCH IN MALAYSIA" }:
   const header = (
     <View style={s.tr} fixed>
       {cols.map(c => (
-        <Text key={c.key} style={[s.th, { width: c.width }, c.align === "right" ? s.right : {}]}>
-          {c.head}
-        </Text>
+        <View key={c.key} style={[s.th, { width: c.width }]}>
+          {headLines(c.head, c.width).map((line, i) => (
+            <Text key={i} style={c.align === "right" ? s.right : undefined}>{line}</Text>
+          ))}
+        </View>
       ))}
     </View>
   );
@@ -215,7 +268,7 @@ export function RunReviewPDF({ review, church = "LUTHERAN CHURCH IN MALAYSIA" }:
           <View style={s.sumCard}>
             <Text style={s.sumLbl}>Deductions</Text>
             <Text style={s.sumAmt}>RM {n(totals.deductions)}</Text>
-            <Text style={s.sumSub}>PCB, EPF, SOCSO, SKBBK, EIS, EPL, PTPTN</Text>
+            <Text style={s.sumSub}>{deductionParts(review)}</Text>
           </View>
           <View style={s.sumCard}>
             <Text style={s.sumLbl}>Net pay to staff</Text>
@@ -234,6 +287,7 @@ export function RunReviewPDF({ review, church = "LUTHERAN CHURCH IN MALAYSIA" }:
           <View style={s.sumCard}>
             <Text style={s.sumLbl}>Total cost to LCM</Text>
             <Text style={s.sumAmt}>RM {n(totals.totalLcm)}</Text>
+            <Text style={s.sumSub}>{costParts(review)}</Text>
           </View>
         </View>
 

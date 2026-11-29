@@ -11,7 +11,7 @@
 // and the sign-off, so the person who prints only the first page still gets
 // something that says what it is and whether it adds up.
 
-import { colKey, type RunReview } from "@/lib/payroll/run-review";
+import { costParts, deductionParts, colKey, type RunReview } from "@/lib/payroll/run-review";
 
 const MONEY = "#,##0.00";
 const INK = "FF1C1917";
@@ -46,7 +46,10 @@ export async function generateRunReviewWorkbook(review: RunReview): Promise<Blob
     ...(review.hasPtptn ? [{ header: "PTPTN", width: 11, money: true }] : []),
     ...(review.hasUnpaid ? [{ header: "Unpaid leave", width: 13, money: true }] : []),
     ...review.customCols.map(c => ({
-      header: `${c.label} (${c.type === "allowance" ? "+" : "−"})`, width: 16, money: true,
+      // "+" or "−" is the direction; "in gross" says the figure is already
+      // inside the Gross column and is not added again to reach net.
+      header: `${c.label} (${c.type === "allowance" ? "+" : "−"}${c.inGross ? ", in gross" : ""})`,
+      width: 16, money: true,
     })),
     { header: "Deductions", width: 13, money: true },
     { header: "NET PAY (RM)", width: 14, money: true },
@@ -153,7 +156,7 @@ export async function generateRunReviewWorkbook(review: RunReview): Promise<Blob
 
   put("Employees", review.rows.length);
   put("Gross wages", t.gross);
-  put("Deductions", t.deductions, "PCB, EPF, SOCSO, SKBBK, EIS, EPL, PTPTN, unpaid leave");
+  put("Deductions", t.deductions, deductionParts(review));
   if (t.allowances !== 0) put("Allowances paid on top", t.allowances, "Outside the gross, so no EPF, SOCSO, EIS or PCB");
   if (t.netAdjustment !== 0) put("Net corrections", t.netAdjustment, "Belonging to no scheme");
   put("NET PAY TO STAFF", t.net, "What leaves the bank").font = { bold: true, size: 11 };
@@ -161,7 +164,7 @@ export async function generateRunReviewWorkbook(review: RunReview): Promise<Blob
   put("EPF — employer", t.epfEr);
   put("SOCSO — employer", t.socsoEr);
   put("EIS — employer", t.eisEr);
-  put("TOTAL COST TO LCM", t.totalLcm, "Net pay plus every contribution, employee and employer")
+  put("TOTAL COST TO LCM", t.totalLcm, costParts(review))
     .font = { bold: true, size: 11 };
   sum.addRow([]);
 
