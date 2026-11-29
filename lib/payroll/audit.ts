@@ -39,7 +39,12 @@ export type PayrollAuditAction =
   // who said so, and when, is the whole of its justification. A month already
   // run shows what was withheld and cannot be keyed, so nothing here can
   // restate a month that has been paid.
-  | "PCB_SET" | "PCB_CLEARED";
+  | "PCB_SET" | "PCB_CLEARED"
+  // The run taken off to be checked. Worth a line because it marks the moment
+  // a set of figures left Finance and went to the people who approve it — and
+  // because a draft keeps moving, so which version was reviewed is a real
+  // question afterwards. The entry carries the net total of what was printed.
+  | "RUN_REVIEWED";
 
 export async function logPayrollAudit(
   supabase: SupabaseClient,

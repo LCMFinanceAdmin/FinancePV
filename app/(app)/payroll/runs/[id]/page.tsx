@@ -2,12 +2,13 @@
 import { useState, useEffect, useCallback } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, CheckCircle2, FileText, Banknote, Send, X, FileSpreadsheet, Download, RotateCcw, AlertTriangle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, FileText, Banknote, Send, X, FileSpreadsheet, Download, RotateCcw, AlertTriangle, Printer, Loader2 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
 import { PayslipPDF } from "@/components/payroll/payslip-pdf";
 import { BankExportModal, buildBankRows, generateWorkbook } from "@/components/payroll/bank-export-modal";
 import { generateStatutorySummary } from "@/components/payroll/statutory-summary";
+import { buildRunReview, type RunReviewInput } from "@/lib/payroll/run-review";
 import { calcLine, ageAt, grossForMonth, monthDays, owedForRunMonth, thirteenthMonthItems, type CalcLine, type RateConfig, type ContributionBand } from "@/lib/payroll/calc";
 import { itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
 import { thirteenthMonthFor } from "@/lib/payroll/thirteenth-month";
@@ -83,6 +84,8 @@ export default function PayrollRunDetailPage() {
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState("");
   const [showFinalize, setShowFinalize] = useState(false);
+  /** Which review download is in flight, so its own button says so. */
+  const [reviewBusy, setReviewBusy] = useState<"pdf" | "xlsx" | null>(null);
   const [showRevert, setShowRevert] = useState(false);
   const [revertReason, setRevertReason] = useState("");
   const [showSendPayslip, setShowSendPayslip] = useState(false);
@@ -419,8 +422,95 @@ export default function PayrollRunDetailPage() {
     : computed.filter(({ line }) => !line.pcb).map(({ emp }) => emp.full_name);
 
   // Totals (from computed for draft, persisted lines otherwise).
+  /**
+   * The run as a document: one normalisation, two exports.
+   *
+   * Built here rather than inside either export, because a PDF and a
+   * spreadsheet produced separately from the same run will one day disagree
+   * and both readers will be in the same meeting. It also carries the
+   * reconciliation — gross less deductions comes to net, per row — which is
+   * the only thing that makes a review sheet worth signing.
+   *
+   * PCB is the line's own figure, not the one keyed in the box: a correction
+   * can move it, and the net below it already follows the corrected figure.
+   */
+  const reviewInput: RunReviewInput[] = isDraft
+    ? computed.map(({ emp, line }) => ({
+        name: emp.full_name, empNo: emp.emp_no ?? "",
+        gross: line.gross, pcb: line.pcb,
+        epfEe: line.epf.ee, epfEr: line.epf.er,
+        socsoEe: line.socso.ee, socsoEr: line.socso.er, skbbk: line.skbbk,
+        eisEe: line.eis.ee, eisEr: line.eis.er,
+        epl: line.eplDeduction, ptptn: line.ptptnDeduction,
+        unpaid: line.unpaidLeave?.amount ?? 0,
+        customItems: line.customItems,
+        netAdjustment: line.netAdjustment,
+        net: line.net, totalLcm: line.totalLcmPayment,
+      }))
+    : lines.map(l => ({
+        name: l.employee_name,
+        empNo: employees.find(e => e.id === l.employee_id)?.emp_no ?? "",
+        gross: Number(l.gross), pcb: Number(l.pcb),
+        epfEe: Number(l.epf_ee), epfEr: Number(l.epf_er),
+        socsoEe: Number(l.socso_ee), socsoEr: Number(l.socso_er), skbbk: Number(l.skbbk ?? 0),
+        eisEe: Number(l.eis_ee), eisEr: Number(l.eis_er),
+        epl: Number(l.epl), ptptn: Number(l.ptptn ?? 0),
+        unpaid: Number(l.unpaid_amount ?? 0),
+        customItems: (l.custom_items as CustomPayrollItem[]) ?? [],
+        netAdjustment: ((l.adjustments as PayrollAdjustmentSnapshot[]) ?? [])
+          .filter(a => a.category === "NET").reduce((t, a) => t + Number(a.amount), 0),
+        net: Number(l.net), totalLcm: Number(l.total_lcm),
+      }));
+
   const sumDraft = (pick: (l: CalcLine) => number) => computed.reduce((s, r) => s + pick(r.line), 0);
   const sumLines = (pick: (l: PayrollLine) => number) => lines.reduce((s, l) => s + Number(pick(l)), 0);
+
+  /** Hand the browser a blob under a name somebody can file. */
+  function saveBlob(blob: Blob, fileName: string) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = fileName; a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const reviewFileStem = () =>
+    `Payroll_${MONTH_LABELS[run?.month ?? 0]?.replace(/\s+/g, "") ?? ""}_${run?.year ?? ""}`
+    + `_${run?.status === "DRAFT" ? "DRAFT" : "FINAL"}`;
+
+  async function downloadReview(kind: "pdf" | "xlsx") {
+    if (!run) return;
+    setReviewBusy(kind);
+    try {
+      const review = buildRunReview(reviewInput, {
+        periodLabel: `${MONTH_LABELS[run.month]} ${run.year}`,
+        status: run.status,
+      });
+      if (kind === "xlsx") {
+        const { generateRunReviewWorkbook } = await import("@/components/payroll/run-review-xlsx");
+        saveBlob(await generateRunReviewWorkbook(review), `${reviewFileStem()}_Review.xlsx`);
+      } else {
+        // Both loaded on demand: @react-pdf is large, and most visits to this
+        // page never print anything.
+        const [{ pdf }, { RunReviewPDF }] = await Promise.all([
+          import("@react-pdf/renderer"),
+          import("@/components/payroll/run-review-pdf"),
+        ]);
+        saveBlob(await pdf(<RunReviewPDF review={review} />).toBlob(),
+          `${reviewFileStem()}_Review.pdf`);
+      }
+      await logPayrollAudit(supabase, {
+        action: "RUN_REVIEWED",
+        entity: `${MONTH_LABELS[run.month]} ${run.year}`,
+        detail: `Review ${kind.toUpperCase()} downloaded — ${reviewInput.length} employees, `
+          + `net RM ${num(reviewInput.reduce((t, r) => t + r.net, 0))}`
+          + (run.status === "DRAFT" ? ", draft" : ", finalised"),
+      });
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : "Could not produce the review");
+    } finally {
+      setReviewBusy(null);
+    }
+  }
 
   async function finalize() {
     if (!user || !run) return;
@@ -784,6 +874,24 @@ export default function PayrollRunDetailPage() {
               <RotateCcw size={15} /> Revert to Draft
             </button>
           )}
+          {/* Before anything is confirmed, and after. A finalised run is
+              reviewed too — by whoever reconciles it next month. */}
+          {rowCount > 0 && (
+            <>
+              <button onClick={() => downloadReview("pdf")} disabled={reviewBusy !== null}
+                title="One line per employee, totals, and a place to sign. For printing and vetting."
+                className="flex items-center gap-1.5 border border-stone-300 text-stone-600 px-3 py-2 rounded-xl text-sm font-semibold hover:bg-stone-50 disabled:opacity-50">
+                {reviewBusy === "pdf" ? <Loader2 size={15} className="animate-spin" /> : <Printer size={15} />}
+                {reviewBusy === "pdf" ? "Preparing…" : "Review PDF"}
+              </button>
+              <button onClick={() => downloadReview("xlsx")} disabled={reviewBusy !== null}
+                title="The same figures with the employer contributions and the cost per employee, to sort and total."
+                className="flex items-center gap-1.5 border border-stone-300 text-stone-600 px-3 py-2 rounded-xl text-sm font-semibold hover:bg-stone-50 disabled:opacity-50">
+                {reviewBusy === "xlsx" ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+                {reviewBusy === "xlsx" ? "Preparing…" : "Review Excel"}
+              </button>
+            </>
+          )}
           {rowCount > 0 && (
             <button onClick={() => setShowSendPayslip(true)}
               className="flex items-center gap-1.5 border border-green-600 text-green-700 px-3 py-2 rounded-xl text-sm font-semibold hover:bg-green-50">
@@ -815,9 +923,12 @@ export default function PayrollRunDetailPage() {
           {([
             ["Employees", String(rowCount), ""],
             ["Gross", num(isDraft ? sumDraft(l => l.gross) : sumLines(l => l.gross)), "RM"],
-            ["Deductions", num(isDraft
-              ? sumDraft(l => l.pcb + l.epf.ee + l.socso.ee + l.skbbk + l.eis.ee + l.eplDeduction)
-              : sumLines(l => Number(l.pcb) + Number(l.epf_ee) + Number(l.socso_ee) + Number(l.skbbk ?? 0) + Number(l.eis_ee) + Number(l.epl))), "RM"],
+            // From the same definition the review document uses. It listed
+            // PCB, EPF, SOCSO, SKBBK, EIS and EPL and stopped there — leaving
+            // out PTPTN, unpaid leave and custom deductions — so the tile and
+            // the Net beside it did not reconcile, and the printed sheet
+            // underneath would have disagreed with the tile above it.
+            ["Deductions", num(buildRunReview(reviewInput, { periodLabel: "", status: run?.status ?? "" }).totals.deductions), "RM"],
             ["Net pay", num(isDraft ? sumDraft(l => l.net) : sumLines(l => l.net)), "RM"],
             ["Total LCM cost", num(isDraft ? sumDraft(l => l.totalLcmPayment) : sumLines(l => l.total_lcm)), "RM"],
           ] as const).map(([label, value, prefix]) => (

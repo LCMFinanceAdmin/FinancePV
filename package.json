@@ -16,6 +16,7 @@
     "preview:statement": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/preview-statement.ts",
     "preview:payslip": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/preview-payslip.ts",
     "preview:pcb": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/preview-pcb.ts",
+    "preview:run": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/preview-run.ts",
     "preview:row": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/preview-row.ts"
   },
   "dependencies": {
