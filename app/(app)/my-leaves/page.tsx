@@ -5,13 +5,13 @@ import { formatDate, formatDays as tidy } from "@/lib/utils";
 import { ApprovalChain } from "@/components/leave/approval-chain";
 import { roleLabel } from "@/lib/utils";
 import { loadRoles } from "@/lib/roles";
-import { leaveRouting } from "@/lib/leave-approvers";
+import { leaveRouting, gapReason, type RoutingGap } from "@/lib/leave-approvers";
 import { slotsOf, type RequiredApprover } from "@/lib/leave-decision";
 import { describeSlots } from "@/lib/approver-label";
 import { StaffOnly } from "@/components/auth/staff-only";
 import { SignaturePad } from "@/components/ui/signature-pad";
 import { openLeaveForm } from "@/components/leave/leave-form-html";
-import { CalendarDays, Plus, CheckCircle2, XCircle, Clock, X, Upload, Check } from "lucide-react";
+import { CalendarDays, Plus, CheckCircle2, XCircle, Clock, X, Upload, Check, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody } from "@/components/ui/card";
 
@@ -78,7 +78,6 @@ function MyLeavesInner() {
   const [userName,         setUserName]         = useState("");
   const [userDesignation,  setUserDesignation]  = useState("");
   /** Only a pastor is asked to notify a congregation. */
-  const [isPastor, setIsPastor] = useState(false);
   const [toast,            setToast]            = useState({ msg: "", ok: true });
   const year = new Date().getFullYear();
 
@@ -122,7 +121,7 @@ function MyLeavesInner() {
         .order("applied_at", { ascending: false }),
       supabase.from("replacement_days_earned").select("*").eq("employee_email", email)
         .gte("work_date", `${year}-01-01`).lte("work_date", `${year}-12-31`),
-      supabase.from("user_roles").select("full_name,designation,is_pastor,role").eq("email", email).single(),
+      supabase.from("user_roles").select("full_name,designation,role").eq("email", email).single(),
       supabase.rpc("my_leave_entitlements"),
     ]);
     await loadRoles(supabase);
@@ -183,7 +182,6 @@ function MyLeavesInner() {
     // for a job title the role does not describe — "LCM Office Staff" against a
     // STAFF role.
     setUserDesignation(profile?.designation?.trim() || roleLabel(profile?.role));
-    setIsPastor(profile?.is_pastor === true);
     setLoading(false);
   }
 
@@ -435,6 +433,10 @@ function MyLeavesInner() {
         ? { congregation_ack_at: new Date().toISOString() } : {}),
       applicant_signature: applicantSig,
       required_approvers: resolvedApprovers,
+      // Kept, not recomputed later: the chain is a record of what was decided
+      // at submission and so is the reason it looks the way it does. Null when
+      // there was nothing wrong with it.
+      routing_gap: routing.gap,
       // The Bishop's leave needs no approval, so it is not left sitting in a
       // queue nobody can clear — it is granted here and announced below.
       ...(routing.notifyOnly ? { status: "APPROVED" } : {}),
@@ -573,11 +575,24 @@ function MyLeavesInner() {
 
   // Who this will go to, resolved live so the applicant knows before sending.
   const [chainPreview, setChainPreview] = useState("");
+  /** Set when the chain is not the one the rules describe — see RoutingGap. */
+  const [chainGap, setChainGap] = useState<RoutingGap>(null);
+  /**
+   * Whether the congregational chain was used — not whether they are ordained.
+   *
+   * A retired pastor on contract at the office is both a pastor and office
+   * staff, and asking him to tell a congregation he does not serve reads as
+   * the app not knowing who he is. Null until the routing has answered, so the
+   * question is not asked and then withdrawn.
+   */
+  const [pastoralChain, setPastoralChain] = useState<boolean | null>(null);
   useEffect(() => {
     if (!showApply || !userEmail) return;
     let cancelled = false;
     leaveRouting(supabase, userEmail).then(r => {
       if (cancelled) return;
+      setChainGap(r.gap);
+      setPastoralChain(r.pastoral);
       // An empty list means two opposite things. Saying the wrong one tells
       // the Bishop his leave is stuck, or tells somebody whose routing is
       // broken that all is well.
@@ -912,7 +927,7 @@ function MyLeavesInner() {
 
                   Never required. A pastor who telephoned the chairman has done
                   what the church asks; the note is for saying so. */}
-              {isPastor && (
+              {pastoralChain === true && (
                 <div className="mt-3 rounded-xl border border-[#dbe9fb] bg-[#f7fbff] p-3">
                   <p className="flex items-center gap-1.5 text-[13px] font-semibold text-stone-700">
                     <Upload size={13} className="text-[#4a6da7]" /> Did you tell your congregation?
@@ -959,6 +974,23 @@ function MyLeavesInner() {
                 <p className="mt-0.5 text-[13px] text-stone-600">
                   {chainPreview || "Working out your approvers…"}
                 </p>
+
+                {/* A chain that fell back works, and is not the chain the
+                    rules describe. Nothing here stops the application — leave
+                    must not wait on a directory entry — but the applicant is
+                    the person best placed to notice that their own Dean is
+                    missing from it. */}
+                {chainGap && (
+                  <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2">
+                    <AlertTriangle size={13} className="mt-0.5 shrink-0 text-amber-600" />
+                    <p className="text-[12px] leading-relaxed text-amber-800">
+                      {gapReason(chainGap)}{" "}
+                      <span className="font-semibold">
+                        You can still send it — but tell Finance, so your record is corrected.
+                      </span>
+                    </p>
+                  </div>
+                )}
               </div>
 
               {/* ── The declaration ─────────────────────────────────

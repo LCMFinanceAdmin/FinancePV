@@ -8,11 +8,21 @@
 // Order of precedence:
 //   1. An explicit assignment in leave_approver_assignments always wins. That
 //      is the escape hatch for anyone the rules don't describe.
-//   2. A pastor's leave is settled by any ONE of the Bishop, their district
-//      Dean, or the Pastor in Charge of their congregation — the General
-//      Manager's rule of September 2026. A Dean's own leave is the same, minus
-//      their own district.
-//   3. Everyone else goes to the Bishop, plus the GM when they report to both.
+//   2. A pastor who serves a congregation has their leave climb one rung at
+//      a time: the Pastor in Charge of
+//      their congregation, then their district Dean. A Pastor in Charge goes
+//      to the Dean, then the Bishop. A Dean goes to the Bishop alone. A rung
+//      nobody fills is skipped rather than blocking, and one person never
+//      holds two rungs of the same chain.
+//   3. Everyone else goes to the General Manager, then the Bishop — including
+//      an ordained pastor posted to the office or retired onto a contract
+//      there, who is office staff for this purpose however they are addressed.
+//      The directory decides that, not the is_pastor flag: see migration 287.
+//
+// Note 2 replaced the September 2026 rule, under which any ONE of the Bishop,
+// the Dean or the Pastor in Charge could settle it alone. This header said
+// otherwise for some weeks after the body stopped doing it, which is the sort
+// of thing somebody repeats to a room of pastors.
 //
 // The congregation is told, not asked. The Council Chairman/Rep used to be a
 // required signature, reached through a one-time emailed link because they hold
@@ -20,16 +30,14 @@
 // waiting on somebody who had never asked to be in a finance system. They are
 // on `inform` now: nothing to click, nothing recorded against their name.
 //
-// Outside the pastoral slot everyone on the chain must still approve; nobody is
-// a rubber stamp and order of signing doesn't matter (see `lib/leave-decision.ts`).
+// Everyone on a chain must approve, and the order is now enforced: a signature
+// given before the step above it has signed answers a question nobody has put
+// (see `lib/leave-decision.ts`).
 //
 // Self-approval is skipped at every step, so a Dean never signs their own
 // leave — they go straight to the Bishop.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-
-/** The one slot a pastor's approvers share — see `group` in leave-decision. */
-export const PASTORAL_SLOT = "pastoral";
 
 export interface LeaveApprover {
   email: string;
@@ -61,6 +69,38 @@ const eq = (a?: string | null, b?: string | null) =>
  * `approvers`, and telling a person the wrong one of those two things is the
  * difference between "you are on leave" and "nobody can approve this".
  */
+/**
+ * Why a chain is not the chain the rules describe.
+ *
+ * A pastor whose record is incomplete is not refused leave — their
+ * application goes to the Bishop and is dealt with, which is the right
+ * behaviour and the reason nobody noticed. It is also silent: the applicant
+ * reads "the Bishop" and has no way to know the Pastor in Charge and the Dean
+ * were skipped, and whoever set the account up is never told at all.
+ *
+ * With 52 congregations and a dozen pastor accounts, most of these records are
+ * still to be created. A gap that reports itself is the difference between one
+ * record to fix and forty.
+ */
+export type RoutingGap = "NO_CONGREGATION" | "NOBODY_ABOVE" | "NO_APPROVER" | null;
+
+/** The gap in words, for whoever is looking at it. */
+export function gapReason(gap: RoutingGap): string {
+  switch (gap) {
+    case "NO_CONGREGATION":
+      return "No congregation is recorded against this account, so there is no "
+           + "Pastor in Charge and no Dean to route to. It falls back to the Bishop alone.";
+    case "NOBODY_ABOVE":
+      return "This congregation has no Pastor in Charge and no Dean recorded, so "
+           + "there is nobody above them to sign. It falls back to the Bishop alone.";
+    case "NO_APPROVER":
+      return "Nobody could be worked out to approve this at all. The application "
+           + "would have nowhere to go.";
+    default:
+      return "";
+  }
+}
+
 export interface LeaveRouting {
   approvers: LeaveApprover[];
   notifyOnly: boolean;
@@ -73,6 +113,20 @@ export interface LeaveRouting {
    * appear on the chain, and nothing waits on them.
    */
   inform: { email: string; name: string; reason?: string }[];
+  /**
+   * Set when the chain below is not the one the rules describe — see
+   * RoutingGap. Null when the chain is what it should be, including for the
+   * Bishop, whose empty chain is the rule rather than a fault.
+   */
+  gap: RoutingGap;
+  /**
+   * Whether the congregational chain was used.
+   *
+   * Not the same as "is a pastor": a retired pastor on contract at HQ is
+   * ordained and is office staff, and the form should not be asking him to
+   * tell a congregation he does not serve.
+   */
+  pastoral: boolean;
 }
 
 export async function resolveLeaveApprovers(
@@ -111,6 +165,9 @@ export async function leaveRouting(
       notifyOnly: false,
       informEveryone: false,
       inform,
+      // An explicit assignment is somebody's decision, whatever it says.
+      gap: null,
+      pastoral: false,
     };
   }
 
@@ -140,7 +197,7 @@ export async function leaveRouting(
   // routed to a congregation he does not serve.
   const applicantIsBishop = (bishops.data ?? []).some(b => eq(b.email, applicantEmail));
   if (applicantIsBishop) {
-    return { approvers: [], notifyOnly: true, informEveryone: true, inform };
+    return { approvers: [], notifyOnly: true, informEveryone: true, inform, gap: null, pastoral: false };
   }
 
   // Dean is derived from the district record rather than a flag on the person,
@@ -165,7 +222,20 @@ export async function leaveRouting(
   // The congregation is told and is not asked. They have nothing to click and
   // nothing recorded against their name — acknowledging is something they do
   // among themselves, which is the General Manager's point.
-  if (me?.is_pastor || isDean) {
+  // Does this person serve a congregation, or the office?
+  //
+  // user_roles.is_pastor answers "is ordained", which is not the question the
+  // chain turns on. The directory answers the right one — posting, and whether
+  // they have retired — and migration 287 exposes it as one boolean through a
+  // definer, because `people` is not readable by the person being routed.
+  //
+  // NULL means the directory does not say, and then is_pastor stands as it
+  // always has. So this can only move somebody off the congregational chain,
+  // and only when the directory positively says they are at HQ or retired.
+  const { data: servesCongregation } = await supabase
+    .rpc("serves_a_congregation", { p_email: applicantEmail });
+
+  if ((me?.is_pastor && servesCongregation !== false) || isDean) {
     let congregationName = "";
     let districtId: string | null = null;
     let headPastorEmail: string | null = null;
@@ -271,6 +341,11 @@ export async function leaveRouting(
     // applicant is both. Falling back to the Bishop keeps an application from
     // being left with nobody able to act; where the Bishop is the applicant,
     // the branch above has already granted it.
+    // Falling back is correct and should go on happening — leave must not wait
+    // on a directory entry. It should not happen quietly, which is the part
+    // that was missing: say which of the two reasons it was, so whoever reads
+    // it knows whether to add a congregation or a Dean.
+    const fellBack = anyOne.length === 0;
     return {
       // The fallback carries its step too. Unset reads as 1 and behaves the
       // same, but a stored chain with no steps is indistinguishable from one
@@ -280,6 +355,11 @@ export async function leaveRouting(
       notifyOnly: false,
       informEveryone: false,
       inform,
+      pastoral: true,
+      gap: !fellBack ? null
+        : bishopChain.length === 0 ? "NO_APPROVER"
+        : !me?.congregation_id ? "NO_CONGREGATION"
+        : "NOBODY_ABOVE",
     };
   }
 
@@ -313,8 +393,12 @@ export async function leaveRouting(
     }
   }
   const bishopStep = chain.length > 0 ? 2 : 1;
+  const staffChain = [...chain, ...bishopChain.map(b => ({ ...b, step: bishopStep }))];
   return {
-    approvers: [...chain, ...bishopChain.map(b => ({ ...b, step: bishopStep }))],
-    notifyOnly: false, informEveryone: false, inform,
+    approvers: staffChain,
+    notifyOnly: false, informEveryone: false, inform, pastoral: false,
+    // No Bishop and no General Manager on record at all. It has never happened
+    // and it would strand every application, so it is worth naming.
+    gap: staffChain.length === 0 ? "NO_APPROVER" : null,
   };
 }
