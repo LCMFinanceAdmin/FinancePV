@@ -44,6 +44,8 @@ const W = "#ffffff";
 // same way. See lib/payroll/sheet-palette.ts for what each one is for.
 const C_STAT = SHEET.stat;
 const C_SKBBK = SHEET.skbbk;
+const MONTH_NAMES = ["January","February","March","April","May","June",
+                     "July","August","September","October","November","December"];
 const C_MONTH = SHEET.month;
 const C_GROSS = SHEET.gross;
 const C_NET = SHEET.net;
@@ -111,6 +113,13 @@ const s = StyleSheet.create({
   tdAnnEpl: { fontSize: 6, padding: "3 2", textAlign: "right", fontFamily: "Helvetica-Bold", color: W, backgroundColor: R800, borderRight: `0.5 solid ${DB}` },
   tdAnnG: { fontSize: 6, padding: "3 2", textAlign: "right", fontFamily: "Helvetica-Bold", color: W, backgroundColor: G800, borderRight: `0.5 solid ${DB}` },
   tdAnnRed: { fontSize: 6, padding: "3 2", textAlign: "right", fontFamily: "Helvetica-Bold", color: W, backgroundColor: R800, borderRight: `0.5 solid ${DB}` },
+  // Two lines, not five. It was five and it cost the statement a second
+  // sheet of paper — which the preview caught, and which would have made the
+  // warning the reason nobody prints the thing.
+  projection: { borderWidth: 1, borderColor: "#b45309", backgroundColor: "#fffbeb",
+                padding: "2.5 5", marginBottom: 4 },
+  projectionHd: { fontSize: 6, fontFamily: "Helvetica-Bold", color: "#92400e" },
+  projectionTxt: { fontSize: 6, color: "#78350f", lineHeight: 1.3 },
   notes: { flex: 1, marginTop: 5, borderTop: `0.5 solid ${S200}`, paddingTop: 3, fontSize: 5.5, color: S500 },
   nl: { marginBottom: 1.5 },
   // How the gross is arrived at. The table has no room for the five figures
@@ -189,9 +198,17 @@ export interface YearlySheetPDFProps {
    * statement about their own debt is read as fact.
    */
   ptptnClosing?: number | null;
+  /**
+   * Set where this year's increment has been assumed rather than awarded.
+   *
+   * This is the copy that gets attached to a WhatsApp message, so it is the
+   * copy most likely to be read by the person it is about. A gross nobody
+   * awarded has to say so on its face.
+   */
+  projection?: { amount: number; fromMonth: number; continuingFrom: string } | null;
 }
 
-export function YearlySheetPDF({ emp, year, salary, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing }: YearlySheetPDFProps) {
+export function YearlySheetPDF({ emp, year, salary, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, projection }: YearlySheetPDFProps) {
   const customCols: { label: string; type: "allowance" | "deduction" }[] = [];
   const seen = new Set<string>();
   for (let m = 1; m <= 13; m++) for (const ci of customItemsByMonth[m] ?? []) {
@@ -259,6 +276,19 @@ export function YearlySheetPDF({ emp, year, salary, monthLines, thirteenth, pcbA
           <Text style={s.title}>Employee Salary Statement</Text>
           <Text style={s.sub}>Year {year}</Text>
         </View>
+
+        {/* The assumption, above the first figure on the page. */}
+        {projection && (
+          <View style={s.projection}>
+            <Text style={s.projectionTxt}>
+              <Text style={s.projectionHd}>PROJECTED — NOT AWARDED. </Text>
+              No revision recorded for {year}; these figures continue the salary effective{" "}
+              {projection.continuingFrom} and assume a further RM {n(projection.amount)} increment
+              from {MONTH_NAMES[projection.fromMonth - 1]}, the same award as last time. Every
+              figure below rests on that — a projection for planning, not a statement of pay.
+            </Text>
+          </View>
+        )}
 
         {/* Employee profile */}
         <Text style={s.secBar}>Employee Profile</Text>

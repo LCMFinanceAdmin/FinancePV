@@ -13,6 +13,7 @@
 //   npm run preview:statement             the wide case
 //   npm run preview:statement -- --plain   salary and statutory only
 //   npm run preview:statement -- --many    a salary that moves every month
+//   npm run preview:statement -- --projected  a forward year, increment assumed
 //
 // --many is for the footer. The make-up block names each part once and dates
 // the ones that moved, so what it has to get right is a salary that moved —
@@ -34,6 +35,8 @@ import { calcLine, grossBreakdownForMonth, grossForMonth, monthDays, type Contri
 import type { PayrollEmployee, PayrollSalary, PayrollEmployeeCustomItem } from "@/lib/types";
 
 const plain = process.argv.includes("--plain");
+/** A year with no revision, where the increment is assumed. */
+const projected = process.argv.includes("--projected");
 const many = process.argv.includes("--many");
 const YEAR = 2026;
 
@@ -122,7 +125,10 @@ const dir = process.env.OUT_DIR
 mkdirSync(dir, { recursive: true });
 // A name per variant, so the three can be compared side by side rather than
 // each overwriting the last.
-const out = join(dir, `salary-statement-preview${plain ? "-plain" : ""}${many ? "-many" : ""}.pdf`);
+// Each variant writes its own file. They shared one, and checking the
+// projected copy after running the plain one reads the wrong PDF —
+// which is exactly the mistake this caught me making.
+const out = join(dir, `salary-statement-preview${plain ? "-plain" : ""}${many ? "-many" : ""}${projected ? "-projected" : ""}.pdf`);
 
 // The footer's make-up block, worked out the way the page works it out: the
 // same function the on-screen columns use, so the preview cannot flatter a
@@ -145,6 +151,13 @@ await renderToFile(
     // So the PTPTN tile's closing line is exercised rather than taken on
     // trust. 120 a month from March is 1,200 off a record of 9,400.
     ptptnClosing: plain ? null : 8200,
+    // A forward year whose increment has been assumed rather than awarded.
+    // The warning has to be ON THE PAPER — this copy is the one attached to
+    // a WhatsApp message, so it is the one most likely to be read by the
+    // person it is about.
+    projection: projected
+      ? { amount: 90, fromMonth: 7, continuingFrom: "01 Aug 2026" }
+      : null,
   }),
   out,
 );
