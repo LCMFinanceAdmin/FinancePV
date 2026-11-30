@@ -681,9 +681,23 @@ export default function PayrollEmployeePage() {
    * increment has gone missing" when the truth is "the increment has not been
    * awarded yet". One is a bug to chase; the other is 54 figures to key off
    * the paper record.
+   *
+   * A row on its own is not enough to answer it. 49 of the 66 salary rows on
+   * record change no figure at all — the September import left one per
+   * person and the employee-edit path added more — and two of those sit in a
+   * later increment period than the row before them. Counting those as "the
+   * year was revised" would silence this notice for exactly the people whose
+   * history is least trustworthy.
    */
-  const revisionForYear = salaries.some(s =>
-    incrementAwardYear(s.effective_from, emp.date_commenced, emp.increment_month_override) === year);
+  const changedSomething = (i: number): boolean => {
+    const s = salaries[i];
+    const prev = salaries[i + 1];               // salaries run newest first
+    if (!prev) return true;                     // the first record is a change from nothing
+    return COMPONENTS.some(c => Number(s[c.key]) !== Number(prev[c.key]));
+  };
+  const revisionForYear = salaries.some((s, i) =>
+    incrementAwardYear(s.effective_from, emp.date_commenced, emp.increment_month_override) === year
+    && changedSomething(i));
   /** The revision these figures are continuing, when it belongs to an earlier year. */
   const continuingFrom = revisionForYear ? null
     : salaries.find(s => {
@@ -4329,7 +4343,30 @@ function RevisionModal({ employeeId, latest, emp, rates, bands, year, onClose, o
   ];
 
   async function save() {
-    setError(""); setSaving(true);
+    setError("");
+
+    // A revision that revises nothing.
+    //
+    // 49 of the 66 salary rows on record change no figure and no
+    // qualification — one per person from the September import, and more
+    // since. They are not harmless: the history reads as a year of activity
+    // that did not happen, and a row dated into a later increment period
+    // makes the app believe an award was made in that period, which puts
+    // last year's increment under this year's heading. Two rows are already
+    // in that state.
+    //
+    // The employee-edit path has refused a no-op since it was written. This
+    // one did not, so it says so rather than filing another.
+    const unchanged = COMPONENTS.every(c =>
+      Math.abs((parseFloat(String(vals[c.key as keyof typeof vals])) || 0) - Number(latest[c.key])) < 0.005);
+    const qualSame = (qualification || "") === (latest.qualification_code ?? "");
+    if (unchanged && qualSame) {
+      setError("Nothing has changed, so there is no revision to record. "
+             + "Adjust a figure or the qualification first.");
+      return;
+    }
+
+    setSaving(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const { error: e } = await supabase.from("payroll_salary").insert({
