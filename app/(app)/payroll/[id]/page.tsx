@@ -29,7 +29,7 @@ import {
   ladder, labelOf, scaleMove, monthAfter, baseSalaryOn,
   type QualificationRung, type SalaryPoint,
 } from "@/lib/payroll/qualification-scale";
-import type { PayrollEmployee, PayrollSalary, EmployeeLoan, UserProfile, PayrollEmployeeCustomItem, PayrollUnpaidLeave,
+import type { PayrollEmployee, PayrollSalary, EmployeeLoan, LoanRepayment, UserProfile, PayrollEmployeeCustomItem, PayrollUnpaidLeave,
   PayrollAdjustment, AdjustmentCategory } from "@/lib/types";
 import { ADJUSTMENT_CATEGORIES, adjustmentLabel } from "@/lib/types";
 import { YearlySheetPDF } from "@/components/payroll/yearly-sheet-pdf";
@@ -188,6 +188,7 @@ export default function PayrollEmployeePage() {
   const [emp, setEmp] = useState<PayrollEmployee | null>(null);
   const [salaries, setSalaries] = useState<PayrollSalary[]>([]);
   const [loans, setLoans] = useState<EmployeeLoan[]>([]);
+  const [loanRepayments, setLoanRepayments] = useState<LoanRepayment[]>([]);
   /**
    * Allowances, which are recurring PVs rather than payroll.
    *
@@ -474,10 +475,14 @@ export default function PayrollEmployeePage() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [{ data: e }, { data: s }, { data: ln }, { data: allw }, { data: tmpl }, { data: cg }] = await Promise.all([
+    const [{ data: e }, { data: s }, { data: ln }, { data: reps }, { data: allw }, { data: tmpl }, { data: cg }] = await Promise.all([
       supabase.from("payroll_employees").select("*").eq("id", id).single(),
       supabase.from("payroll_salary").select("*").eq("employee_id", id).order("effective_from", { ascending: false }).order("created_at", { ascending: false }),
       supabase.from("employee_loans").select("*").eq("employee_id", id).order("created_at", { ascending: false }),
+      // What has actually been repaid: the opening balance brought forward and
+      // anything a finalised run has taken since. The loan register reads these
+      // and this page did not, which is how the two came to disagree.
+      supabase.from("loan_repayments").select("*").order("year").order("month"),
       supabase.from("recurring_pvs")
         .select("id,name,amount,frequency,active,next_due,group_name,current_pv_no,current_pv_status")
         .eq("employee_id", id).order("name"),
@@ -490,6 +495,7 @@ export default function PayrollEmployeePage() {
     setCongregations((cg as { id: string; name: string }[]) ?? []);
     setSalaries((s as PayrollSalary[]) ?? []);
     setLoans((ln as EmployeeLoan[]) ?? []);
+    setLoanRepayments((reps as LoanRepayment[]) ?? []);
     setAllowances((allw as AllowancePv[]) ?? []);
     setAllowanceTemplate(((tmpl as Record<string, unknown>[]) ?? [])[0] ?? null);
     setLoading(false);
@@ -2659,8 +2665,28 @@ export default function PayrollEmployeePage() {
                 const remaining = ln.status === "ACTIVE" ? outstandingAfter(ln, nowY, nowM) : ln.status === "SETTLED" ? 0 : ln.term_months;
                 const paidCount = ln.term_months - remaining;
                 const total = totalRepayable(ln);
-                const paidAmt = Array.from({ length: Math.max(0, paidCount) }, (_, i) => installmentAmount(ln, i + 1)).reduce((s, a) => s + a, 0);
-                const balance = Math.max(0, total - paidAmt);
+
+                // What is owed, from what has actually been repaid — the same
+                // sum the loan register does, so the two screens stop giving
+                // different answers about the same loan. They differed on 19
+                // of 20 active loans and by RM118,000 in total, because this
+                // card read the instalments off the calendar and called the
+                // result "Outstanding".
+                //
+                // The schedule is a projection and the library says so: a
+                // month missed, a month paid twice or a lump sum settled off
+                // the books all make the real figure differ. It is kept, as
+                // the schedule position, which is a different question and a
+                // useful one.
+                const reps = loanRepayments.filter(r => r.loan_id === ln.id);
+                const repaid = reps.reduce((s, r) => s + Number(r.amount), 0);
+                // Nothing recorded at all means nothing is known, not that
+                // the whole principal is owed. Four loans would otherwise be
+                // shown as fully repaid on one screen and untouched on the
+                // other; neither figure was earned.
+                const nothingRecorded = ln.status === "ACTIVE" && reps.length === 0;
+                const owed = Math.max(0, round2(Number(ln.principal) - repaid));
+                const balance = ln.status === "SETTLED" ? 0 : owed;
                 const statusStyle: Record<string, string> = {
                   ACTIVE: "bg-green-100 text-green-700",
                   SETTLED: "bg-stone-100 text-stone-500",
@@ -2687,9 +2713,33 @@ export default function PayrollEmployeePage() {
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2 mt-3 text-sm">
                       <Field label="Principal" value={formatCurrency(ln.principal)} />
                       <Field label="Instalment" value={`${formatCurrency(ln.monthly_installment)} / mth`} />
-                      <Field label="Term" value={`${paidCount} / ${ln.term_months} months`} />
-                      <Field label="Outstanding" value={formatCurrency(balance)} />
+                      <Field label="By the schedule" value={`month ${Math.max(0, paidCount)} of ${ln.term_months}`} />
+                      {/* Never "Outstanding" on its own, the way the PTPTN
+                          block below has always been careful to say "our
+                          record": this is the principal less what has been
+                          recorded against it, and what has been recorded is
+                          not always what has been paid. */}
+                      <Field label="Outstanding (our record)"
+                        value={nothingRecorded ? "not recorded" : formatCurrency(balance)} />
                     </div>
+                    {/* The gap that made the two screens disagree. 17 of the
+                        20 active loans have no opening balance keyed, so the
+                        money view reads as though nothing had ever been
+                        repaid — which is exactly what migration 260 built the
+                        opening balance to prevent. */}
+                    {nothingRecorded && (
+                      <p className="mt-3 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+                        <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                        <span>
+                          Nothing is recorded against this loan — no opening balance, and no
+                          payroll run has taken an instalment. By the schedule it would be at
+                          month {Math.max(0, paidCount)} of {ln.term_months}, but that is the
+                          calendar talking, not the money. Key what was repaid before this system
+                          from the{" "}
+                          <Link href="/payroll/loans" className="font-semibold underline">loan register</Link>.
+                        </span>
+                      </p>
+                    )}
                     {ln.status === "ACTIVE" && (
                       <div className="mt-3">
                         <div className="h-1.5 rounded-full bg-stone-100 overflow-hidden">
