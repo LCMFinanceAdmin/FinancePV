@@ -126,3 +126,53 @@ test("the increment is still withheld before its month on a July cycle", () => {
   assert.equal(julyAfter.current, 0);
   assert.equal(julyAfter.gross, 2820);
 });
+
+// ── A year nobody has revised, shown as though they had ───────────────────
+//
+// The sheet assumes the same award again for a forward year, so the gross it
+// shows is what that year would cost rather than a repeat of the last one.
+// The page builds the assumed row; what is pinned here is the shape it builds
+// and that calc.ts treats it as this year's award.
+
+/** What the page synthesises when no revision exists for the year. */
+const projected = (year: number, cycleMonth: number) => ({
+  ...SALARY,
+  increment_carried: SALARY.increment_carried + SALARY.increment_current,
+  increment_current: SALARY.increment_current,
+  effective_from: `${year}-${String(cycleMonth).padStart(2, "0")}-01`,
+});
+
+test("a projected year carries last year's award and assumes another", () => {
+  const p = projected(2027, 1);
+  const b = grossBreakdownForMonth(p, COMMENCED, 1, false, null, null,
+    { year: 2027, effectiveFrom: p.effective_from });
+  assert.equal(b.carried, 320, "the 2026 award has accumulated");
+  assert.equal(b.current, 80, "and the same again is assumed for 2027");
+  assert.equal(b.gross, 2900, "which is 80 more than the year it continues");
+});
+
+test("the assumption is dated to the increment month, not to January", () => {
+  // A July-cycle award is not payable in the January to June before its
+  // period opens. Projecting it into those months would put back the fault
+  // that once withheld six months of increment a year, every year.
+  const p = projected(2027, 7);
+  const before = grossBreakdownForMonth(p, "2022-08-01", 6, false, null, null,
+    { year: 2027, effectiveFrom: p.effective_from });
+  assert.equal(before.current, 0);
+  assert.equal(before.gross, 2820, "the accumulated award only");
+  const after = grossBreakdownForMonth(p, "2022-08-01", 7, false, null, null,
+    { year: 2027, effectiveFrom: p.effective_from });
+  assert.equal(after.current, 80);
+  assert.equal(after.gross, 2900);
+});
+
+test("somebody who had no award is projected none", () => {
+  // 32 of the 84 active records carry no current increment. Assuming one for
+  // them would invent a raise out of nothing.
+  const none = { ...SALARY, increment_current: 0 };
+  const p = { ...none, increment_carried: none.increment_carried, effective_from: "2027-01-01" };
+  const b = grossBreakdownForMonth(p, COMMENCED, 1, false, null, null,
+    { year: 2027, effectiveFrom: p.effective_from });
+  assert.equal(b.current, 0);
+  assert.equal(b.gross, 2740, "unchanged from what they are paid now");
+});

@@ -693,7 +693,7 @@ export default function PayrollEmployeePage() {
    * brought one run's worth of history across. Showing nothing for the months
    * before it would be a different wrong answer, and a louder one.
    */
-  const salaryForMonth = (m: number): PayrollSalary | null =>
+  const salaryInForceFor = (m: number): PayrollSalary | null =>
     inForceOrEarliest(salaries, year, m);
 
   /**
@@ -738,6 +738,60 @@ export default function PayrollEmployeePage() {
         const y = incrementAwardYear(s.effective_from, emp.date_commenced, emp.increment_month_override);
         return y !== null && y < year;
       }) ?? null;
+
+  /**
+   * The salary each month is computed from — the stored row, or the assumed
+   * one for a year nobody has revised. Everything downstream reads this: the
+   * gross, the statutory contributions, the net, the PCB suggestion and the
+   * printed sheet, so the projection cannot show in one and not another.
+   */
+  const salaryForMonth = (m: number): PayrollSalary | null => {
+    const s = salaryInForceFor(m);
+    if (!s || !continuingFrom || projectedIncrement <= 0) return s;
+    const effMonthFor = incrementEffectiveMonth(emp.date_commenced, emp.increment_month_override);
+    return {
+      ...s,
+      // Last year's award has become part of what has accumulated, and this
+      // year's is the assumed one on top of it.
+      increment_carried: round2(Number(s.increment_carried) + Number(s.increment_current)),
+      increment_current: projectedIncrement,
+      // Dated to the increment month, so a July-cycle award is still withheld
+      // in the January to June before its period opens.
+      effective_from: `${year}-${String(effMonthFor).padStart(2, "0")}-01`,
+    } as PayrollSalary;
+  };
+
+  /**
+   * A year nobody has revised yet, shown as though they had.
+   *
+   * Without this the sheet repeats last year: the award already given rolls
+   * into the accumulated column and the year's own column reads nil, so the
+   * gross, the EPF, the SOCSO and the net are all last year's and the sheet
+   * is no use for working out what next year costs. Which is most of what a
+   * forward year is opened for.
+   *
+   * So where no revision has been recorded, one is assumed: the same
+   * increment again, dated to this person's own increment month. Not
+   * January for everybody — a July-cycle award is not payable in the January
+   * before it opens, and projecting it into those months would reintroduce
+   * the fault that once withheld six months of increment a year.
+   *
+   * The amount is their own last award and nothing else. Increments here run
+   * from RM15 to RM300 and 32 people get none at all, so there is no church
+   * figure to apply; carrying forward what they last had is the only
+   * assumption the record supports. Somebody who had none is projected none.
+   *
+   * It is a projection and the sheet says so above the table. The moment a
+   * real revision is keyed for the year this stops entirely — the stored row
+   * is in force and nothing is assumed.
+   */
+  const projectedIncrement = (() => {
+    if (!emp) return 0;
+    const inForce = salaryInForceFor(1);
+    if (!inForce) return 0;
+    // Only where the year has nothing of its own; see revisionForYear below.
+    return Number(inForce.increment_current) || 0;
+  })();
 
   const probation = probationFacts(emp, salaries);
   // Total service, which for somebody who left and came back is not the
@@ -1712,9 +1766,24 @@ export default function PayrollEmployeePage() {
             <p className="text-[12px] leading-relaxed text-amber-800">
               <span className="font-semibold">No salary revision recorded for {year}.</span>{" "}
               These figures continue the salary effective{" "}
-              {fmtDate(continuingFrom.effective_from)} — so {year} reads the same as the year
-              before it, and the {year} increment has not been awarded. Record it under
-              Salary &amp; Allowances and the gross, EPF, SOCSO, EIS and net all follow.
+              {fmtDate(continuingFrom.effective_from)}
+              {projectedIncrement > 0 ? (
+                <>
+                  , with a <span className="font-semibold">projected increment of{" "}
+                  {formatCurrency(projectedIncrement)}</span> from{" "}
+                  {MONTHS[incrementEffectiveMonth(emp.date_commenced, emp.increment_month_override) - 1]}{" "}
+                  — the same award as last time, assumed so the sheet shows what {year} would
+                  cost. Nothing has been awarded: the gross, EPF, SOCSO, EIS and net above all
+                  rest on that assumption until a revision is recorded under Salary &amp;
+                  Allowances.
+                </>
+              ) : (
+                <>
+                  {" "}— so {year} reads the same as the year before it, and no increment has
+                  been awarded. Record one under Salary &amp; Allowances and the gross, EPF,
+                  SOCSO, EIS and net all follow.
+                </>
+              )}
             </p>
           </div>
         )}
