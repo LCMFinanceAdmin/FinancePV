@@ -5,8 +5,8 @@ import Link from "next/link";
 import { ArrowLeft, Wallet, TrendingUp, TrendingDown, Minus, Clock, Table2, Download, Printer, Plus, X, Share2, ListPlus, Trash2, HandCoins, FolderOpen, User, Receipt, ExternalLink, Scale, Pencil, Repeat, ChevronDown, Church, GraduationCap, AlertTriangle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
-import { calcLine, ageAt, incrementEffectiveMonth, incrementAwardYear, grossForMonth, monthDays, grossComponentsForMonth, grossBreakdownForMonth, grossPartsAsAt, thirteenthMonthBase, thirteenthMonthItems, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type GrossPartKey, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
-import { installmentForMonth, installmentAmount, outstandingAfter, totalRepayable } from "@/lib/payroll/loan";
+import { calcLine, ageAt, incrementEffectiveMonth, incrementAwardYear, grossForMonth, monthDays, grossBreakdownForMonth, grossPartsAsAt, thirteenthMonthBase, thirteenthMonthItems, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type GrossPartKey, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
+import { installmentForMonth, outstandingAfter } from "@/lib/payroll/loan";
 import { groupAdjustments, compressMonths } from "@/lib/payroll/adjustment-range";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
 import { thirteenthMonthFor } from "@/lib/payroll/thirteenth-month";
@@ -2867,7 +2867,6 @@ export default function PayrollEmployeePage() {
                 const nowM = new Date().getMonth() + 1;
                 const remaining = ln.status === "ACTIVE" ? outstandingAfter(ln, nowY, nowM) : ln.status === "SETTLED" ? 0 : ln.term_months;
                 const paidCount = ln.term_months - remaining;
-                const total = totalRepayable(ln);
 
                 // What is owed, from what has actually been repaid — the same
                 // sum the loan register does, so the two screens stop giving
