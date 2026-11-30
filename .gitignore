@@ -59,3 +59,8 @@ docs/*.pdf
 *[Pp]ayroll*.pdf
 *[Pp]ayroll*.xlsx
 *[Pp]ayroll*.csv
+
+# Written by a local `deno check` of supabase/functions. Supabase bundles
+# edge functions with its own Deno, so a lockfile here is not what deploys
+# use — and could make one fail for reasons nobody would look for.
+deno.lock
