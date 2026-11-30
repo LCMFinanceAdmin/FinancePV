@@ -759,9 +759,8 @@ export default function PayrollEmployeePage() {
    * figure to apply; carrying forward what they last had is the only
    * assumption the record supports. Somebody who had none is projected none.
    *
-   * It is a projection and the sheet says so above the table. The moment a
-   * real revision is keyed for the year this stops entirely — the stored row
-   * is in force and nothing is assumed.
+   * It is a projection. The moment a real revision is keyed for the year
+   * this stops entirely — the stored row is in force and nothing is assumed.
    */
   const projectedIncrement = (() => {
     if (!emp) return 0;
@@ -792,23 +791,6 @@ export default function PayrollEmployeePage() {
       effective_from: `${year}-${String(effMonthFor).padStart(2, "0")}-01`,
     } as PayrollSalary;
   };
-
-  /**
-   * The assumption, for whoever is handed the paper.
-   *
-   * The banner on the page is not enough. The sheet is printed as the
-   * Employee Salary Statement and sent by WhatsApp as a PDF, and both of
-   * those leave the screen — a statement showing a gross nobody awarded,
-   * with nothing on it saying so, is the one output of this whole exercise
-   * that could actually mislead somebody.
-   */
-  const projection = continuingFrom && projectedIncrement > 0
-    ? {
-        amount: projectedIncrement,
-        fromMonth: incrementEffectiveMonth(emp.date_commenced, emp.increment_month_override),
-        continuingFrom: continuingFrom.effective_from,
-      }
-    : null;
 
   const probation = probationFacts(emp, salaries);
   // Total service, which for somebody who left and came back is not the
@@ -3106,7 +3088,6 @@ export default function PayrollEmployeePage() {
           effMonth={effMonth} grossParts={monthLines.map((l, i) => grossPartsFor(i + 1, l))}
           qualificationLabel={qualificationLabel} qualificationAmount={qualificationAmount}
           ptptnClosing={ptptnBalance(13)}
-          projection={projection}
           adjustments={adjustments} loans={loans}
           onClose={() => setShowYearlySheet(false)}
         />
@@ -3116,7 +3097,7 @@ export default function PayrollEmployeePage() {
 }
 
 // ─── Yearly Sheet Modal ──────────────────────────────────────────────────────
-function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, projection, adjustments, loans, onClose }: {
+function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, adjustments, loans, onClose }: {
   emp: PayrollEmployee;
   year: number;
   salary: PayrollSalary;
@@ -3136,15 +3117,6 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
   qualificationAmount: number | null;
   /** Our record of the PTPTN debt at the end of the year, where one was advised. */
   ptptnClosing: number | null;
-  /**
-   * Set where this year's increment has been assumed rather than awarded.
-   *
-   * It has to be on the paper. This sheet leaves the screen as the Employee
-   * Salary Statement and as a PDF sent by WhatsApp, and a statement showing
-   * a gross nobody awarded with nothing on it saying so is the one way this
-   * could mislead a reader.
-   */
-  projection: { amount: number; fromMonth: number; continuingFrom: string } | null;
   /** This year's corrections. Already scoped to the year by the query. */
   adjustments: PayrollAdjustment[];
   loans: EmployeeLoan[];
@@ -3273,8 +3245,6 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
       #ys-print-area .ys-notes p { font-size: 20px !important; }
       /* Print scales the type and not the widths, so a block added without a
          rule here comes out at half the size of its own heading. */
-      #ys-print-area .ys-projection p,
-      #ys-print-area .ys-projection span { font-size: 19px !important; }
       #ys-print-area .ys-revisions div,
       #ys-print-area .ys-revisions span { font-size: 19px !important; }
       #ys-print-area .ys-revisions .ys-rev-head { font-size: 17px !important; }
@@ -3625,7 +3595,7 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
     try {
       const { pdf } = await import("@react-pdf/renderer");
       const blob = await pdf(
-        <YearlySheetPDF projection={projection} emp={emp} year={year} salary={salary} monthLines={monthLines}
+        <YearlySheetPDF emp={emp} year={year} salary={salary} monthLines={monthLines}
           thirteenth={thirteenth} pcbArr={pcbArr} customItemsByMonth={customItemsByMonth}
           effMonth={effMonth} grossParts={grossParts}
           qualificationLabel={qualificationLabel} qualificationAmount={qualificationAmount}
@@ -3726,28 +3696,6 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
             style={previewScale
               ? { zoom: previewScale, width: PRINTABLE.width / previewScale, padding: 0 }
               : { maxWidth: 1400, margin: "0 auto" }}>
-        {/* The assumption, stated on the paper.
-            Deliberately not print:hidden and deliberately above the figures:
-            somebody reading the statement meets it before the first number. */}
-        {/* Two lines, and the heading runs into them. At five it added 149
-            pixels to a sheet that is fitted to the page by scaling, so the
-            whole statement shrank from 0.54 to 0.48 to make room for the
-            warning — every figure on it smaller, to carry one note. Same
-            words as the PDF copy, for the same reason. */}
-        {projection && (
-          <div className="ys-projection mb-2 rounded border-2 border-amber-500 bg-amber-50 px-3 py-1.5">
-            <p className="text-[11px] leading-snug text-amber-900">
-              <span className="font-bold uppercase tracking-wider text-amber-800">
-                Projected — not awarded.
-              </span>{" "}
-              No revision recorded for {year}; these figures continue the salary effective{" "}
-              {fmtDate(projection.continuingFrom)} and assume a further{" "}
-              {formatCurrency(projection.amount)} increment from{" "}
-              {MONTHS[projection.fromMonth - 1]}, the same award as last time. Every figure below
-              rests on that — a projection for planning, not a statement of pay.
-            </p>
-          </div>
-        )}
 
         {/* Header */}
         <div className="ys-head text-center mb-4">
