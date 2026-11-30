@@ -63,8 +63,10 @@ const LCM_LOCATIONS = [
 const TRAVEL_TYPES = [
   { value: "petrol",  label: "Petrol" },
   { value: "train",   label: "Train Ticket" },
+  { value: "grab",    label: "Grab / e-hailing" },
   { value: "airfare", label: "Airfare" },
   { value: "mileage", label: "Mileage (RM0.70/km)" },
+  { value: "other",   label: "Other" },
 ] as const;
 type TravelType = typeof TRAVEL_TYPES[number]["value"];
 interface TravelItem {
@@ -1574,6 +1576,8 @@ export default function SubmitPVPage() {
                     placeholder={
                       item.travel_type === "petrol"  ? "e.g. Petrol — Tapah to Cameron Highlands"
                       : item.travel_type === "train"   ? "e.g. KL Sentral → Ipoh (KTM)"
+                      : item.travel_type === "grab"    ? "e.g. Grab — Luther Centre to KLIA"
+                      : item.travel_type === "other"   ? "e.g. Toll and parking, Ipoh trip"
                       : "e.g. KL → Kota Kinabalu (AirAsia)"
                     }
                     onChange={e => updateTravelItem(idx, { description: e.target.value })} />
@@ -2232,7 +2236,7 @@ export default function SubmitPVPage() {
                             </div>
                           ) : (
                             <input className="w-full outline-none text-xs bg-transparent border-0 py-0.5 placeholder:text-stone-300"
-                              placeholder={item.travel_type === "petrol" ? "e.g. Petrol — Tapah to Cameron Highlands" : item.travel_type === "train" ? "e.g. KL Sentral → Ipoh (KTM)" : item.travel_type === "airfare" ? "e.g. KL → Kota Kinabalu (AirAsia)" : "Description"}
+                              placeholder={item.travel_type === "petrol" ? "e.g. Petrol — Tapah to Cameron Highlands" : item.travel_type === "train" ? "e.g. KL Sentral → Ipoh (KTM)" : item.travel_type === "grab" ? "e.g. Grab — Luther Centre to KLIA" : item.travel_type === "other" ? "e.g. Toll and parking, Ipoh trip" : item.travel_type === "airfare" ? "e.g. KL → Kota Kinabalu (AirAsia)" : "Description"}
                               value={item.description} onChange={e => updateTravelItem(idx, { description: e.target.value })} />
                           )}
                         </td>

@@ -217,7 +217,6 @@ export default function DashboardPage({ profile }: { profile?: UserProfile | nul
     { href: "/hod-activity",   icon: <FileText size={18} />,     label: "My Approvals",    desc: "Vouchers you've acted on", color: "from-violet-500 to-violet-700" },
   ] : [
     { href: "/submit",         icon: <FilePlus size={18} />,    label: "New Request",     desc: "Request a payment",      color: "from-blue-500 to-blue-700" },
-    { href: "/my-pvs",         icon: <FileText size={18} />,    label: "My Submissions",  desc: "Vouchers and requests you raised", color: "from-violet-500 to-violet-700" },
     { href: "/payment-requests",icon: <AlertCircle size={18} />,label: "Payment Req.",    desc: "Track your requests",    color: "from-amber-500 to-amber-600" },
     { href: "/my-leaves",      icon: <Clock size={18} />,       label: "My Leaves",       desc: "Leave applications",     color: "from-emerald-500 to-emerald-700" },
   ];
@@ -428,10 +427,10 @@ export default function DashboardPage({ profile }: { profile?: UserProfile | nul
       {/* ── Main content: PV list + Banking panel ─────────────────────── */}
       <div className={`grid gap-5 ${isFinanceAdmin && bankAccounts.length > 0 ? "md:grid-cols-[1fr_280px]" : "grid-cols-1"}`}>
 
-        {/* My Submissions moved out to /my-pvs — it was the longest block on
-            the page and pushed everything else below the fold on a phone, and
-            a person's own vouchers are a list they go looking for rather than
-            something that needs to greet them every morning. */}
+        {/* The submissions block moved out, and the shortcut to it has gone
+            too: Track Progress follows a claim the whole way, including to the
+            voucher it becomes, so it is the one list to send somebody to.
+            /my-pvs/<id> is still the detail page every voucher links to. */}
 
         {/* Banking panel — Finance Admin only */}
         {isFinanceAdmin && bankAccounts.length > 0 && (
