@@ -12,6 +12,13 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Agent worktrees. Each is a full second checkout of this repo with its
+    // own build output, and a flat-config ignore is anchored to the folder
+    // holding this file, so ".next/**" above never matched theirs. Four of
+    // them were being linted: 121,994 problems, almost all of them webpack
+    // chunks, in a run that took over ten minutes and could not fail on
+    // anything in this checkout because it always failed on those.
+    ".claude/**",
   ]),
 ]);
 

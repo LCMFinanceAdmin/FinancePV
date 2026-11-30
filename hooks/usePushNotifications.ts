@@ -18,7 +18,7 @@ function playNotificationChime() {
   try {
     const ctx = new AudioContext();
     const notes = [1046.5, 783.99, 880, 659.25]; // C6 G5 A5 E5 — descending chime
-    let startTime = ctx.currentTime;
+    const startTime = ctx.currentTime;
     notes.forEach((freq, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();

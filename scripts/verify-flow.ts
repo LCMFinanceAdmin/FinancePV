@@ -31,7 +31,7 @@ import {
   scaleMove, salaryPointOn, standingAgainstScale, ladder,
 } from "../lib/payroll/qualification-scale.ts";
 import { inForceFor } from "../lib/payroll/salary-in-force.ts";
-import { ptptnDue, recordedBalance, needsAttention } from "../lib/payroll/ptptn.ts";
+import { ptptnDue, recordedBalance, needsAttention, type PtptnDirection } from "../lib/payroll/ptptn.ts";
 import {
   adjustmentMonths, groupAdjustments, stepsToTarget, stepsToWrite, sharedDelta, cellAction,
 } from "../lib/payroll/adjustment-range.ts";
@@ -40,7 +40,7 @@ import type { AdjustmentCategory } from "../lib/types.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-function buildScenario(): any {
+function buildScenario(): Scenario {
   const out = execFileSync(
     process.platform === "win32" ? "npx.cmd" : "npx",
     ["--yes", "supabase", "db", "query", "--linked", "-f", join(here, "flow-scenario.sql")],
@@ -70,7 +70,7 @@ interface Scenario {
   points: { qualification_code: string; base_salary: number; effective_from: string }[];
   employees: EmployeeRow[];
   salaries: SalaryRow[];
-  ptptn: any[];
+  ptptn: PtptnDirection[];
   ptptn_taken: { ptptn_id: string; year: number; month: number; amount: number }[];
   adjustments: { month: number; category: string; amount: number; reason: string }[];
 }
@@ -214,7 +214,7 @@ function figureFor(month: number, category: AdjustmentCategory): number | null {
   return figureOf(calcLine({
     gross: fullGross(sal), age: 40, employmentType: "PERMANENT", isOrangAsli: false,
     voluntaryEpf: 0, manualPcb: 0, eplDeduction: 0, is13thMonth: false, month,
-  } as any), category);
+  }), category);
 }
 
 const beforeJuly = figureFor(6, "EPF_EE")!;
@@ -283,8 +283,8 @@ const base = { gross: julyGross, age: 40, employmentType: "PERMANENT" as const,
   isOrangAsli: false, voluntaryEpf: 0, manualPcb: 0, eplDeduction: 0,
   is13thMonth: false, month: 7 };
 
-const plain = calcLine({ ...base } as any);
-const loaded = calcLine({ ...base, ptptnDeduction: 200, adjustments } as any);
+const plain = calcLine({ ...base });
+const loaded = calcLine({ ...base, ptptnDeduction: 200, adjustments });
 
 check("gross is the July salary", plain.gross, julyGross);
 check("PTPTN is carried on the line", loaded.ptptnDeduction, 200);

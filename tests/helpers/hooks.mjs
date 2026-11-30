@@ -36,9 +36,15 @@ const EDGE_STUBS = [
 ];
 
 // The client the shared module builds at the top of the file.
-const URL_IMPORTS = {
-  "https://esm.sh/@supabase/supabase-js@2": "tests/helpers/stub-supabase-js.ts",
-};
+//
+// Matched on the package, not on the whole URL. The function pins an exact
+// version — https://esm.sh/@supabase/supabase-js@2.119.2 today — and keying
+// this on the full string meant that re-pinning it took four test files down
+// with an ERR_UNSUPPORTED_ESM_URL_SCHEME that named neither the version nor
+// this file.
+const URL_IMPORTS = [
+  ["https://esm.sh/@supabase/supabase-js@", "tests/helpers/stub-supabase-js.ts"],
+];
 
 const hasExtension = (s) => /\.(ts|tsx|mts|mjs|js|json)$/.test(s);
 
@@ -49,8 +55,20 @@ const withExtension = (rest) => {
 };
 
 export async function resolve(specifier, context, next) {
-  const stub = STUBS[specifier] ?? URL_IMPORTS[specifier];
+  const stub = STUBS[specifier];
   if (stub) return next(here(stub), context);
+  for (const [prefix, replacement] of URL_IMPORTS) {
+    if (specifier.startsWith(prefix)) return next(here(replacement), context);
+  }
+  // Node cannot fetch one of these, and the error it raises says only that
+  // the scheme is unsupported. A network import added to an edge function
+  // needs a stub above; name it, rather than leaving somebody to work back
+  // from a loader error that does not say which import it choked on.
+  if (specifier.startsWith("https:") || specifier.startsWith("npm:")) {
+    throw new Error(
+      `${specifier} has no stub in tests/helpers/hooks.mjs — an edge function ` +
+      `imports it over the network. Add it to URL_IMPORTS.`);
+  }
   if (specifier.startsWith("@/")) {
     const rest = specifier.slice(2);
     return next(here(withExtension(rest)), context);

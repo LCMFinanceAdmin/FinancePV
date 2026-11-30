@@ -120,8 +120,10 @@ const monthLines = Array.from({ length: 12 }, (_, i) => {
 const dir = process.env.OUT_DIR
   ?? join(process.env.USERPROFILE ?? process.env.HOME ?? ".", "Downloads");
 mkdirSync(dir, { recursive: true });
-// A name per variant, so the three can be compared side by side rather than
-// each overwriting the last.
+// A name per variant, so they can be compared side by side rather than each
+// overwriting the last. They shared one, and checking one variant after
+// running another reads the wrong PDF — which is exactly the mistake this
+// caught me making.
 const out = join(dir, `salary-statement-preview${plain ? "-plain" : ""}${many ? "-many" : ""}.pdf`);
 
 // The footer's make-up block, worked out the way the page works it out: the

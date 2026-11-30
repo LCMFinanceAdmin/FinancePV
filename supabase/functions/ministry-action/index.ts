@@ -61,7 +61,7 @@ Deno.serve(async (req) => {
       // figures are right — and the voucher goes back for the EXCO to decide
       // whether the church should pay, which was never the checker's call.
       const { allowed: settlesIt } = await mayVerifyFor(
-        db, user.email!, profile.ministries, pv.ministry, pv.project,
+        db, user.email!, profile?.ministries ?? null, pv.ministry, pv.project,
       );
 
       // Is there anybody to send it back to?
@@ -176,7 +176,7 @@ Deno.serve(async (req) => {
 
     if (recording) {
       const FINANCE = ["FINANCE_ADMIN", "FINANCE_ADMIN_3"];
-      if (!FINANCE.includes(profile.role)) {
+      if (!FINANCE.includes(profile?.role ?? "")) {
         return json({ error: "Only a Finance Executive may record a committee's verification." }, 403);
       }
       if (action !== "APPROVED") {
@@ -198,7 +198,7 @@ Deno.serve(async (req) => {
       // Recording a decision in the name of a person with no standing over the
       // ministry would produce a signature that means nothing.
       const { allowed: namedMay } = await mayVerifyFor(
-        db, onBehalfEmail, named.ministries, pv.ministry, pv.project,
+        db, onBehalfEmail, named?.ministries ?? null, pv.ministry, pv.project,
       );
       if (!namedMay) {
         return json({
@@ -222,7 +222,7 @@ Deno.serve(async (req) => {
     // for the whole ministry or for this budget line in particular.
     const { allowed, delegated } = recording
       ? { allowed: true, delegated: false }
-      : await mayVerifyFor(db, user.email!, profile.ministries, pv.ministry, pv.project);
+      : await mayVerifyFor(db, user.email!, profile?.ministries ?? null, pv.ministry, pv.project);
     if (!allowed) return json({ error: "Not your ministry" }, 403);
 
     // What this body may commit.
@@ -407,7 +407,7 @@ Deno.serve(async (req) => {
 
     return json({ ok: true, status: newStatus });
   } catch (err) {
-    return json({ error: err.message }, 500);
+    return json({ error: err instanceof Error ? err.message : String(err) }, 500);
   }
 });
 

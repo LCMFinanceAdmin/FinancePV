@@ -1,4 +1,18 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+// Pinned to an exact version, for the reason set out in _shared/push.ts.
+//
+// "@2" means whatever esm.sh resolves it to on the day of the deploy, so
+// two functions deployed months apart run different libraries and a
+// deploy can pick up a release that does not boot. That is precisely how
+// web-push took admin-action down for a week, and there is no reason this
+// import is safer — it was only luckier.
+//
+// 2.119.2 is what "@2" resolved to on 30 November 2026, so pinning it
+// changes nothing about what runs today. Verified on a throwaway function
+// before being committed: it boots, and createClient is a function.
+//
+// Moving this is a deliberate upgrade. Deploy one function first and check
+// it answers before deploying the rest.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.119.2";
 
 export function getServiceClient() {
   return createClient(
@@ -17,15 +31,48 @@ export function getUserClient(jwt: string) {
 
 // Tolerates duplicate user_roles rows for the same email — .single() errors
 // and silently returns null in that case, which surfaces as a misleading 403.
+/**
+ * A directory profile with the signing credentials attached.
+ *
+ * The directory half is whatever `columns` asked for — ask for "role" alone
+ * and full_name is genuinely not there — so those fields are optional. The
+ * credential half is added by the helper itself and is always present.
+ */
+export interface Profile {
+  role?: string | null;
+  full_name?: string | null;
+  email?: string | null;
+  ministries?: string[] | null;
+  pin_hash: string | null;
+  has_pin: boolean;
+  saved_signature: null;
+  saved_signatures: Record<string, string>;
+  pin_failed_attempts: number;
+  pin_last_failed_at: string | null;
+  pin_locked_until: string | null;
+}
+
+/** The credential columns, as they come back — the lockout three may not exist yet. */
+interface CredentialRow {
+  pin_hash?: string | null;
+  has_pin?: boolean | null;
+  saved_signatures?: Record<string, string> | null;
+  pin_failed_attempts?: number | null;
+  pin_last_failed_at?: string | null;
+  pin_locked_until?: string | null;
+}
+
 export async function getProfileByEmail(
   db: ReturnType<typeof getServiceClient>,
   email: string,
   columns = "role,full_name",
   // Set on the one retry below, so a directory fault can never loop.
   aliased = false,
-): Promise<Record<string, unknown> | null> {
+): Promise<Profile | null> {
   const { data } = await db.from("user_roles").select(columns).eq("email", email).limit(1);
-  const profile = data?.[0];
+  // `columns` is a runtime string, so the client cannot type the row. It is
+  // whatever was asked for, which is exactly what Partial<Profile> says.
+  const profile = (data as Partial<Profile>[] | null)?.[0];
 
   // An office account and a personal address can belong to the same person, and
   // only one of them carries the role. Signing in with the other found nothing
@@ -47,23 +94,24 @@ export async function getProfileByEmail(
   // there if they are not present yet. Without that, the gap between deploying
   // and migrating is a gap in which no signatory can approve anything — the
   // failed select returns no credentials at all, and every PIN reads as unset.
-  let { data: credentials, error: credError } = await db
+  const withLockout = await db
     .from("user_security_credentials")
     .select("pin_hash,has_pin,saved_signatures,pin_failed_attempts,pin_last_failed_at,pin_locked_until")
     .eq("email", email)
     .maybeSingle();
+  let credentials = withLockout.data as CredentialRow | null;
 
   // Only retry when the *query* failed — which, before migration 111 landed,
   // meant the lockout columns were not there yet. Most people have no
   // credentials row at all (no PIN, no saved signature), and retrying for them
   // would be a second round trip on every action for nothing.
-  if (credError) {
+  if (withLockout.error) {
     const fallback = await db
       .from("user_security_credentials")
       .select("pin_hash,has_pin,saved_signatures")
       .eq("email", email)
       .maybeSingle();
-    credentials = fallback.data;
+    credentials = fallback.data as CredentialRow | null;
   }
 
   return {

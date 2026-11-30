@@ -146,7 +146,14 @@ export function PcbCell({
           figure here", which on the 13th-month row is the one thing
           Finance needs to notice. The pencil on a custom item went the
           same way earlier and for the same reason. */}
-      {value.source === "none" ? <span className="text-stone-400">—</span> : num(value.amount)}
+      {value.source === "none"
+        ? (value.suggestion
+            // The suggestion in the cell, in brackets and in lighter ink, so
+            // it cannot be mistaken for a figure somebody has agreed to. It
+            // is not in the total and it is not in the net.
+            ? <span className="text-[#4a6da7]/70 italic">({num(value.suggestion)})</span>
+            : <span className="text-stone-400">—</span>)
+        : num(value.amount)}
     </span>
   );
 }

@@ -80,7 +80,6 @@ export default function PublicBookingPage() {
       const n = (it.dates ?? []).length;
       return { ...it, rate_per_session: rate, sessions: n, subtotal: rate * n };
     }));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bookerType, facilities]);
 
   const total = items.reduce((s, i) => s + i.subtotal, 0);

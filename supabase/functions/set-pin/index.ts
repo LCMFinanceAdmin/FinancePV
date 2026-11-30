@@ -20,7 +20,7 @@ Deno.serve(async (req) => {
     if (reset) {
       if (!target_user_id) return json({ error: "target_user_id required to reset a PIN" }, 400);
       const caller = await getProfileByEmail(db, user.email!, "role");
-      if (!["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3"].includes(caller?.role)) {
+      if (!["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3"].includes(caller?.role ?? "")) {
         return json({ error: "Finance Executive only" }, 403);
       }
       const { data: target } = await db.from("user_roles").select("email").eq("id", target_user_id).maybeSingle();
@@ -40,7 +40,7 @@ Deno.serve(async (req) => {
     if (unlock) {
       if (!target_user_id) return json({ error: "target_user_id required to unlock a PIN" }, 400);
       const caller = await getProfileByEmail(db, user.email!, "role");
-      if (!["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3"].includes(caller?.role)) {
+      if (!["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3"].includes(caller?.role ?? "")) {
         return json({ error: "Finance Executive only" }, 403);
       }
       const { data: target } = await db.from("user_roles").select("email").eq("id", target_user_id).maybeSingle();
@@ -60,7 +60,7 @@ Deno.serve(async (req) => {
     if (target_user_id) {
       // Admin setting someone else's PIN — must be Finance Executive
       const caller = await getProfileByEmail(db, user.email!, "role");
-      if (!["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3"].includes(caller?.role)) {
+      if (!["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3"].includes(caller?.role ?? "")) {
         return json({ error: "Finance Executive only" }, 403);
       }
       const { data: target } = await db.from("user_roles").select("email").eq("id", target_user_id).maybeSingle();
@@ -83,7 +83,7 @@ Deno.serve(async (req) => {
 
     return json({ ok: true });
   } catch (err) {
-    return json({ error: err.message }, 500);
+    return json({ error: err instanceof Error ? err.message : String(err) }, 500);
   }
 });
 

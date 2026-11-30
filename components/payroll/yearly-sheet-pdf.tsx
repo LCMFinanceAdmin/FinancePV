@@ -204,7 +204,7 @@ export function YearlySheetPDF({ emp, year, salary, monthLines, thirteenth, pcbA
   const makeUpTotal = partsAsAt.reduce((t, p) => t + p.value, 0);
   const startedIn = emp.date_commenced ? emp.date_commenced.slice(0, 4) : null;
   const makeUpLabel = (key: GrossPartKey) => ({
-    basic: "Basic",
+    basic: "Starting Base Salary",
     carried: startedIn ? `Increment accumulated (since ${startedIn})` : "Increment accumulated",
     current: `Increment ${year}`,
     experience: "Experience",

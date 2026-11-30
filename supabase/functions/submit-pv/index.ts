@@ -37,7 +37,8 @@ Deno.serve(async (req) => {
     const profile = await getProfileByEmail(db, user.email!, "*");
 
     const d = await req.json();
-    const pvType = ["BAM", "LSC", "HLE"].includes(d.pv_type) ? d.pv_type as "BAM" | "LSC" | "HLE" : "LCM";
+    const pvType = ["BAM", "LSC", "HLE", "LGB"].includes(d.pv_type)
+      ? d.pv_type as "BAM" | "LSC" | "HLE" | "LGB" : "LCM";
 
     // An earlier voucher this PV follows from. The number is stored as typed —
     // vouchers predating this system get quoted too — while the id is resolved
@@ -58,7 +59,7 @@ Deno.serve(async (req) => {
 
     // ── BAM PV flow ─────────────────────────────────────────────────────
     if (pvType === "BAM") {
-      if (!BAM_ROLES.includes(profile?.role)) {
+      if (!BAM_ROLES.includes(profile?.role ?? "")) {
         return json({ error: "Only Finance Executive or Building Manager can submit BAM PVs" }, 403);
       }
 
@@ -191,7 +192,7 @@ Deno.serve(async (req) => {
     //    (Hong Leong). Each has its own numbering series; the approval chain is
     //    the same as an LCM voucher, because the same officers sign them. ──
     if (pvType === "LSC" || pvType === "HLE" || pvType === "LGB") {
-      if (!["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3"].includes(profile?.role)) {
+      if (!["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3"].includes(profile?.role ?? "")) {
         return json({ error: "Finance Executive only" }, 403);
       }
       const drawNo = pvType === "LSC" ? nextLscPvNo
@@ -286,7 +287,7 @@ Deno.serve(async (req) => {
     // approves before a voucher exists. The form has always worked this way —
     // this endpoint did not, so the request stage was a convention rather than
     // a rule and the EXCO's verification could be stepped around.
-    if (!["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3", "GENERAL_MANAGER"].includes(profile?.role)) {
+    if (!["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3", "GENERAL_MANAGER"].includes(profile?.role ?? "")) {
       return json({
         error: "Raise this as a Payment Request — your ministry verifies it and the General Manager approves it, then Finance issues the voucher.",
       }, 403);
@@ -299,7 +300,7 @@ Deno.serve(async (req) => {
     const { data: deptData } = await db.from("departments").select("head_email,head_name").eq("name", d.dept).single();
     const hasDeptHead = deptData?.head_email?.trim();
     const applicantEmail = (d.applicant_email || user.email || "").toLowerCase().trim();
-    const isApplicantHead = hasDeptHead && deptData.head_email.toLowerCase().trim() === applicantEmail;
+    const isApplicantHead = !!hasDeptHead && hasDeptHead.toLowerCase() === applicantEmail;
     // A PV raised from an approved Payment Request has already been verified
     // by the ministry's own EXCO and approved by the GM, so it starts at the
     // Finance stage rather than asking the same committee to verify twice.
@@ -486,7 +487,7 @@ Deno.serve(async (req) => {
 
     return json({ ok: true, pv_no: pvNo, pv_id: lcmPvId, status: initialStatus });
   } catch (err) {
-    return json({ error: err.message }, 500);
+    return json({ error: err instanceof Error ? err.message : String(err) }, 500);
   }
 });
 

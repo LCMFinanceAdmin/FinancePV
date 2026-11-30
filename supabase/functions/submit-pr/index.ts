@@ -55,7 +55,7 @@ Deno.serve(async (req) => {
     const savedExcoSignature =
       (profile?.saved_signatures as Record<string, string> | null)?.[EXCO_APPROVAL_ROLE] ?? null;
     const selfRaisedByExco =
-      isExcoRole(profile?.role) && ministries.includes(ministry) && !!savedExcoSignature;
+      isExcoRole(profile?.role ?? "") && ministries.includes(ministry) && !!savedExcoSignature;
 
     const excoSignature = selfRaisedByExco ? savedExcoSignature : null;
 
@@ -164,7 +164,7 @@ Deno.serve(async (req) => {
 
     return json({ ok: true, request_no, id: pr.id, status: pr.status });
   } catch (err) {
-    return json({ error: err.message }, 500);
+    return json({ error: err instanceof Error ? err.message : String(err) }, 500);
   }
 });
 

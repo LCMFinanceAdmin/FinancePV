@@ -475,8 +475,11 @@ export default function BankingPage() {
       showToast("Statement uploaded");
       setStmtUploadAcc(null); setStmtMonth(""); setStmtFile(null); setStmtNotes("");
       await load();
-    } catch (e: any) {
-      showToast(e.message ?? "Upload failed", false);
+    } catch (e) {
+      // A PostgrestError carries a message and is not an Error, so
+      // instanceof would throw away the half worth showing.
+      const said = typeof e === "object" && e !== null && "message" in e ? e.message : null;
+      showToast(typeof said === "string" && said ? said : "Upload failed", false);
     } finally {
       setUploadingStmt(false);
     }

@@ -22,7 +22,8 @@ import { useState, useEffect } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
-import { Wallet, Download, Loader2, TrendingUp, Landmark, HandCoins, Info, ReceiptText } from "lucide-react";
+import { Wallet, Download, Loader2, TrendingUp, Landmark, HandCoins, Info, ReceiptText, FileSpreadsheet } from "lucide-react";
+import { buildYearSheet, yearsWithStatement } from "@/lib/payroll/sheet-from-lines";
 import Link from "next/link";
 import type { PayrollEmployee, PayrollSalary } from "@/lib/types";
 
@@ -43,7 +44,7 @@ interface Line {
   id: string; run_id: string; employee_id: string; employee_name: string;
   gross: number; pcb: number; epf_ee: number; epf_er: number;
   socso_ee: number; socso_er: number; eis_ee: number; eis_er: number;
-  epl: number; ptptn?: number; net: number; skbbk: number;
+  epl: number; ptptn?: number; net: number; skbbk: number; total_lcm?: number;
   /** Unpaid leave as the run finalised it — migration 258. */
   unpaid_days?: number; unpaid_amount?: number;
   custom_items: unknown; adjustments: unknown;
@@ -73,6 +74,7 @@ function MySalaryInner() {
   const [runs, setRuns] = useState<Run[]>([]);
   const [lines, setLines] = useState<Line[]>([]);
   const [downloading, setDownloading] = useState<string | null>(null);
+  const [buildingYear, setBuildingYear] = useState<number | null>(null);
   const [entitlements, setEntitlements] = useState<Entitlement[]>([]);
   const [error, setError] = useState("");
 
@@ -176,6 +178,49 @@ function MySalaryInner() {
     }
   }
 
+  /**
+   * The statement for one year, as Finance finalised it.
+   *
+   * Not recomputed: buildYearSheet reads the finalised run lines, so this
+   * is the same arithmetic Finance printed and not a second opinion about
+   * it. Re-finalise a month and the next download says so.
+   */
+  async function downloadStatement(year: number) {
+    if (!emp) return;
+    const sheet = buildYearSheet({ emp, salaries, lines, runs, year });
+    if (!sheet) return;
+    setBuildingYear(year);
+    try {
+      const [{ pdf }, { YearlySheetPDF }] = await Promise.all([
+        import("@react-pdf/renderer"),
+        import("@/components/payroll/yearly-sheet-pdf"),
+      ]);
+      const blob = await pdf(
+        <YearlySheetPDF
+          emp={emp}
+          year={year}
+          salary={sheet.salary}
+          monthLines={sheet.monthLines}
+          thirteenth={sheet.thirteenth}
+          pcbArr={sheet.pcbArr}
+          customItemsByMonth={sheet.customItemsByMonth}
+          effMonth={sheet.effMonth}
+          grossParts={sheet.grossParts}
+        />
+      ).toBlob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Salary_Statement_${emp.full_name.replace(/\s+/g, "_")}_${year}.pdf`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not build the statement");
+    } finally {
+      setBuildingYear(null);
+    }
+  }
+
   if (loading) {
     return <div className="cloudlight-page"><p className="py-16 text-center text-sm text-stone-400">Loading…</p></div>;
   }
@@ -211,6 +256,8 @@ function MySalaryInner() {
     : 0;
 
   const finalized = runs.filter(r => r.status === "FINALIZED");
+  // A year is on offer when a finalised run in it paid this person.
+  const statementYears = yearsWithStatement(runs, lines);
 
   return (
     <div className="cloudlight-page max-w-5xl">
@@ -333,6 +380,50 @@ function MySalaryInner() {
                     disabled={downloading === run.id || !line}
                     className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#4a6da7] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#3d5a8f] disabled:opacity-40">
                     {downloading === run.id
+                      ? <><Loader2 size={13} className="animate-spin" /> Building…</>
+                      : <><Download size={13} /> Download</>}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+
+      {/* ── Yearly salary statement ─────────────────────────────────────── */}
+      {/* One sheet a year, the same one Finance prints. It is built from the
+          finalised lines rather than worked out again here, so the two cannot
+          drift apart, and a month Finance re-finalises shows through on the
+          next download. */}
+      <Card className="mb-4">
+        <CardHeader className="flex items-center gap-2">
+          <FileSpreadsheet size={15} className="text-[#4a6da7]" />
+          <span className="text-sm font-bold text-stone-800">Yearly Salary Statement</span>
+        </CardHeader>
+        {statementYears.length === 0 ? (
+          <CardBody>
+            <p className="text-sm text-stone-500">
+              A statement appears here for each year, once Finance has finalised a month in it.
+            </p>
+          </CardBody>
+        ) : (
+          <div className="divide-y divide-[#eef4fc]">
+            {statementYears.map(y => {
+              const paid = finalized.filter(r => r.year === y && r.month <= 12).length;
+              return (
+                <div key={y} className="flex items-center gap-4 px-5 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold text-stone-800">Year {y}</div>
+                    <div className="text-xs text-stone-500">
+                      {paid === 12 ? "All twelve months" : `${paid} month${paid === 1 ? "" : "s"} finalised`}
+                      {finalized.some(r => r.year === y && r.month === 13) ? " · includes the 13th month" : ""}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => downloadStatement(y)}
+                    disabled={buildingYear === y}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#4a6da7] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#3d5a8f] disabled:opacity-40">
+                    {buildingYear === y
                       ? <><Loader2 size={13} className="animate-spin" /> Building…</>
                       : <><Download size={13} /> Download</>}
                   </button>

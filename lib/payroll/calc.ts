@@ -460,6 +460,25 @@ export function incrementPaidFrom(
   return { year: month >= eff ? year : year - 1, month: eff };
 }
 
+/**
+ * The increment year the award on a salary row belongs to.
+ *
+ * Not the year the row was keyed, and not the year being looked at: the
+ * twelve-month period the award was made for. A row effective 17 November
+ * 2026 on a January cycle belongs to 2026; the same row on a July cycle
+ * belongs to the period that opened in July 2026, which is also 2026.
+ *
+ * Null where the row has no effective date, and then nothing can be said
+ * about which year it belongs to and callers leave their behaviour alone.
+ */
+export function incrementAwardYear(
+  effectiveFrom: string | null | undefined,
+  dateCommenced: string | null,
+  incrementMonthOverride?: number | null,
+): number | null {
+  return incrementPaidFrom(effectiveFrom, dateCommenced, incrementMonthOverride)?.year ?? null;
+}
+
 /** Is `(year, month)` at or after the month an increment starts being paid? */
 function atOrAfter(year: number, month: number, from: { year: number; month: number }): boolean {
   return year > from.year || (year === from.year && month >= from.month);
@@ -742,8 +761,34 @@ export function grossComponentsForMonth(
   const add = (label: string, amount: number, bucket: GrossBucket) => {
     if (amount > 0) out.push({ label, amount, bucket });
   };
-  add("Increment (accumulated)", Number(s.increment_carried), "carried");
-  if (incrementApplies) add("Current year increment", Number(s.increment_current), "current");
+  // An award stops being "this year's" once the year moves past it.
+  //
+  // The salary row holds one current increment and the years roll on without
+  // it. Shown against 2027, a row carrying the award made for 2026 put that
+  // 90 under a column headed "Increment 2027", with a tooltip calling it the
+  // award for the 2027 increment year — a 2027 award nobody had made — while
+  // the accumulated column beside it stayed 90 short. Both columns summed to
+  // the right gross, so no figure was wrong and the explanation of the figure
+  // was, for every one of the 54 people carrying a current increment on any
+  // year after the one their salary row belongs to.
+  //
+  // So it moves buckets, and nothing else. Same amount, same gross, same
+  // statutory contributions, same net — it is simply counted among what has
+  // accumulated rather than announced as this year's news. Where there is no
+  // period to compare against, nothing is known and nothing changes.
+  // The period, not the calendar year. An award for July 2026 runs to June
+  // 2027 and is still the current one throughout — calling it accumulated in
+  // the January is the same mistake, made at the other end, that withheld it
+  // from a pastor for six months a year. It becomes history when the next
+  // period opens.
+  const awardIsHistoric = !!paidFrom && !!period
+    && atOrAfter(period.year, month, { year: paidFrom.year + 1, month: paidFrom.month });
+  add("Increment (accumulated)",
+      Number(s.increment_carried) + (awardIsHistoric ? Number(s.increment_current) : 0),
+      "carried");
+  if (!awardIsHistoric && incrementApplies) {
+    add("Current year increment", Number(s.increment_current), "current");
+  }
   add("Experience bonus", Number(s.experience_bonus), "experience");
   add("Family allowance", Number(s.family_allowance), "allowance");
   // Left off a 13th month, because a secondment allowance is not paid a

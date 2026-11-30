@@ -163,7 +163,7 @@ Deno.serve(async (req) => {
       return json({ ok: true, status: "REJECTED" });
     }
   } catch (err) {
-    return json({ error: err.message }, 500);
+    return json({ error: err instanceof Error ? err.message : String(err) }, 500);
   }
 });
 

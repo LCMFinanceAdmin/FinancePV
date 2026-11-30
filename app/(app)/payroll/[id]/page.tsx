@@ -1,17 +1,18 @@
 "use client";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Wallet, TrendingUp, TrendingDown, Minus, Clock, Table2, Download, Printer, Plus, X, Share2, ListPlus, Trash2, HandCoins, FolderOpen, User, Receipt, ExternalLink, Scale, Pencil, Repeat, ChevronDown, Church, GraduationCap, AlertTriangle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
-import { calcLine, ageAt, incrementEffectiveMonth, grossForMonth, monthDays, grossComponentsForMonth, grossBreakdownForMonth, grossPartsAsAt, thirteenthMonthBase, thirteenthMonthItems, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type GrossPartKey, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
-import { installmentForMonth, installmentAmount, outstandingAfter, totalRepayable } from "@/lib/payroll/loan";
+import { calcLine, ageAt, incrementEffectiveMonth, incrementAwardYear, grossForMonth, monthDays, grossBreakdownForMonth, grossPartsAsAt, thirteenthMonthBase, thirteenthMonthItems, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type GrossPartKey, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
+import { installmentForMonth, outstandingAfter } from "@/lib/payroll/loan";
 import { groupAdjustments, compressMonths } from "@/lib/payroll/adjustment-range";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
 import { thirteenthMonthFor } from "@/lib/payroll/thirteenth-month";
 import { itemAppliesToMonth, itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
 import { pcbForMonth } from "@/lib/payroll/pcb";
+import { suggestPcb, categoryFor, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
 import { ptptnForYear, recordedBalance, needsAttention, type PtptnRecord, type PtptnDeduction } from "@/lib/payroll/ptptn";
 import { PcbCell } from "@/components/payroll/pcb-cell";
 import { useToast, Toast } from "@/components/ui/toast";
@@ -29,10 +30,13 @@ import {
   ladder, labelOf, scaleMove, monthAfter, baseSalaryOn,
   type QualificationRung, type SalaryPoint,
 } from "@/lib/payroll/qualification-scale";
-import type { PayrollEmployee, PayrollSalary, EmployeeLoan, UserProfile, PayrollEmployeeCustomItem, PayrollUnpaidLeave,
+import type { PayrollEmployee, PayrollSalary, EmployeeLoan, LoanRepayment, UserProfile, PayrollEmployeeCustomItem, PayrollUnpaidLeave,
   PayrollAdjustment, AdjustmentCategory } from "@/lib/types";
 import { ADJUSTMENT_CATEGORIES, adjustmentLabel } from "@/lib/types";
 import { YearlySheetPDF } from "@/components/payroll/yearly-sheet-pdf";
+import { chooseScale, a4Landscape } from "@/lib/payroll/fit-to-page";
+import { payslipParts, payslipDept } from "@/lib/payroll/payslip-lines";
+import { openPayslip } from "@/components/payroll/payslip-html";
 import { EmployeeDocuments } from "@/components/payroll/employee-documents";
 import { AdjustmentModal } from "@/components/payroll/adjustment-modal";
 import { PayItemModal } from "@/components/payroll/pay-item-modal";
@@ -185,6 +189,7 @@ export default function PayrollEmployeePage() {
   const [emp, setEmp] = useState<PayrollEmployee | null>(null);
   const [salaries, setSalaries] = useState<PayrollSalary[]>([]);
   const [loans, setLoans] = useState<EmployeeLoan[]>([]);
+  const [loanRepayments, setLoanRepayments] = useState<LoanRepayment[]>([]);
   /**
    * Allowances, which are recurring PVs rather than payroll.
    *
@@ -229,6 +234,10 @@ export default function PayrollEmployeePage() {
    * statement and get different annual PCB.
    */
   const [keyedPcb, setKeyedPcb] = useState<Record<number, number>>({});
+  // The year's MTD tables. Absent — a year nobody has keyed — means no
+  // suggestion at all rather than a suggestion computed from nothing.
+  const [pcbBands, setPcbBands] = useState<PcbBand[]>([]);
+  const [pcbReliefs, setPcbReliefs] = useState<PcbReliefs | null>(null);
   const [paidPcb, setPaidPcb] = useState<Record<number, number>>({});
   /**
    * PTPTN directions on this employee, and what has been deducted against
@@ -304,6 +313,9 @@ export default function PayrollEmployeePage() {
    * Index 0-11 are January to December and index 12 is the bonus, which is how
    * the sheet has always held them.
    */
+  // Deliberately suggestion-free: this is the array the arithmetic reads, and
+  // a suggestion must never reach a net figure. The display view below adds
+  // them, after monthLines, which is what the suggestion is computed from.
   const pcbView = useMemo(
     () => Array.from({ length: 13 }, (_, i) =>
       pcbForMonth(i + 1, paidPcb[i + 1], keyedPcb[i + 1], Number(emp?.fixed_pcb ?? 0))),
@@ -466,15 +478,19 @@ export default function PayrollEmployeePage() {
       .order("created_at", { ascending: false })
       .limit(100);
     setAuditLog((data ?? []) as typeof auditLog);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supabase, id]);
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [{ data: e }, { data: s }, { data: ln }, { data: allw }, { data: tmpl }, { data: cg }] = await Promise.all([
+    const [{ data: e }, { data: s }, { data: ln }, { data: reps }, { data: allw }, { data: tmpl }, { data: cg },
+           { data: bands }, { data: reliefRow }] = await Promise.all([
       supabase.from("payroll_employees").select("*").eq("id", id).single(),
       supabase.from("payroll_salary").select("*").eq("employee_id", id).order("effective_from", { ascending: false }).order("created_at", { ascending: false }),
       supabase.from("employee_loans").select("*").eq("employee_id", id).order("created_at", { ascending: false }),
+      // What has actually been repaid: the opening balance brought forward and
+      // anything a finalised run has taken since. The loan register reads these
+      // and this page did not, which is how the two came to disagree.
+      supabase.from("loan_repayments").select("*").order("year").order("month"),
       supabase.from("recurring_pvs")
         .select("id,name,amount,frequency,active,next_due,group_name,current_pv_no,current_pv_status")
         .eq("employee_id", id).order("name"),
@@ -482,15 +498,35 @@ export default function PayrollEmployeePage() {
         .ilike("group_name", "%Allowance%").eq("active", true).limit(1),
       // For the postings panel below — the same 52 the modal picks from.
       supabase.from("congregations").select("id, name").order("name"),
+      // The year's MTD tables — migration 289. Finance keys them; nothing
+      // here derives a tax figure.
+      supabase.from("payroll_pcb_bands").select("*").eq("year", year).order("from_amount"),
+      supabase.from("payroll_pcb_reliefs").select("*").eq("year", year).maybeSingle(),
     ]);
     setEmp(e as PayrollEmployee);
     setCongregations((cg as { id: string; name: string }[]) ?? []);
     setSalaries((s as PayrollSalary[]) ?? []);
     setLoans((ln as EmployeeLoan[]) ?? []);
+    setLoanRepayments((reps as LoanRepayment[]) ?? []);
     setAllowances((allw as AllowancePv[]) ?? []);
     setAllowanceTemplate(((tmpl as Record<string, unknown>[]) ?? [])[0] ?? null);
+    setPcbBands(((bands ?? []) as Record<string, unknown>[]).map(b => ({
+      from: Number(b.from_amount), to: b.to_amount === null ? null : Number(b.to_amount),
+      m: Number(b.m), ratePct: Number(b.rate_pct),
+      bCat13: Number(b.b_cat_1_3), bCat2: Number(b.b_cat_2),
+    })));
+    setPcbReliefs(reliefRow ? {
+      individual: Number((reliefRow as Record<string, unknown>).individual),
+      spouse: Number((reliefRow as Record<string, unknown>).spouse),
+      perChild: Number((reliefRow as Record<string, unknown>).per_child),
+      perChildInCollege: Number((reliefRow as Record<string, unknown>).per_child_college),
+      epfCap: Number((reliefRow as Record<string, unknown>).epf_cap),
+      minimumWithheld: Number((reliefRow as Record<string, unknown>).minimum_withheld),
+    } : null);
     setLoading(false);
-  }, [supabase, id]);
+    // `year` included: the MTD tables are keyed by year, so stepping the
+    // sheet to another one has to fetch that year's bands and reliefs.
+  }, [supabase, id, year]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -656,7 +692,7 @@ export default function PayrollEmployeePage() {
    * brought one run's worth of history across. Showing nothing for the months
    * before it would be a different wrong answer, and a louder one.
    */
-  const salaryForMonth = (m: number): PayrollSalary | null =>
+  const salaryInForceFor = (m: number): PayrollSalary | null =>
     inForceOrEarliest(salaries, year, m);
 
   /**
@@ -668,6 +704,93 @@ export default function PayrollEmployeePage() {
    * A sheet that steps up mid-year is a confirmation or a mistake, and until
    * this there was no way to tell them apart.
    */
+  /**
+   * Has any salary revision been recorded for the year being shown?
+   *
+   * A sheet for a year with no revision of its own is not wrong — it is the
+   * salary in force, continuing, which is what somebody is actually paid
+   * until a new one is keyed. It just looks identical to the year before and
+   * says nothing about why, so the reading somebody reaches for is "the
+   * increment has gone missing" when the truth is "the increment has not been
+   * awarded yet". One is a bug to chase; the other is 54 figures to key off
+   * the paper record.
+   *
+   * A row on its own is not enough to answer it. 49 of the 66 salary rows on
+   * record change no figure at all — the September import left one per
+   * person and the employee-edit path added more — and two of those sit in a
+   * later increment period than the row before them. Counting those as "the
+   * year was revised" would silence this notice for exactly the people whose
+   * history is least trustworthy.
+   */
+  const changedSomething = (i: number): boolean => {
+    const s = salaries[i];
+    const prev = salaries[i + 1];               // salaries run newest first
+    if (!prev) return true;                     // the first record is a change from nothing
+    return COMPONENTS.some(c => Number(s[c.key]) !== Number(prev[c.key]));
+  };
+  const revisionForYear = salaries.some((s, i) =>
+    incrementAwardYear(s.effective_from, emp.date_commenced, emp.increment_month_override) === year
+    && changedSomething(i));
+  /** The revision these figures are continuing, when it belongs to an earlier year. */
+  const continuingFrom = revisionForYear ? null
+    : salaries.find(s => {
+        const y = incrementAwardYear(s.effective_from, emp.date_commenced, emp.increment_month_override);
+        return y !== null && y < year;
+      }) ?? null;
+
+  /**
+   * A year nobody has revised yet, shown as though they had.
+   *
+   * Without this the sheet repeats last year: the award already given rolls
+   * into the accumulated column and the year's own column reads nil, so the
+   * gross, the EPF, the SOCSO and the net are all last year's and the sheet
+   * is no use for working out what next year costs. Which is most of what a
+   * forward year is opened for.
+   *
+   * So where no revision has been recorded, one is assumed: the same
+   * increment again, dated to this person's own increment month. Not
+   * January for everybody — a July-cycle award is not payable in the January
+   * before it opens, and projecting it into those months would reintroduce
+   * the fault that once withheld six months of increment a year.
+   *
+   * The amount is their own last award and nothing else. Increments here run
+   * from RM15 to RM300 and 32 people get none at all, so there is no church
+   * figure to apply; carrying forward what they last had is the only
+   * assumption the record supports. Somebody who had none is projected none.
+   *
+   * It is a projection. The moment a real revision is keyed for the year
+   * this stops entirely — the stored row is in force and nothing is assumed.
+   */
+  const projectedIncrement = (() => {
+    if (!emp) return 0;
+    const inForce = salaryInForceFor(1);
+    if (!inForce) return 0;
+    // Only where the year has nothing of its own; see revisionForYear below.
+    return Number(inForce.increment_current) || 0;
+  })();
+
+  /**
+   * The salary each month is computed from — the stored row, or the assumed
+   * one for a year nobody has revised. Everything downstream reads this: the
+   * gross, the statutory contributions, the net, the PCB suggestion and the
+   * printed sheet, so the projection cannot show in one and not another.
+   */
+  const salaryForMonth = (m: number): PayrollSalary | null => {
+    const s = salaryInForceFor(m);
+    if (!s || !continuingFrom || projectedIncrement <= 0) return s;
+    const effMonthFor = incrementEffectiveMonth(emp.date_commenced, emp.increment_month_override);
+    return {
+      ...s,
+      // Last year's award has become part of what has accumulated, and this
+      // year's is the assumed one on top of it.
+      increment_carried: round2(Number(s.increment_carried) + Number(s.increment_current)),
+      increment_current: projectedIncrement,
+      // Dated to the increment month, so a July-cycle award is still withheld
+      // in the January to June before its period opens.
+      effective_from: `${year}-${String(effMonthFor).padStart(2, "0")}-01`,
+    } as PayrollSalary;
+  };
+
   const probation = probationFacts(emp, salaries);
   // Total service, which for somebody who left and came back is not the
   // same as the engagement the payroll computes from.
@@ -893,6 +1016,72 @@ export default function PayrollEmployeePage() {
   const monthLines: CalcLine[] = current
     ? MONTHS.map((_, i) => lineForMonth(i + 1, adjInput(i + 1))!).filter(Boolean)
     : [];
+
+  /**
+   * What the MTD calculation makes of each month, where nobody has said.
+   *
+   * Computed from the line the sheet already has, so the EPF that comes off
+   * the chargeable income is the EPF this person actually pays — their age
+   * and scheme decide it, and 11% of gross is only right for some of them.
+   *
+   * A month is suggested as though the whole year ran at that month's figures,
+   * which is what the method does for somebody with no prior months: the use
+   * for this is a year that has not started.
+   */
+  /**
+   * What the MTD calculation makes of each month, where nobody has said.
+   *
+   * NOT a hook. It sits below the early returns for loading and for an
+   * employee that could not be found, so as a useMemo it ran on some renders
+   * and not others — React counts hooks and the page died with error #310 on
+   * every load. Thirteen calls to a pure function do not need memoising; a
+   * plain value cannot be called conditionally and so cannot do this again.
+   */
+  const pcbSuggestions = ((): Record<number, number> => {
+    if (!emp || !pcbReliefs || pcbBands.length === 0) return {} as Record<number, number>;
+    const category = categoryFor(emp.marital_status, emp.spouse_working);
+    const out: Record<number, number> = {};
+    for (let m = 1; m <= 12; m++) {
+      const line = monthLines[m - 1];
+      if (!line || line.gross <= 0) continue;
+      const s = suggestPcb({
+        category,
+        childrenUnder18: Number(emp.children_under_18) || 0,
+        childrenInCollege: Number(emp.children_in_college) || 0,
+        monthGross: line.gross, monthEpf: line.epf.ee,
+        futureMonthGross: line.gross, futureMonthEpf: line.epf.ee,
+        monthsRemaining: 12 - m,
+      }, pcbBands, pcbReliefs);
+      out[m] = s.amount;
+    }
+    return out;
+  })();
+
+  /**
+   * Married with no children recorded, which makes a suggestion too high.
+   *
+   * Child relief comes off the chargeable income, so a family nobody has
+   * keyed reads as no family and the figure overstates the deduction. Five of
+   * the eighty-four active records carry a child; that is a record-keeping
+   * gap rather than a childless church, and the suggestion says so instead of
+   * quietly asking for too much tax.
+   */
+  const pcbRecordThin = !!emp
+    && (emp.marital_status ?? "").trim().toLowerCase() === "married"
+    && (Number(emp.children_under_18) || 0) === 0
+    && (Number(emp.children_in_college) || 0) === 0;
+
+  /**
+   * The same thirteen, with the suggestion attached for display.
+   *
+   * Separate from pcbView on purpose. That one feeds calcLine and the printed
+   * statement and must not carry a figure nobody agreed to; this one is only
+   * ever read by the cells.
+   */
+  const pcbDisplay = Array.from({ length: 13 }, (_, i) =>
+    pcbForMonth(i + 1, paidPcb[i + 1], keyedPcb[i + 1], Number(emp?.fixed_pcb ?? 0),
+                pcbSuggestions[i + 1]));
+
 
 
   /**
@@ -1176,8 +1365,8 @@ export default function PayrollEmployeePage() {
     // What the gross is made of, then the gross itself. Asked for because a
     // single figure says what somebody is paid and nothing about why, and the
     // why is what a query about a payslip is nearly always about.
-    { bg: SHEET.gross, group: "Gross", label: "Basic", rule: true,
-      title: "Basic salary on the letter of appointment. A month only part worked carries its shortfall here, so the four columns add up to the Gross beside them." },
+    { bg: SHEET.gross, group: "Gross", label: "Starting Base Salary", rule: true,
+      title: "The starting base salary on the letter of appointment, before any increment. A month only part worked carries its shortfall here, so the four columns add up to the Gross beside them." },
     // Two columns, not one. "Everything awarded since you started" and "what
     // you were awarded this year" are different questions, and the second is
     // the one somebody asks when their pay changes mid-year — it is withheld
@@ -1254,7 +1443,7 @@ export default function PayrollEmployeePage() {
       `${c.label} (${c.type === "allowance" ? "+" : "-"}${c.inGross ? ", in gross" : ""})`);
     // Spelt out here too. A column called EE in a spreadsheet opened six
     // months later by somebody in another office is a column nobody can read.
-    const head = ["Month", "Basic",
+    const head = ["Month", "Starting Base Salary",
       `Increment since ${commencementYear ?? "commencement"}`, `Increment ${year}`,
       "Experience", "Allowances", "Gross", "PCB",
       "EPF Employee", "EPF Employer", "SOCSO Employee", "SKBBK", "SOCSO Employer",
@@ -1574,6 +1763,36 @@ export default function PayrollEmployeePage() {
             <button onClick={() => setYear(y => y + 1)} className="px-2 py-1 text-xs rounded-lg border border-stone-200 hover:bg-stone-50">›</button>
           </div>
         </div>
+        {/* A year nobody has revised. Said once, at the top, rather than left
+            for whoever notices that two sheets read the same. */}
+        {current && continuingFrom && (
+          <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
+            <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-600" />
+            <p className="text-[12px] leading-relaxed text-amber-800">
+              <span className="font-semibold">No salary revision recorded for {year}.</span>{" "}
+              These figures continue the salary effective{" "}
+              {fmtDate(continuingFrom.effective_from)}
+              {projectedIncrement > 0 ? (
+                <>
+                  , with a <span className="font-semibold">projected increment of{" "}
+                  {formatCurrency(projectedIncrement)}</span> from{" "}
+                  {MONTHS[incrementEffectiveMonth(emp.date_commenced, emp.increment_month_override) - 1]}{" "}
+                  — the same award as last time, assumed so the sheet shows what {year} would
+                  cost. Nothing has been awarded: the gross, EPF, SOCSO, EIS and net above all
+                  rest on that assumption until a revision is recorded under Salary &amp;
+                  Allowances.
+                </>
+              ) : (
+                <>
+                  {" "}— so {year} reads the same as the year before it, and no increment has
+                  been awarded. Record one under Salary &amp; Allowances and the gross, EPF,
+                  SOCSO, EIS and net all follow.
+                </>
+              )}
+            </p>
+          </div>
+        )}
+
         {!current ? (
           <p className="text-sm text-stone-400">Add salary components to compute the sheet.</p>
         ) : (
@@ -1650,7 +1869,7 @@ export default function PayrollEmployeePage() {
                           title={adjCell(monthNum, "PCB").title}>
                         <PcbCell
                           employeeId={id} employeeName={emp.full_name} year={year} month={monthNum}
-                          value={pcbView[i]} canEdit={canEditFigures}
+                          value={pcbDisplay[i]} canEdit={canEditFigures}
                           onSaved={() => { setFigureError(""); refreshPcb(); if (showLog) loadLog(); }}
                           onError={setFigureError}
                         />
@@ -1825,7 +2044,7 @@ export default function PayrollEmployeePage() {
                           title={adjCell(13, "PCB").title}>
                         <PcbCell
                           employeeId={id} employeeName={emp.full_name} year={year} month={13}
-                          value={pcbView[12]} canEdit={canEditFigures}
+                          value={pcbDisplay[12]} canEdit={canEditFigures}
                           onSaved={() => { setFigureError(""); refreshPcb(); if (showLog) loadLog(); }}
                           onError={setFigureError}
                         />
@@ -2336,13 +2555,36 @@ export default function PayrollEmployeePage() {
 
             <p className="text-[9px] text-stone-400 mt-2">
               EPF / SOCSO / EIS auto-calculated from the {rates ? year : "default"} rate table (<Link href="/payroll/rates" className="text-[#4a6da7] hover:underline">edit rates</Link>);
-              <span className="font-semibold"> PCB entered manually</span> per month (click a PCB cell).
+              <span className="font-semibold"> PCB entered manually</span> per month (click a PCB cell);
+              a figure in brackets is the MTD suggestion for that month and is not withheld
+              until it is keyed.
               Current-year increment takes effect from <span className="font-semibold">{MONTHS[effMonth - 1]}</span>{" "}
               {emp.increment_month_override != null
                 ? <span className="text-amber-600 font-semibold">(manual override)</span>
                 : `(joined ${effMonth === 1 ? "before" : "after"} July)`}.
               Figures are saved when a payroll run is generated (Phase 5).
             </p>
+
+            {/* A suggestion is only as good as the record under it. Child
+                relief comes off the chargeable income, so a family nobody has
+                keyed reads as no family and the figure asks for too much tax.
+                Said here rather than in each of twelve cells. */}
+            {pcbRecordThin && Object.keys(pcbSuggestions).length > 0 && (
+              <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-800">
+                <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                <span>
+                  Married with no children recorded, so the PCB suggestions above claim no child
+                  relief and are higher than they should be if there are children. Add them on the
+                  employee record and the suggestion will fall.
+                </span>
+              </p>
+            )}
+            {!pcbReliefs && (
+              <p className="mt-2 text-[11px] leading-relaxed text-stone-500">
+                No PCB table has been keyed for {year}, so no suggestion is offered. The bands and
+                reliefs are maintained per year beside the EPF and SOCSO rates.
+              </p>
+            )}
           </>
         )}
       </div>
@@ -2606,9 +2848,28 @@ export default function PayrollEmployeePage() {
                 const nowM = new Date().getMonth() + 1;
                 const remaining = ln.status === "ACTIVE" ? outstandingAfter(ln, nowY, nowM) : ln.status === "SETTLED" ? 0 : ln.term_months;
                 const paidCount = ln.term_months - remaining;
-                const total = totalRepayable(ln);
-                const paidAmt = Array.from({ length: Math.max(0, paidCount) }, (_, i) => installmentAmount(ln, i + 1)).reduce((s, a) => s + a, 0);
-                const balance = Math.max(0, total - paidAmt);
+
+                // What is owed, from what has actually been repaid — the same
+                // sum the loan register does, so the two screens stop giving
+                // different answers about the same loan. They differed on 19
+                // of 20 active loans and by RM118,000 in total, because this
+                // card read the instalments off the calendar and called the
+                // result "Outstanding".
+                //
+                // The schedule is a projection and the library says so: a
+                // month missed, a month paid twice or a lump sum settled off
+                // the books all make the real figure differ. It is kept, as
+                // the schedule position, which is a different question and a
+                // useful one.
+                const reps = loanRepayments.filter(r => r.loan_id === ln.id);
+                const repaid = reps.reduce((s, r) => s + Number(r.amount), 0);
+                // Nothing recorded at all means nothing is known, not that
+                // the whole principal is owed. Four loans would otherwise be
+                // shown as fully repaid on one screen and untouched on the
+                // other; neither figure was earned.
+                const nothingRecorded = ln.status === "ACTIVE" && reps.length === 0;
+                const owed = Math.max(0, round2(Number(ln.principal) - repaid));
+                const balance = ln.status === "SETTLED" ? 0 : owed;
                 const statusStyle: Record<string, string> = {
                   ACTIVE: "bg-green-100 text-green-700",
                   SETTLED: "bg-stone-100 text-stone-500",
@@ -2635,9 +2896,33 @@ export default function PayrollEmployeePage() {
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2 mt-3 text-sm">
                       <Field label="Principal" value={formatCurrency(ln.principal)} />
                       <Field label="Instalment" value={`${formatCurrency(ln.monthly_installment)} / mth`} />
-                      <Field label="Term" value={`${paidCount} / ${ln.term_months} months`} />
-                      <Field label="Outstanding" value={formatCurrency(balance)} />
+                      <Field label="By the schedule" value={`month ${Math.max(0, paidCount)} of ${ln.term_months}`} />
+                      {/* Never "Outstanding" on its own, the way the PTPTN
+                          block below has always been careful to say "our
+                          record": this is the principal less what has been
+                          recorded against it, and what has been recorded is
+                          not always what has been paid. */}
+                      <Field label="Outstanding (our record)"
+                        value={nothingRecorded ? "not recorded" : formatCurrency(balance)} />
                     </div>
+                    {/* The gap that made the two screens disagree. 17 of the
+                        20 active loans have no opening balance keyed, so the
+                        money view reads as though nothing had ever been
+                        repaid — which is exactly what migration 260 built the
+                        opening balance to prevent. */}
+                    {nothingRecorded && (
+                      <p className="mt-3 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-800">
+                        <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                        <span>
+                          Nothing is recorded against this loan — no opening balance, and no
+                          payroll run has taken an instalment. By the schedule it would be at
+                          month {Math.max(0, paidCount)} of {ln.term_months}, but that is the
+                          calendar talking, not the money. Key what was repaid before this system
+                          from the{" "}
+                          <Link href="/payroll/loans" className="font-semibold underline">loan register</Link>.
+                        </span>
+                      </p>
+                    )}
                     {ln.status === "ACTIVE" && (
                       <div className="mt-3">
                         <div className="h-1.5 rounded-full bg-stone-100 overflow-hidden">
@@ -2854,6 +3139,38 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
   });
 
   /**
+   * The scale the sheet will print at, applied to the preview as well — see
+   * fitPreview. Null until it has been measured, and the sheet renders at its
+   * natural size for that one frame so there is something to measure.
+   */
+  const [previewScale, setPreviewScale] = useState<number | null>(null);
+  /** The same figure, readable from the print handlers without re-binding them. */
+  const scaleRef = useRef<number | null>(null);
+  /**
+   * The paper, and the part of it that can be printed on.
+   *
+   * Full A4 landscape is 1123 by 794 CSS pixels at 96 to the inch; the @page
+   * rule takes 10mm off each edge, leaving 1047 by 718 to print in. The
+   * preview draws both — the sheet at its full size, the margin as padding —
+   * so what is on screen is the piece of paper, not an approximation of it.
+   */
+  /**
+   * Slack against a page that is measured and then moves.
+   *
+   * Measured the moment the fonts land, the sheet came back nine pixels under
+   * the page and eleven pixels over it once the paper around it had rendered
+   * — sub-pixel rounding at a fractional zoom, mostly, and it does not settle
+   * in the same place twice. Twenty-four pixels is three percent of the page
+   * and takes the scale from 0.56 to 0.55, which nobody can see. A second
+   * sheet of paper carrying one signature line is not in the same class of
+   * problem.
+   */
+  const FIT_SAFETY_PX = 24;
+  const PRINTABLE = a4Landscape(10);
+  const MARGIN_PX = (10 / 25.4) * 96;
+  const PAPER = { width: PRINTABLE.width + MARGIN_PX * 2, height: PRINTABLE.height + MARGIN_PX * 2 };
+
+  /**
    * Print the sheet and nothing else.
    *
    * This used to hide the page with `visibility: hidden` and pull the sheet out
@@ -2925,6 +3242,8 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
       #ys-print-area .ys-caption { font-size: 22px !important; }
       #ys-print-area .ys-notes,
       #ys-print-area .ys-notes p { font-size: 20px !important; }
+      /* Print scales the type and not the widths, so a block added without a
+         rule here comes out at half the size of its own heading. */
       #ys-print-area .ys-revisions div,
       #ys-print-area .ys-revisions span { font-size: 19px !important; }
       #ys-print-area .ys-revisions .ys-rev-head { font-size: 17px !important; }
@@ -3006,9 +3325,7 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
     `;
     document.head.appendChild(style);
 
-    // A4 landscape less the 10mm margins, in CSS pixels (96 to the inch).
-    const PAGE_W = ((297 - 20) / 25.4) * 96;
-    const PAGE_H = ((210 - 20) / 25.4) * 96;
+    const { width: PAGE_W, height: PAGE_H } = a4Landscape(10);
 
     const mark = () => {
       const area = document.getElementById("ys-print-area");
@@ -3040,10 +3357,17 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
        * all, which is the opposite of what a floor is for: the sheet that was
        * too big to fit printed at full size and ran off the page.
        *
-       * So: try each scale from the largest down, lay the sheet out at the
-       * width that scale will actually give it, and take the first one whose
-       * height lands on the page. Costly-looking, but it is a couple of dozen
-       * layouts once, at print time.
+       * So: lay the sheet out at the width a scale will actually give it, and
+       * search for the largest scale whose height lands on the page.
+       *
+       * The search itself is lib/payroll/fit-to-page, where it can be tested.
+       * It replaced a 5%-step scan with one fault left in it: when nothing
+       * fitted even at the floor it applied NO scale at all, so the single
+       * document that most needed shrinking printed at full size over three
+       * pages. The statement reached that state when PTPTN, the make-up block
+       * and the revision log arrived, each eating a little of the slack the
+       * steps had been tuned against. A floor is a limit on how small to go,
+       * not an instruction to give up.
        */
       const kids = Array.from(area.children) as HTMLElement[];
       if (!kids.length) return;
@@ -3057,25 +3381,38 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
         // impose and came back far too tall.
         area.style.maxWidth = "none";
         area.style.width = `${PAGE_W / scale}px`;
-        // getBoundingClientRect already accounts for zoom, so this is the
-        // height the paper will see.
-        return kids[kids.length - 1].getBoundingClientRect().bottom
-             - kids[0].getBoundingClientRect().top;
+        // getBoundingClientRect accounts for zoom, so this is the height the
+        // paper will see. The element's own box, not the span of its children
+        // — a span starts at the first child's top and so drops any margin
+        // above it, and the sheet's first block carries one. Measured that
+        // way it came back 720 against a 718 page while the box was 743, and
+        // 25 pixels is a second sheet with a signature line on it.
+        return area.getBoundingClientRect().height;
       };
 
-      let chosen = 0;
-      for (let pct = 150; pct >= 40; pct -= 5) {
-        if (heightAt(pct / 100) <= PAGE_H) { chosen = pct / 100; break; }
-      }
-      // Nothing down to 40% fits, so let it paginate rather than shrink the
-      // figures past reading. The break rules above keep that tidy.
+      // 0.3 of the 22px the table is set at for paper is about 7px, which is
+      // where the React-PDF copy of this same statement sets its figures — so
+      // the floor is low enough to be worth printing and no lower.
+      const chosen = chooseScale(heightAt, PAGE_H, { min: 0.3, max: 1.5, safetyPx: FIT_SAFETY_PX });
       area.style.width = "";
       area.style.maxWidth = "";
-      area.style.zoom = chosen ? String(chosen) : "";
+      area.style.zoom = String(chosen);
     };
     const unmark = () => {
       const area = document.getElementById("ys-print-area");
-      if (area) { area.style.zoom = ""; area.style.width = ""; area.style.maxWidth = ""; }
+      // Clearing these outright used to be right, when the preview carried no
+      // inline sizing of its own. It does now — it is laid out as the page —
+      // so clearing them after a print left the sheet at its natural size on
+      // a page-sized sheet of paper until something happened to re-render it.
+      if (area) {
+        area.style.maxWidth = "";
+        if (scaleRef.current) {
+          area.style.zoom = String(scaleRef.current);
+          area.style.width = `${PAGE_W / scaleRef.current}px`;
+        } else {
+          area.style.zoom = ""; area.style.width = "";
+        }
+      }
       for (const el of Array.from(document.querySelectorAll(".ys-print-off, .ys-print-path"))) {
         el.classList.remove("ys-print-off", "ys-print-path");
       }
@@ -3083,7 +3420,61 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
 
     window.addEventListener("beforeprint", mark);
     window.addEventListener("afterprint", unmark);
+
+    /*
+     * Show the page, not the markup it is made of.
+     *
+     * The type sizes above are set for paper and deliberately sit outside the
+     * print media query, because the fit is measured in beforeprint and the
+     * browser has not switched to print styles by then — measuring 10px type
+     * and then printing 22px would answer the wrong question entirely.
+     *
+     * The cost was the preview. A sheet laid out for a 1047px page at 22px
+     * type, dropped into a 1400px modal, is a statement about twice the size
+     * it will print at, running off the bottom of the window with no way to
+     * tell whether it was going to fit. Asked whether it fits on one page,
+     * nobody could answer from looking at it.
+     *
+     * So the preview gets exactly what the printer gets: laid out at the page
+     * width the scale implies, zoomed by that scale. What is on screen is then
+     * one A4 landscape page at 1047 by 718 CSS pixels, which is what comes out
+     * of the printer and fits in a laptop window besides.
+     */
+    const fitPreview = () => {
+      const area = document.getElementById("ys-print-area");
+      if (!area) return;
+      const prev = { zoom: area.style.zoom, width: area.style.width,
+                     maxWidth: area.style.maxWidth, padding: area.style.padding };
+      if (!area.children.length) return;
+      const heightAt = (scale: number) => {
+        area.style.zoom = String(scale);
+        area.style.maxWidth = "none";
+        area.style.width = `${PAGE_W / scale}px`;
+        area.style.padding = "0";
+        return area.getBoundingClientRect().height;
+      };
+      const chosen = chooseScale(heightAt, PAGE_H, { min: 0.3, max: 1.5, safetyPx: FIT_SAFETY_PX });
+      // Restore anything that was set, then apply the answer through React.
+      // Measuring left the element at the last scale it tried.
+      area.style.zoom = prev.zoom;
+      area.style.width = prev.width;
+      area.style.maxWidth = prev.maxWidth;
+      area.style.padding = prev.padding;
+      scaleRef.current = chosen;
+      setPreviewScale(chosen);
+    };
+    // Once the fonts are in. Measured on the next frame instead, the sheet
+    // came back 718 against a 718 page and settled two pixels taller when the
+    // fonts arrived — and the preview would have been showing a scale the
+    // printer was never going to use. The frame is the fallback for a browser
+    // that does not offer document.fonts.
+    let raf = 0;
+    const ready = (document as Document & { fonts?: FontFaceSet }).fonts?.ready;
+    if (ready) ready.then(() => { raf = requestAnimationFrame(fitPreview); });
+    else raf = requestAnimationFrame(fitPreview);
+
     return () => {
+      cancelAnimationFrame(raf);
       window.removeEventListener("beforeprint", mark);
       window.removeEventListener("afterprint", unmark);
       unmark();
@@ -3189,7 +3580,7 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
   const makeUpTotal = partsAsAt.reduce((t, p) => t + p.value, 0);
   /** What each of the five is called on the sheet. */
   const makeUpLabel = (key: GrossPartKey) => ({
-    basic: "Basic",
+    basic: "Starting Base Salary",
     carried: startedIn ? `Increment accumulated (since ${startedIn})` : "Increment accumulated",
     current: `Increment ${year}`,
     experience: "Experience",
@@ -3279,8 +3670,32 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
         </div>
       )}
 
-      {/* Sheet content */}
-      <div id="ys-print-area" className="flex-1 px-6 py-5 max-w-[1400px] mx-auto w-full">
+      {/* Sheet content.
+
+          On screen this sits on a page: a white rectangle the size of A4
+          landscape, on a grey surround, with the sheet inside it laid out and
+          zoomed exactly as the printer will. What is on the screen is the
+          sheet of paper, so "does it fit on one page" is a question somebody
+          can answer by looking.
+
+          print:contents dissolves the frame when printing — the paper is real
+          by then, and a wrapper with a fixed height around it is the kind of
+          thing that turns one page into two. */}
+      <div className="flex justify-center overflow-auto bg-stone-200/70 p-6 print:block print:overflow-visible print:bg-white print:p-0">
+        <div
+          className="shrink-0 bg-white shadow-[0_2px_16px_rgba(22,51,94,0.18)] print:shadow-none print:p-0"
+          style={previewScale
+            ? { width: PAPER.width, height: PAPER.height, padding: MARGIN_PX }
+            : undefined}>
+          {/* Padding goes to nothing once a scale is known, because print
+              zeroes it too — the margin is the page's, drawn by the sheet
+              above rather than by this element. Measured the same way in both
+              places for exactly that reason. */}
+          <div id="ys-print-area" className="px-6 py-5"
+            style={previewScale
+              ? { zoom: previewScale, width: PRINTABLE.width / previewScale, padding: 0 }
+              : { maxWidth: 1400, margin: "0 auto" }}>
+
         {/* Header */}
         <div className="ys-head text-center mb-4">
           <div className="text-[11px] text-stone-500 uppercase tracking-widest mb-0.5">Lutheran Church in Malaysia</div>
@@ -3680,6 +4095,8 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
             <div className="text-[11px] text-stone-400 mt-0.5">Date: ___________________</div>
           </div>
         </div>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -3698,15 +4115,18 @@ function SlipModal({ emp, month, monthNum, year, line, salary, onClose }: {
 }) {
   function n2(n: number) { return n.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function rm(n: number) { return `RM ${n2(n)}`; }
+  /** A pop-up blocker swallowed the document, which is worth saying. */
+  const [blocked, setBlocked] = useState(false);
 
-  // Everything here reads line.pcb rather than the figure Finance keyed. Once a
-  // correction lands on PCB the two differ, and the slip must show what is
-  // actually being withheld. The net-only adjustment sits outside every figure
-  // here, so it is folded in with its sign flipped — that keeps
-  // gross − deductions = net, which is the one sum anybody reading a payslip
-  // actually checks.
-  const totalDeductions = line.epf.ee + line.socso.ee + line.skbbk + line.eis.ee
-    + line.pcb + line.eplDeduction + line.ptptnDeduction + line.customDeductions - line.netAdjustment;
+  // Every line on the slip, from lib/payroll/payslip-lines — the same lists
+  // the printed document and the React-PDF copy are built from. They were
+  // worked out here, in the PDF and (now) in the print document separately,
+  // which is how this one came to show an in-gross allowance as paid on top
+  // of a gross it was already inside while the PDF had been corrected, and
+  // how it came to leave unpaid leave out of a total the PDF included.
+  const { earnings: components, deductions: slipDeductions, allowances,
+          totalDeductions, totalAllowances } =
+    payslipParts({ emp, salary, line, monthNum, year });
 
   // Allowances are paid on top of the wage rather than forming part of it —
   // calcLine adds them to net without adding them to gross, because gross is
@@ -3719,37 +4139,7 @@ function SlipModal({ emp, month, monthNum, year, line, salary, onClose }: {
   // adding up to the GROSS PAY printed under them — short by exactly the
   // item. The same two faults were fixed in components/payroll/payslip-pdf
   // and this slip, which Finance prints and emails, did not get the fix.
-  const allowances = line.customItems.filter(i => i.type === "allowance" && !i.inGross);
-  const totalAllowances = allowances.reduce((t, i) => t + i.amount, 0);
-  const dept = emp.posting_type === "CHURCH"
-    ? `${emp.designation || "PASTOR"} - ${(emp.church_name || "").toUpperCase()}`
-    : emp.department || emp.designation || "—";
-
-  // Salary components for EARNING section (non-zero only, except base)
-  const components: { label: string; amount: number }[] = [];
-  if (salary) {
-    // From calc.ts, so the items listed are exactly the ones inside the gross
-    // shown below them — including whether this month's gross carries the
-    // current year's increment yet.
-    components.push(...grossComponentsForMonth(
-      salary, emp.date_commenced, monthNum, false, emp.increment_month_override, null,
-      { year, effectiveFrom: salary.effective_from }));
-    // A gross correction, so the earnings listed still add up to GROSS PAY.
-    for (const a of line.adjustments.filter(a => a.category === "GROSS")) {
-      components.push({ label: a.reason || "Adjustment", amount: Number(a.amount) });
-    }
-    // And an item that is part of the salary — back pay, a salary difference
-    // — for the same reason: it is inside the gross, so it is one of the
-    // things that add up to it.
-    for (const i of line.customItems.filter(i => i.inGross)) {
-      components.push({
-        label: i.label,
-        amount: i.type === "allowance" ? Number(i.amount) : -Number(i.amount),
-      });
-    }
-  } else {
-    components.push({ label: "Basic Salary", amount: line.gross });
-  }
+  const dept = payslipDept(emp);
 
   const waText = [
     `*PAYSLIP — ${month} ${year}*`,
@@ -3809,10 +4199,27 @@ function SlipModal({ emp, month, monthNum, year, line, salary, onClose }: {
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-2 print:bg-transparent print:inset-auto print:p-0 print:block">
       <div className="bg-white w-full max-w-3xl max-h-[96vh] overflow-y-auto shadow-2xl print:shadow-none print:max-w-none print:overflow-visible" style={{ fontFamily: "Arial, sans-serif" }}>
 
+        {blocked && (
+          <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-[12px] text-amber-800">
+            Your browser blocked the payslip window. Allow pop-ups for this site and press
+            Print again — the slip opens in a tab of its own so that nothing else prints with it.
+          </div>
+        )}
+
         {/* Action bar — hidden on print */}
         <div className="flex gap-2 px-4 py-3 border-b border-stone-200 print:hidden flex-wrap items-center">
           <span className="text-sm font-semibold text-stone-700 mr-auto">Payslip — {month} {year}</span>
-          <button onClick={() => window.print()}
+          <button onClick={() => {
+              // Not window.print(). The modal un-fixed itself for print and
+              // nothing hid the employee page underneath it, so the printer
+              // got the whole screen with a payslip at the end — and with no
+              // @page rule, on whatever paper the browser chose. This opens
+              // the slip as its own document, the way a voucher and a leave
+              // form already do.
+              if (!openPayslip({ emp, month, monthNum, year, line, salary })) {
+                setBlocked(true);
+              }
+            }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 text-stone-600 text-xs font-medium hover:bg-stone-50">
             <Printer size={13} /> Print / Save PDF
           </button>
@@ -3872,20 +4279,7 @@ function SlipModal({ emp, month, monthNum, year, line, salary, onClose }: {
             <tbody>
               {/* Component rows — earning left, deduction right */}
               {(() => {
-                const deductions = [
-                  { label: "Employee EPF", amount: line.epf.ee },
-                  { label: "Employee SOCSO", amount: line.socso.ee },
-                  ...(line.skbbk !== 0 ? [{ label: "SKBBK (Lindung 24)", amount: line.skbbk }] : []),
-                  { label: "Employee EIS", amount: line.eis.ee },
-                  ...(line.pcb > 0 ? [{ label: "PCB (Income Tax)", amount: line.pcb }] : []),
-                  ...(line.eplDeduction > 0 ? [{ label: "Deduction (EPL)", amount: line.eplDeduction }] : []),
-                  // Named in full, because the statement the borrower gets from
-                  // PTPTN calls it that and the two have to be matchable.
-                  ...(line.ptptnDeduction > 0 ? [{ label: "PTPTN", amount: line.ptptnDeduction }] : []),
-                  ...line.customItems.filter(i => i.type === "deduction").map(i => ({ label: i.label, amount: i.amount })),
-                  ...line.adjustments.filter(a => a.category === "NET")
-                    .map(a => ({ label: a.reason || "Adjustment", amount: -Number(a.amount) })),
-                ];
+                const deductions = slipDeductions;
                 const maxRows = Math.max(components.length, deductions.length);
                 const rows = [];
                 for (let i = 0; i < maxRows; i++) {
@@ -4185,7 +4579,30 @@ function RevisionModal({ employeeId, latest, emp, rates, bands, year, onClose, o
   ];
 
   async function save() {
-    setError(""); setSaving(true);
+    setError("");
+
+    // A revision that revises nothing.
+    //
+    // 49 of the 66 salary rows on record change no figure and no
+    // qualification — one per person from the September import, and more
+    // since. They are not harmless: the history reads as a year of activity
+    // that did not happen, and a row dated into a later increment period
+    // makes the app believe an award was made in that period, which puts
+    // last year's increment under this year's heading. Two rows are already
+    // in that state.
+    //
+    // The employee-edit path has refused a no-op since it was written. This
+    // one did not, so it says so rather than filing another.
+    const unchanged = COMPONENTS.every(c =>
+      Math.abs((parseFloat(String(vals[c.key as keyof typeof vals])) || 0) - Number(latest[c.key])) < 0.005);
+    const qualSame = (qualification || "") === (latest.qualification_code ?? "");
+    if (unchanged && qualSame) {
+      setError("Nothing has changed, so there is no revision to record. "
+             + "Adjust a figure or the qualification first.");
+      return;
+    }
+
+    setSaving(true);
     try {
       const { data: { session } } = await supabase.auth.getSession();
       const { error: e } = await supabase.from("payroll_salary").insert({

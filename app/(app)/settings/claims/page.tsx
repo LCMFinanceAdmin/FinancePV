@@ -150,7 +150,7 @@ export default function ClaimSettingsPage() {
     setLoading(false);
   }
 
-  useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
+  useEffect(() => { load(); }, []);
 
   const entFor = (code: string, cat: string) =>
     ents.find(e => e.claim_code === code && e.person_category === cat && !e.person_id) ?? null;

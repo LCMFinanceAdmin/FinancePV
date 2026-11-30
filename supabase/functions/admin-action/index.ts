@@ -19,7 +19,7 @@ Deno.serve(async (req) => {
     // browser was never a control — this is where the rule actually holds.
     const financeRoles  = ["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3"];
     const decisionRoles = ["FINANCE_ADMIN", "FINANCE_ADMIN_3"];
-    const canDecide = decisionRoles.includes(profile?.role);
+    const canDecide = decisionRoles.includes(profile?.role ?? "");
     // NOTE: the blanket role check used to sit here, which made the "CANCEL
     // is allowed for the PV submitter" carve-out below unreachable for
     // anyone who isn't already a Finance Executive. The real gate is applied
@@ -92,7 +92,7 @@ Deno.serve(async (req) => {
     }
 
     // Everything past here is finance work of some kind.
-    if (!financeRoles.includes(profile?.role)) return json({ error: "Finance only" }, 403);
+    if (!financeRoles.includes(profile?.role ?? "")) return json({ error: "Finance only" }, 403);
 
     // …and these decide the voucher, which is the Finance Executive's alone.
     const DECISIONS = ["REVIEW", "REJECT", "EDIT", "UNREVIEW", "FINANCE_SIGN", "SEND_TO_SIGNATORY"];
@@ -229,10 +229,10 @@ Deno.serve(async (req) => {
         name: profile?.full_name || user.email,
         action: "APPROVED", timestamp: now, remarks: "",
       };
-      const roleSigReview = (profile?.saved_signatures as Record<string, string> | null)?.[profile.role] ?? profile?.saved_signature ?? null;
+      const roleSigReview = (profile?.saved_signatures as Record<string, string> | null)?.[profile?.role ?? ""] ?? profile?.saved_signature ?? null;
       if (body.signature_data) {
         entry.signature_data = body.signature_data;
-        const sigsReview = { ...(profile?.saved_signatures as Record<string, string> || {}), [profile.role]: body.signature_data };
+        const sigsReview = { ...(profile?.saved_signatures as Record<string, string> || {}), [profile?.role ?? ""]: body.signature_data };
         await db.from("user_security_credentials").upsert({
           email: user.email!, saved_signatures: sigsReview, updated_at: now,
         }, { onConflict: "email" });
@@ -306,7 +306,7 @@ Deno.serve(async (req) => {
       await db.from("pvs").update({
         status: "PAID",
         paid_at: new Date().toISOString(),
-        paid_by: profile.full_name || user.email,
+        paid_by: profile?.full_name || user.email,
         payment_ref: body.payment_ref || "",
         payment_date: body.payment_date || null,
         payment_method: body.payment_method || "",
@@ -556,10 +556,10 @@ Deno.serve(async (req) => {
         timestamp: now,
         remarks: "",
       };
-      const roleSigFSign = (profile?.saved_signatures as Record<string, string> | null)?.[profile.role] ?? profile?.saved_signature ?? null;
+      const roleSigFSign = (profile?.saved_signatures as Record<string, string> | null)?.[profile?.role ?? ""] ?? profile?.saved_signature ?? null;
       if (body.signature_data) {
         entry.signature_data = body.signature_data;
-        const sigsFSign = { ...(profile?.saved_signatures as Record<string, string> || {}), [profile.role]: body.signature_data };
+        const sigsFSign = { ...(profile?.saved_signatures as Record<string, string> || {}), [profile?.role ?? ""]: body.signature_data };
         await db.from("user_security_credentials").upsert({
           email: user.email!, saved_signatures: sigsFSign, updated_at: now,
         }, { onConflict: "email" });
@@ -620,7 +620,7 @@ Deno.serve(async (req) => {
 
     return json({ error: "Unknown action" }, 400);
   } catch (err) {
-    return json({ error: err.message }, 500);
+    return json({ error: err instanceof Error ? err.message : String(err) }, 500);
   }
 });
 
