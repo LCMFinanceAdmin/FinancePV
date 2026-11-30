@@ -11,9 +11,10 @@
 // voucher it becomes is worse than no delegation at all.
 
 import { expandMinistries } from "./ministries.ts";
+import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.119.2";
 
-// deno-lint-ignore no-explicit-any
-type Db = any;
+/** The service client the shared module builds; see _shared/supabase.ts. */
+type Db = SupabaseClient;
 
 export interface VerifyRight {
   /** May they act on this at all? */

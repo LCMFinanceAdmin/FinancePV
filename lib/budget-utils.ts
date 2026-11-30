@@ -86,7 +86,7 @@ export async function loadBudgetProjects(
       return [];
     }
 
-    return (data ?? []).map((item: any) => item.project_name);
+    return (data ?? []).map((item: { project_name: string }) => item.project_name);
   } catch (err) {
     console.error("Error in loadBudgetProjects:", err);
     return [];
@@ -300,7 +300,8 @@ export async function getBudgetBalance(
       .eq("project", projectName)
       .in("status", ["APPROVED", "PAID"]);
 
-    const spent = (pvs ?? []).reduce((sum: number, pv: any) => sum + (pv.amount || 0), 0);
+    const spent = (pvs ?? []).reduce(
+      (sum: number, pv: { amount: number | null }) => sum + (pv.amount || 0), 0);
     const totalBudget = budgetItem.estimated_income + budgetItem.estimated_expenses;
     const balance = totalBudget - spent;
 

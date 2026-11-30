@@ -413,9 +413,30 @@ Deno.serve(async (req) => {
 // `excoName` / `excoSignature` are passed explicitly because at verification
 // time the claim is written before the request row is updated, so those values
 // aren't on `pr` yet.
+/** The payment_requests columns this mapping reads. */
+interface RequestRow {
+  id: string;
+  submitted_by_name: string | null;
+  submitted_by_email: string;
+  ministry: string | null;
+  project: string | null;
+  title: string | null;
+  purpose: string | null;
+  estimated_amount: number | null;
+  line_items: unknown[] | null;
+  attachments: unknown[] | null;
+  payee_bank_name: string | null;
+  payee_bank_acct: string | null;
+  vendor_name: string | null;
+  is_fixed_asset: boolean | null;
+  asset_description: string | null;
+  exco_signature: string | null;
+  exco_verified_by: string | null;
+  exco_verified_at: string | null;
+}
+
 function claimFromRequest(
-  // deno-lint-ignore no-explicit-any
-  pr: any, createdByEmail: string, claimNo: string,
+  pr: RequestRow, createdByEmail: string, claimNo: string,
   excoName: string, now: string, excoSignature: string | null = null,
 ) {
   return {
