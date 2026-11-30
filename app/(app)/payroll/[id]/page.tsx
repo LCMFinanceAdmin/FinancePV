@@ -1047,7 +1047,16 @@ export default function PayrollEmployeePage() {
    * which is what the method does for somebody with no prior months: the use
    * for this is a year that has not started.
    */
-  const pcbSuggestions = useMemo(() => {
+  /**
+   * What the MTD calculation makes of each month, where nobody has said.
+   *
+   * NOT a hook. It sits below the early returns for loading and for an
+   * employee that could not be found, so as a useMemo it ran on some renders
+   * and not others — React counts hooks and the page died with error #310 on
+   * every load. Thirteen calls to a pure function do not need memoising; a
+   * plain value cannot be called conditionally and so cannot do this again.
+   */
+  const pcbSuggestions = ((): Record<number, number> => {
     if (!emp || !pcbReliefs || pcbBands.length === 0) return {} as Record<number, number>;
     const category = categoryFor(emp.marital_status, emp.spouse_working);
     const out: Record<number, number> = {};
@@ -1065,7 +1074,7 @@ export default function PayrollEmployeePage() {
       out[m] = s.amount;
     }
     return out;
-  }, [emp, pcbBands, pcbReliefs, monthLines]);
+  })();
 
   /**
    * Married with no children recorded, which makes a suggestion too high.
@@ -1088,11 +1097,9 @@ export default function PayrollEmployeePage() {
    * statement and must not carry a figure nobody agreed to; this one is only
    * ever read by the cells.
    */
-  const pcbDisplay = useMemo(
-    () => Array.from({ length: 13 }, (_, i) =>
-      pcbForMonth(i + 1, paidPcb[i + 1], keyedPcb[i + 1], Number(emp?.fixed_pcb ?? 0),
-                  pcbSuggestions[i + 1])),
-    [paidPcb, keyedPcb, emp?.fixed_pcb, pcbSuggestions]);
+  const pcbDisplay = Array.from({ length: 13 }, (_, i) =>
+    pcbForMonth(i + 1, paidPcb[i + 1], keyedPcb[i + 1], Number(emp?.fixed_pcb ?? 0),
+                pcbSuggestions[i + 1]));
 
 
 
