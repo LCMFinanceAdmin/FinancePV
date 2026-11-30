@@ -12,6 +12,7 @@ import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@
 import { thirteenthMonthFor } from "@/lib/payroll/thirteenth-month";
 import { itemAppliesToMonth, itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
 import { pcbForMonth } from "@/lib/payroll/pcb";
+import { suggestPcb, categoryFor, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
 import { ptptnForYear, recordedBalance, needsAttention, type PtptnRecord, type PtptnDeduction } from "@/lib/payroll/ptptn";
 import { PcbCell } from "@/components/payroll/pcb-cell";
 import { useToast, Toast } from "@/components/ui/toast";
@@ -233,6 +234,10 @@ export default function PayrollEmployeePage() {
    * statement and get different annual PCB.
    */
   const [keyedPcb, setKeyedPcb] = useState<Record<number, number>>({});
+  // The year's MTD tables. Absent — a year nobody has keyed — means no
+  // suggestion at all rather than a suggestion computed from nothing.
+  const [pcbBands, setPcbBands] = useState<PcbBand[]>([]);
+  const [pcbReliefs, setPcbReliefs] = useState<PcbReliefs | null>(null);
   const [paidPcb, setPaidPcb] = useState<Record<number, number>>({});
   /**
    * PTPTN directions on this employee, and what has been deducted against
@@ -308,6 +313,9 @@ export default function PayrollEmployeePage() {
    * Index 0-11 are January to December and index 12 is the bonus, which is how
    * the sheet has always held them.
    */
+  // Deliberately suggestion-free: this is the array the arithmetic reads, and
+  // a suggestion must never reach a net figure. The display view below adds
+  // them, after monthLines, which is what the suggestion is computed from.
   const pcbView = useMemo(
     () => Array.from({ length: 13 }, (_, i) =>
       pcbForMonth(i + 1, paidPcb[i + 1], keyedPcb[i + 1], Number(emp?.fixed_pcb ?? 0))),
@@ -475,7 +483,8 @@ export default function PayrollEmployeePage() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const [{ data: e }, { data: s }, { data: ln }, { data: reps }, { data: allw }, { data: tmpl }, { data: cg }] = await Promise.all([
+    const [{ data: e }, { data: s }, { data: ln }, { data: reps }, { data: allw }, { data: tmpl }, { data: cg },
+           { data: bands }, { data: reliefRow }] = await Promise.all([
       supabase.from("payroll_employees").select("*").eq("id", id).single(),
       supabase.from("payroll_salary").select("*").eq("employee_id", id).order("effective_from", { ascending: false }).order("created_at", { ascending: false }),
       supabase.from("employee_loans").select("*").eq("employee_id", id).order("created_at", { ascending: false }),
@@ -490,6 +499,10 @@ export default function PayrollEmployeePage() {
         .ilike("group_name", "%Allowance%").eq("active", true).limit(1),
       // For the postings panel below — the same 52 the modal picks from.
       supabase.from("congregations").select("id, name").order("name"),
+      // The year's MTD tables — migration 289. Finance keys them; nothing
+      // here derives a tax figure.
+      supabase.from("payroll_pcb_bands").select("*").eq("year", year).order("from_amount"),
+      supabase.from("payroll_pcb_reliefs").select("*").eq("year", year).maybeSingle(),
     ]);
     setEmp(e as PayrollEmployee);
     setCongregations((cg as { id: string; name: string }[]) ?? []);
@@ -498,8 +511,23 @@ export default function PayrollEmployeePage() {
     setLoanRepayments((reps as LoanRepayment[]) ?? []);
     setAllowances((allw as AllowancePv[]) ?? []);
     setAllowanceTemplate(((tmpl as Record<string, unknown>[]) ?? [])[0] ?? null);
+    setPcbBands(((bands ?? []) as Record<string, unknown>[]).map(b => ({
+      from: Number(b.from_amount), to: b.to_amount === null ? null : Number(b.to_amount),
+      m: Number(b.m), ratePct: Number(b.rate_pct),
+      bCat13: Number(b.b_cat_1_3), bCat2: Number(b.b_cat_2),
+    })));
+    setPcbReliefs(reliefRow ? {
+      individual: Number((reliefRow as Record<string, unknown>).individual),
+      spouse: Number((reliefRow as Record<string, unknown>).spouse),
+      perChild: Number((reliefRow as Record<string, unknown>).per_child),
+      perChildInCollege: Number((reliefRow as Record<string, unknown>).per_child_college),
+      epfCap: Number((reliefRow as Record<string, unknown>).epf_cap),
+      minimumWithheld: Number((reliefRow as Record<string, unknown>).minimum_withheld),
+    } : null);
     setLoading(false);
-  }, [supabase, id]);
+    // `year` included: the MTD tables are keyed by year, so stepping the
+    // sheet to another one has to fetch that year's bands and reliefs.
+  }, [supabase, id, year]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -936,6 +964,65 @@ export default function PayrollEmployeePage() {
   const monthLines: CalcLine[] = current
     ? MONTHS.map((_, i) => lineForMonth(i + 1, adjInput(i + 1))!).filter(Boolean)
     : [];
+
+  /**
+   * What the MTD calculation makes of each month, where nobody has said.
+   *
+   * Computed from the line the sheet already has, so the EPF that comes off
+   * the chargeable income is the EPF this person actually pays — their age
+   * and scheme decide it, and 11% of gross is only right for some of them.
+   *
+   * A month is suggested as though the whole year ran at that month's figures,
+   * which is what the method does for somebody with no prior months: the use
+   * for this is a year that has not started.
+   */
+  const pcbSuggestions = useMemo(() => {
+    if (!emp || !pcbReliefs || pcbBands.length === 0) return {} as Record<number, number>;
+    const category = categoryFor(emp.marital_status, emp.spouse_working);
+    const out: Record<number, number> = {};
+    for (let m = 1; m <= 12; m++) {
+      const line = monthLines[m - 1];
+      if (!line || line.gross <= 0) continue;
+      const s = suggestPcb({
+        category,
+        childrenUnder18: Number(emp.children_under_18) || 0,
+        childrenInCollege: Number(emp.children_in_college) || 0,
+        monthGross: line.gross, monthEpf: line.epf.ee,
+        futureMonthGross: line.gross, futureMonthEpf: line.epf.ee,
+        monthsRemaining: 12 - m,
+      }, pcbBands, pcbReliefs);
+      out[m] = s.amount;
+    }
+    return out;
+  }, [emp, pcbBands, pcbReliefs, monthLines]);
+
+  /**
+   * Married with no children recorded, which makes a suggestion too high.
+   *
+   * Child relief comes off the chargeable income, so a family nobody has
+   * keyed reads as no family and the figure overstates the deduction. Five of
+   * the eighty-four active records carry a child; that is a record-keeping
+   * gap rather than a childless church, and the suggestion says so instead of
+   * quietly asking for too much tax.
+   */
+  const pcbRecordThin = !!emp
+    && (emp.marital_status ?? "").trim().toLowerCase() === "married"
+    && (Number(emp.children_under_18) || 0) === 0
+    && (Number(emp.children_in_college) || 0) === 0;
+
+  /**
+   * The same thirteen, with the suggestion attached for display.
+   *
+   * Separate from pcbView on purpose. That one feeds calcLine and the printed
+   * statement and must not carry a figure nobody agreed to; this one is only
+   * ever read by the cells.
+   */
+  const pcbDisplay = useMemo(
+    () => Array.from({ length: 13 }, (_, i) =>
+      pcbForMonth(i + 1, paidPcb[i + 1], keyedPcb[i + 1], Number(emp?.fixed_pcb ?? 0),
+                  pcbSuggestions[i + 1])),
+    [paidPcb, keyedPcb, emp?.fixed_pcb, pcbSuggestions]);
+
 
 
   /**
@@ -1708,7 +1795,7 @@ export default function PayrollEmployeePage() {
                           title={adjCell(monthNum, "PCB").title}>
                         <PcbCell
                           employeeId={id} employeeName={emp.full_name} year={year} month={monthNum}
-                          value={pcbView[i]} canEdit={canEditFigures}
+                          value={pcbDisplay[i]} canEdit={canEditFigures}
                           onSaved={() => { setFigureError(""); refreshPcb(); if (showLog) loadLog(); }}
                           onError={setFigureError}
                         />
@@ -1883,7 +1970,7 @@ export default function PayrollEmployeePage() {
                           title={adjCell(13, "PCB").title}>
                         <PcbCell
                           employeeId={id} employeeName={emp.full_name} year={year} month={13}
-                          value={pcbView[12]} canEdit={canEditFigures}
+                          value={pcbDisplay[12]} canEdit={canEditFigures}
                           onSaved={() => { setFigureError(""); refreshPcb(); if (showLog) loadLog(); }}
                           onError={setFigureError}
                         />
@@ -2394,13 +2481,36 @@ export default function PayrollEmployeePage() {
 
             <p className="text-[9px] text-stone-400 mt-2">
               EPF / SOCSO / EIS auto-calculated from the {rates ? year : "default"} rate table (<Link href="/payroll/rates" className="text-[#4a6da7] hover:underline">edit rates</Link>);
-              <span className="font-semibold"> PCB entered manually</span> per month (click a PCB cell).
+              <span className="font-semibold"> PCB entered manually</span> per month (click a PCB cell);
+              a figure in brackets is the MTD suggestion for that month and is not withheld
+              until it is keyed.
               Current-year increment takes effect from <span className="font-semibold">{MONTHS[effMonth - 1]}</span>{" "}
               {emp.increment_month_override != null
                 ? <span className="text-amber-600 font-semibold">(manual override)</span>
                 : `(joined ${effMonth === 1 ? "before" : "after"} July)`}.
               Figures are saved when a payroll run is generated (Phase 5).
             </p>
+
+            {/* A suggestion is only as good as the record under it. Child
+                relief comes off the chargeable income, so a family nobody has
+                keyed reads as no family and the figure asks for too much tax.
+                Said here rather than in each of twelve cells. */}
+            {pcbRecordThin && Object.keys(pcbSuggestions).length > 0 && (
+              <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] leading-relaxed text-amber-800">
+                <AlertTriangle size={12} className="mt-0.5 shrink-0" />
+                <span>
+                  Married with no children recorded, so the PCB suggestions above claim no child
+                  relief and are higher than they should be if there are children. Add them on the
+                  employee record and the suggestion will fall.
+                </span>
+              </p>
+            )}
+            {!pcbReliefs && (
+              <p className="mt-2 text-[11px] leading-relaxed text-stone-500">
+                No PCB table has been keyed for {year}, so no suggestion is offered. The bands and
+                reliefs are maintained per year beside the EPF and SOCSO rates.
+              </p>
+            )}
           </>
         )}
       </div>

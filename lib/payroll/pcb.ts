@@ -30,6 +30,16 @@ export interface SheetPcb {
   locked: boolean;
   /** Why it reads what it reads, for the cell's tooltip. */
   reason: string;
+  /**
+   * What the MTD calculation makes of the month, where nobody has said.
+   *
+   * Shown and never used. `amount` above is unaffected by it, so the sheet,
+   * the net and the printed statement all stay exactly as they were until
+   * somebody keys a figure — which is the point: the suggestion is there to
+   * be read and then rounded up by a ringgit or two, not to decide anything
+   * on its own.
+   */
+  suggestion?: number | null;
 }
 
 const money = (n: number) =>
@@ -46,6 +56,7 @@ export function pcbForMonth(
   paid: number | null | undefined,
   keyed: number | null | undefined,
   standing: number | null | undefined,
+  suggestion?: number | null,
 ): SheetPcb {
   if (paid !== null && paid !== undefined) {
     return {
@@ -69,12 +80,19 @@ export function pcbForMonth(
       reason: `The standing monthly PCB of RM ${money(fixed)}. Type over it to key a different figure for this month.`,
     };
   }
+  // A bonus is taxed on its own footing, so a monthly suggestion is no guide
+  // to it and is deliberately not offered for the thirteenth.
+  const suggested = month <= 12 && typeof suggestion === "number" && suggestion > 0
+    ? suggestion : null;
   return {
-    amount: 0, source: "none", locked: false,
+    amount: 0, source: "none", locked: false, suggestion: suggested,
     reason: month === 13
       ? "No PCB keyed for the 13th month. A bonus is taxed on its own footing, "
         + "so the standing monthly figure is deliberately not used here."
-      : "No PCB keyed, and no standing monthly figure on the employee record.",
+      : suggested !== null
+        ? `No PCB keyed. The MTD calculation makes it RM ${money(suggested)} a month — `
+          + `a suggestion only, and nothing is withheld until a figure is keyed.`
+        : "No PCB keyed, and no standing monthly figure on the employee record.",
   };
 }
 
