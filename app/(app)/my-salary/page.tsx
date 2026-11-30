@@ -294,7 +294,7 @@ function MySalaryInner() {
                 <div className="text-2xl font-bold tabular-nums text-stone-800">{formatCurrency(currentTotal)}</div>
               </div>
               <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm sm:grid-cols-3">
-                <Component label="Basic salary" value={current.base_salary} />
+                <Component label="Starting Base Salary" value={current.base_salary} />
                 <Component label="STM allowance" value={current.stm_allowance} />
                 <Component label="Experience" value={current.experience_bonus} />
                 <Component label="Family allowance" value={current.family_allowance} />
@@ -320,7 +320,7 @@ function MySalaryInner() {
               <thead className="border-b border-[#e3edf9] bg-[#f5f9ff]">
                 <tr>
                   <th className="px-5 py-2 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Effective from</th>
-                  <th className="px-3 py-2 text-right text-xs font-semibold uppercase tracking-wide text-stone-500">Basic</th>
+                  <th className="px-3 py-2 text-right text-xs font-semibold uppercase tracking-wide text-stone-500">Salary</th>
                   <th className="px-3 py-2 text-right text-xs font-semibold uppercase tracking-wide text-stone-500">Change</th>
                   <th className="px-5 py-2 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Reason</th>
                 </tr>
@@ -403,7 +403,10 @@ function MySalaryInner() {
         {statementYears.length === 0 ? (
           <CardBody>
             <p className="text-sm text-stone-500">
-              A statement appears here for each year, once Finance has finalised a month in it.
+              A statement appears here for each year, as soon as Finance finalises any payroll run
+              in that year &mdash; the Finalize button on the run itself. Nothing is released or sent:
+              the statement is built from the finalised figures the moment you ask for it, so it
+              always matches what Finance holds.
             </p>
           </CardBody>
         ) : (

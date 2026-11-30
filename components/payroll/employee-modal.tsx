@@ -643,7 +643,7 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
           family_allowance: parseFloat(familyAllowance) || suggestedFamily,
           increment_carried: parseFloat(incrementCarried) || 0,
           increment_current: parseFloat(incrementCurrent) || 0,
-          reason: "Initial salary",
+          reason: "Starting base salary",
           created_by: user.email,
         });
         await logPayrollAudit(supabase, {
