@@ -3267,8 +3267,8 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
       #ys-print-area .ys-notes p { font-size: 20px !important; }
       /* Print scales the type and not the widths, so a block added without a
          rule here comes out at half the size of its own heading. */
-      #ys-print-area .ys-projection div { font-size: 18px !important; }
-      #ys-print-area .ys-projection p { font-size: 19px !important; }
+      #ys-print-area .ys-projection p,
+      #ys-print-area .ys-projection span { font-size: 19px !important; }
       #ys-print-area .ys-revisions div,
       #ys-print-area .ys-revisions span { font-size: 19px !important; }
       #ys-print-area .ys-revisions .ys-rev-head { font-size: 17px !important; }
@@ -3723,18 +3723,22 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
         {/* The assumption, stated on the paper.
             Deliberately not print:hidden and deliberately above the figures:
             somebody reading the statement meets it before the first number. */}
+        {/* Two lines, and the heading runs into them. At five it added 149
+            pixels to a sheet that is fitted to the page by scaling, so the
+            whole statement shrank from 0.54 to 0.48 to make room for the
+            warning — every figure on it smaller, to carry one note. Same
+            words as the PDF copy, for the same reason. */}
         {projection && (
-          <div className="ys-projection mb-3 rounded border-2 border-amber-500 bg-amber-50 px-3 py-2">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-amber-800">
-              Projected — not awarded
-            </div>
-            <p className="mt-0.5 text-[11px] leading-snug text-amber-900">
-              No salary revision has been recorded for {year}. These figures continue the salary
-              effective {fmtDate(projection.continuingFrom)} and assume a further increment of{" "}
-              {formatCurrency(projection.amount)} from {MONTHS[projection.fromMonth - 1]} {year},
-              being the same award as last time. The gross, EPF, SOCSO, EIS and net below all
-              rest on that assumption. This is a projection for planning and not a statement of
-              pay.
+          <div className="ys-projection mb-2 rounded border-2 border-amber-500 bg-amber-50 px-3 py-1.5">
+            <p className="text-[11px] leading-snug text-amber-900">
+              <span className="font-bold uppercase tracking-wider text-amber-800">
+                Projected — not awarded.
+              </span>{" "}
+              No revision recorded for {year}; these figures continue the salary effective{" "}
+              {fmtDate(projection.continuingFrom)} and assume a further{" "}
+              {formatCurrency(projection.amount)} increment from{" "}
+              {MONTHS[projection.fromMonth - 1]}, the same award as last time. Every figure below
+              rests on that — a projection for planning, not a statement of pay.
             </p>
           </div>
         )}
