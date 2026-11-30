@@ -34,6 +34,8 @@ import type { PayrollEmployee, PayrollSalary, EmployeeLoan, UserProfile, Payroll
 import { ADJUSTMENT_CATEGORIES, adjustmentLabel } from "@/lib/types";
 import { YearlySheetPDF } from "@/components/payroll/yearly-sheet-pdf";
 import { chooseScale, a4Landscape } from "@/lib/payroll/fit-to-page";
+import { payslipParts, payslipDept } from "@/lib/payroll/payslip-lines";
+import { openPayslip } from "@/components/payroll/payslip-html";
 import { EmployeeDocuments } from "@/components/payroll/employee-documents";
 import { AdjustmentModal } from "@/components/payroll/adjustment-modal";
 import { PayItemModal } from "@/components/payroll/pay-item-modal";
@@ -3828,15 +3830,18 @@ function SlipModal({ emp, month, monthNum, year, line, salary, onClose }: {
 }) {
   function n2(n: number) { return n.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function rm(n: number) { return `RM ${n2(n)}`; }
+  /** A pop-up blocker swallowed the document, which is worth saying. */
+  const [blocked, setBlocked] = useState(false);
 
-  // Everything here reads line.pcb rather than the figure Finance keyed. Once a
-  // correction lands on PCB the two differ, and the slip must show what is
-  // actually being withheld. The net-only adjustment sits outside every figure
-  // here, so it is folded in with its sign flipped — that keeps
-  // gross − deductions = net, which is the one sum anybody reading a payslip
-  // actually checks.
-  const totalDeductions = line.epf.ee + line.socso.ee + line.skbbk + line.eis.ee
-    + line.pcb + line.eplDeduction + line.ptptnDeduction + line.customDeductions - line.netAdjustment;
+  // Every line on the slip, from lib/payroll/payslip-lines — the same lists
+  // the printed document and the React-PDF copy are built from. They were
+  // worked out here, in the PDF and (now) in the print document separately,
+  // which is how this one came to show an in-gross allowance as paid on top
+  // of a gross it was already inside while the PDF had been corrected, and
+  // how it came to leave unpaid leave out of a total the PDF included.
+  const { earnings: components, deductions: slipDeductions, allowances,
+          totalDeductions, totalAllowances } =
+    payslipParts({ emp, salary, line, monthNum, year });
 
   // Allowances are paid on top of the wage rather than forming part of it —
   // calcLine adds them to net without adding them to gross, because gross is
@@ -3849,37 +3854,7 @@ function SlipModal({ emp, month, monthNum, year, line, salary, onClose }: {
   // adding up to the GROSS PAY printed under them — short by exactly the
   // item. The same two faults were fixed in components/payroll/payslip-pdf
   // and this slip, which Finance prints and emails, did not get the fix.
-  const allowances = line.customItems.filter(i => i.type === "allowance" && !i.inGross);
-  const totalAllowances = allowances.reduce((t, i) => t + i.amount, 0);
-  const dept = emp.posting_type === "CHURCH"
-    ? `${emp.designation || "PASTOR"} - ${(emp.church_name || "").toUpperCase()}`
-    : emp.department || emp.designation || "—";
-
-  // Salary components for EARNING section (non-zero only, except base)
-  const components: { label: string; amount: number }[] = [];
-  if (salary) {
-    // From calc.ts, so the items listed are exactly the ones inside the gross
-    // shown below them — including whether this month's gross carries the
-    // current year's increment yet.
-    components.push(...grossComponentsForMonth(
-      salary, emp.date_commenced, monthNum, false, emp.increment_month_override, null,
-      { year, effectiveFrom: salary.effective_from }));
-    // A gross correction, so the earnings listed still add up to GROSS PAY.
-    for (const a of line.adjustments.filter(a => a.category === "GROSS")) {
-      components.push({ label: a.reason || "Adjustment", amount: Number(a.amount) });
-    }
-    // And an item that is part of the salary — back pay, a salary difference
-    // — for the same reason: it is inside the gross, so it is one of the
-    // things that add up to it.
-    for (const i of line.customItems.filter(i => i.inGross)) {
-      components.push({
-        label: i.label,
-        amount: i.type === "allowance" ? Number(i.amount) : -Number(i.amount),
-      });
-    }
-  } else {
-    components.push({ label: "Basic Salary", amount: line.gross });
-  }
+  const dept = payslipDept(emp);
 
   const waText = [
     `*PAYSLIP — ${month} ${year}*`,
@@ -3939,10 +3914,27 @@ function SlipModal({ emp, month, monthNum, year, line, salary, onClose }: {
     <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-2 print:bg-transparent print:inset-auto print:p-0 print:block">
       <div className="bg-white w-full max-w-3xl max-h-[96vh] overflow-y-auto shadow-2xl print:shadow-none print:max-w-none print:overflow-visible" style={{ fontFamily: "Arial, sans-serif" }}>
 
+        {blocked && (
+          <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-[12px] text-amber-800">
+            Your browser blocked the payslip window. Allow pop-ups for this site and press
+            Print again — the slip opens in a tab of its own so that nothing else prints with it.
+          </div>
+        )}
+
         {/* Action bar — hidden on print */}
         <div className="flex gap-2 px-4 py-3 border-b border-stone-200 print:hidden flex-wrap items-center">
           <span className="text-sm font-semibold text-stone-700 mr-auto">Payslip — {month} {year}</span>
-          <button onClick={() => window.print()}
+          <button onClick={() => {
+              // Not window.print(). The modal un-fixed itself for print and
+              // nothing hid the employee page underneath it, so the printer
+              // got the whole screen with a payslip at the end — and with no
+              // @page rule, on whatever paper the browser chose. This opens
+              // the slip as its own document, the way a voucher and a leave
+              // form already do.
+              if (!openPayslip({ emp, month, monthNum, year, line, salary })) {
+                setBlocked(true);
+              }
+            }}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-stone-200 text-stone-600 text-xs font-medium hover:bg-stone-50">
             <Printer size={13} /> Print / Save PDF
           </button>
@@ -4002,20 +3994,7 @@ function SlipModal({ emp, month, monthNum, year, line, salary, onClose }: {
             <tbody>
               {/* Component rows — earning left, deduction right */}
               {(() => {
-                const deductions = [
-                  { label: "Employee EPF", amount: line.epf.ee },
-                  { label: "Employee SOCSO", amount: line.socso.ee },
-                  ...(line.skbbk !== 0 ? [{ label: "SKBBK (Lindung 24)", amount: line.skbbk }] : []),
-                  { label: "Employee EIS", amount: line.eis.ee },
-                  ...(line.pcb > 0 ? [{ label: "PCB (Income Tax)", amount: line.pcb }] : []),
-                  ...(line.eplDeduction > 0 ? [{ label: "Deduction (EPL)", amount: line.eplDeduction }] : []),
-                  // Named in full, because the statement the borrower gets from
-                  // PTPTN calls it that and the two have to be matchable.
-                  ...(line.ptptnDeduction > 0 ? [{ label: "PTPTN", amount: line.ptptnDeduction }] : []),
-                  ...line.customItems.filter(i => i.type === "deduction").map(i => ({ label: i.label, amount: i.amount })),
-                  ...line.adjustments.filter(a => a.category === "NET")
-                    .map(a => ({ label: a.reason || "Adjustment", amount: -Number(a.amount) })),
-                ];
+                const deductions = slipDeductions;
                 const maxRows = Math.max(components.length, deductions.length);
                 const rows = [];
                 for (let i = 0; i < maxRows; i++) {
