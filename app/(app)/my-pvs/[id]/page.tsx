@@ -321,7 +321,6 @@ export default function PVDetailPage() {
     if (voucherInnerRef.current) ro.observe(voucherInnerRef.current);
     measure();
     return () => ro.disconnect();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {

@@ -517,7 +517,7 @@ export default function GMClaimsPage() {
       if (!claimRows) { setClaims([]); return; }
 
       const pvIds = claimRows.map((c) => c.pv_id).filter(Boolean) as string[];
-      let pvMap: Record<string, LinkedPV> = {};
+      const pvMap: Record<string, LinkedPV> = {};
       if (pvIds.length > 0) {
         const { data: pvRows } = await supabase
           .from("pvs").select("id,pv_no,status,amount,approvals,loa_required,submitted_at,date,paid_at").in("id", pvIds);

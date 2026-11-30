@@ -478,7 +478,6 @@ export default function PayrollEmployeePage() {
       .order("created_at", { ascending: false })
       .limit(100);
     setAuditLog((data ?? []) as typeof auditLog);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supabase, id]);
 
   const load = useCallback(async () => {

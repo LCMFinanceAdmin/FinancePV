@@ -463,7 +463,6 @@ export default function SubmitPVPage() {
         window.history.replaceState({}, "", url.toString());
       } catch (_) { /* non-fatal */ }
     })();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -839,7 +838,6 @@ export default function SubmitPVPage() {
     }
     document.addEventListener("paste", handlePaste);
     return () => document.removeEventListener("paste", handlePaste);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   function removeAttachment(idx: number) {
     setAttachments(prev => {
