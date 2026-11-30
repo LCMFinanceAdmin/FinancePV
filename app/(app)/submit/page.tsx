@@ -18,8 +18,12 @@ import { uploadHtmlDoc } from "@/lib/upload-html";
 import { awaitsGm, awaitingGmReason } from "@/lib/gm-claim-gate";
 import type { PVLineItem, WorkerWorksheet } from "@/lib/types";
 import {
-  entitlementTotals, untypedTotal, untypedProblem, predominantCode, describeLine,
+  untypedProblem, predominantCode, describeLine,
 } from "@/lib/claims/entitlement-lines";
+import { ClaimItemsTable } from "@/components/claims/claim-items-table";
+import {
+  ClaimEntitlementNotes, type ClaimEntitlement,
+} from "@/components/claims/entitlement-notes";
 
 // ── Ministry list ───────────────────────────────────────────────────────
 const MINISTRIES = [
@@ -126,97 +130,7 @@ const EMPTY_FORM: FormData = {
   reference_pv_no: "", reference_note: "",
 };
 
-/**
- * What the chosen entitlement allows, and whether this claim fits inside it.
- *
- * Warns rather than blocks. The Terms and Conditions have exceptions, the
- * approvers can see the same figures, and a form that refuses the claim only
- * moves the conversation off the record.
- */
-function ClaimEntitlementNote(
-  { ent, amount, label }: { ent: ClaimEntitlement | null; amount: number; label?: boolean },
-) {
-  if (!ent) return null;
 
-  const rm = (n: number) => `RM${n.toFixed(2)}`;
-  const parts: string[] = [];
-  if (ent.percent_covered < 100) parts.push(`${ent.percent_covered}% of the bill`);
-  if (ent.unit_rate) parts.push(`${rm(ent.unit_rate)} per ${ent.unit_label ?? "unit"}`);
-
-  const yearly = ent.basis === "YEARLY" && ent.cap_amount != null;
-  const over = yearly && ent.remaining != null && amount > ent.remaining;
-  const perEventOver = ent.basis === "PER_EVENT" && ent.cap_amount != null && amount > ent.cap_amount;
-
-  return (
-    <div className={`mt-1.5 rounded-lg border px-3 py-2 text-[11px] leading-relaxed ${
-      over || perEventOver
-        ? "border-amber-300 bg-amber-50 text-amber-800"
-        : "border-[#dce9fb] bg-[#f5f9ff] text-stone-600"}`}>
-      {/* Named only when there is more than one note, because then nothing
-          else on the screen says which allowance this one is about. */}
-      {label && <div className="font-bold text-stone-700">{ent.name} · {rm(amount)}</div>}
-      {yearly && (
-        <>
-          <strong>{rm(ent.remaining ?? 0)}</strong> left of {rm(ent.cap_amount ?? 0)} this year
-          {ent.used ? <> · {rm(ent.used)} already claimed</> : null}
-        </>
-      )}
-      {ent.basis === "PER_EVENT" && (
-        <>Up to <strong>{rm(ent.cap_amount ?? 0)}</strong> per occasion</>
-      )}
-      {ent.basis === "UNLIMITED" && (
-        <>No yearly ceiling{parts.length ? <> — {parts.join(", ")}</> : null}</>
-      )}
-      {ent.basis !== "UNLIMITED" && parts.length > 0 && <> · {parts.join(", ")}</>}
-      {(over || perEventOver) && (
-        <div className="mt-1 font-semibold">
-          This claim of {rm(amount)} is above that. You can still submit it — your approvers
-          will see the same figures.
-        </div>
-      )}
-      {ent.note && <div className="mt-1 text-stone-400">{ent.note}{ent.source ? ` (${ent.source})` : ""}</div>}
-    </div>
-  );
-}
-
-/**
- * One note per allowance this claim draws on, plus a word about any money
- * that has not been told which allowance it comes off.
- *
- * A single note against the claim total was right while a claim could only
- * draw on one entitlement. Against a mixed claim it checked the whole amount
- * against one cap: the dental allowance would read as overspent because of a
- * book, and the book allowance as untouched.
- */
-function ClaimEntitlementNotes(
-  { lines, entitlements }: { lines: PVLineItem[]; entitlements: ClaimEntitlement[] },
-) {
-  const totals = entitlementTotals(lines, entitlements);
-  const loose = untypedTotal(lines);
-  if (totals.length === 0 && loose === 0) return null;
-  return (
-    <div className="mt-1.5 space-y-1.5">
-      {totals.map(({ ent, amount }) => (
-        <ClaimEntitlementNote key={ent.code} ent={ent} amount={amount}
-          label={totals.length > 1} />
-      ))}
-      {loose > 0 && (
-        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
-          <strong>RM{loose.toFixed(2)}</strong> has no entitlement against it. Choose a Type
-          for every line, so each allowance is charged what came off it.
-        </div>
-      )}
-    </div>
-  );
-}
-
-interface ClaimEntitlement {
-  code: string; name: string; basis: string;
-  percent_covered: number; cap_amount: number | null;
-  used: number | null; remaining: number | null;
-  unit_rate: number | null; unit_label: string | null;
-  source: string | null; note: string | null;
-}
 
 interface EarlierPv {
   id: string; pv_no: string; payee_name: string;
@@ -2393,81 +2307,16 @@ export default function SubmitPVPage() {
                   </tfoot>
                 </table>
               ) : (
-                <table className="w-full border-collapse border border-stone-800 text-sm" style={{ minWidth: isPersonalClaim ? 540 : 420 }}>
-                  <thead>
-                    <tr className="bg-stone-50">
-                      <th className="border border-stone-800 px-2 py-1.5 text-center text-xs font-bold w-8">#</th>
-                      <th className="border border-stone-800 px-2 py-1.5 text-center text-xs font-bold w-28">Date 日期</th>
-                      {/* Only a personal claim: a general payment to a supplier
-                          is not drawn on anybody's allowance. */}
-                      {isPersonalClaim && (
-                        <th className="border border-stone-800 px-2 py-1.5 text-left text-xs font-bold w-36">Type 类型</th>
-                      )}
-                      <th className="border border-stone-800 px-2 py-1.5 text-left text-xs font-bold">PARTICULARS 事项</th>
-                      <th className="border border-stone-800 px-2 py-1.5 text-right text-xs font-bold w-28">Amount 数目 (RM)</th>
-                      <th className="border border-stone-800 w-8 print:hidden" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {form.line_items.map((item, idx) => (
-                      <tr key={idx} className="group">
-                        <td className="border border-stone-800 px-2 py-1 text-center text-xs text-stone-500">{idx + 1}</td>
-                        <td className="border border-stone-800 px-1 py-0.5">
-                          <input type="date" className="w-full outline-none text-xs text-stone-600 bg-transparent border-0 py-0.5" value={item.date || form.pvDate} onChange={e => updateLineItem(idx, "date", e.target.value)} />
-                        </td>
-                        {isPersonalClaim && (
-                          <td className="border border-stone-800 px-1 py-0.5">
-                            <select value={item.claim_code ?? ""}
-                              onChange={e => updateLineItem(idx, "claim_code", e.target.value)}
-                              className="w-full outline-none text-xs bg-transparent border-0 py-0.5 cursor-pointer">
-                              <option value="">— Select —</option>
-                              {entitlements.map(ent => <option key={ent.code} value={ent.code}>{ent.name}</option>)}
-                            </select>
-                          </td>
-                        )}
-                        <td className="border border-stone-800 px-1 py-0.5">
-                          <textarea rows={1} className="w-full outline-none text-sm bg-transparent border-0 py-0.5 placeholder:text-stone-300 resize-none overflow-hidden leading-snug" placeholder="Description of item / service" value={item.description}
-                            onChange={e => { updateLineItem(idx, "description", e.target.value); e.target.style.height = "auto"; e.target.style.height = e.target.scrollHeight + "px"; }}
-                            onFocus={e => { e.target.style.height = "auto"; e.target.style.height = e.target.scrollHeight + "px"; }} />
-                        </td>
-                        <td className="border border-stone-800 px-1 py-0.5">
-                          <input type="number" min="0" step="0.01" className="w-full outline-none text-sm text-right bg-transparent border-0 py-0.5 placeholder:text-stone-300" placeholder="0.00" value={item.amount || ""} onChange={e => updateLineItem(idx, "amount", e.target.value)} />
-                        </td>
-                        <td className="border border-stone-800 px-1 py-0.5 text-center print:hidden">
-                          {form.line_items.length > 1 && (
-                            <button type="button" onClick={() => removeLineItem(idx)} className="text-stone-300 hover:text-red-400 transition-colors p-0.5"><Trash2 size={12} /></button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                    {Array.from({ length: Math.max(0, 5 - form.line_items.length) }).map((_, i) => (
-                      // Click-to-add on the blank rows is the travel table's
-                      // affordance, brought over with the rest of it. Only for
-                      // a personal claim: the general form is unchanged, and
-                      // it is used every day by people who did not ask for it
-                      // to start behaving differently.
-                      <tr key={`pad-${i}`}
-                          className={`h-8 ${isPersonalClaim ? "cursor-pointer hover:bg-amber-50/40 group/pad" : ""}`}
-                          onClick={isPersonalClaim ? addLineItem : undefined}>
-                        <td className="border border-stone-800 px-2 py-1 text-center text-xs text-stone-300">{form.line_items.length + i + 1}</td>
-                        <td className="border border-stone-800" />
-                        {isPersonalClaim && <td className="border border-stone-800" />}
-                        <td className="border border-stone-800 px-2 text-xs text-stone-300 italic group-hover/pad:text-stone-400">
-                          {isPersonalClaim && i === 0 ? "Click to add item…" : ""}
-                        </td>
-                        <td className="border border-stone-800" />
-                        <td className="border border-stone-800 print:hidden" />
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot>
-                    <tr className="bg-stone-50">
-                      <td colSpan={isPersonalClaim ? 4 : 3} className="border border-stone-800 px-3 py-1.5 text-right text-sm font-bold">TOTAL AMOUNT 总数额</td>
-                      <td className="border border-stone-800 px-2 py-1.5 text-right text-sm font-bold text-stone-800">{displayAmount > 0 ? displayAmount.toFixed(2) : "—"}</td>
-                      <td className="border border-stone-800 print:hidden" />
-                    </tr>
-                  </tfoot>
-                </table>
+                <ClaimItemsTable
+                  items={form.line_items}
+                  isPersonalClaim={isPersonalClaim}
+                  entitlements={entitlements}
+                  pvDate={form.pvDate}
+                  total={displayAmount}
+                  onUpdate={updateLineItem}
+                  onAdd={addLineItem}
+                  onRemove={removeLineItem}
+                />
               )}
             </div>
 
