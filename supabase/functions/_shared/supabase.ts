@@ -31,15 +31,48 @@ export function getUserClient(jwt: string) {
 
 // Tolerates duplicate user_roles rows for the same email — .single() errors
 // and silently returns null in that case, which surfaces as a misleading 403.
+/**
+ * A directory profile with the signing credentials attached.
+ *
+ * The directory half is whatever `columns` asked for — ask for "role" alone
+ * and full_name is genuinely not there — so those fields are optional. The
+ * credential half is added by the helper itself and is always present.
+ */
+export interface Profile {
+  role?: string | null;
+  full_name?: string | null;
+  email?: string | null;
+  ministries?: string[] | null;
+  pin_hash: string | null;
+  has_pin: boolean;
+  saved_signature: null;
+  saved_signatures: Record<string, string>;
+  pin_failed_attempts: number;
+  pin_last_failed_at: string | null;
+  pin_locked_until: string | null;
+}
+
+/** The credential columns, as they come back — the lockout three may not exist yet. */
+interface CredentialRow {
+  pin_hash?: string | null;
+  has_pin?: boolean | null;
+  saved_signatures?: Record<string, string> | null;
+  pin_failed_attempts?: number | null;
+  pin_last_failed_at?: string | null;
+  pin_locked_until?: string | null;
+}
+
 export async function getProfileByEmail(
   db: ReturnType<typeof getServiceClient>,
   email: string,
   columns = "role,full_name",
   // Set on the one retry below, so a directory fault can never loop.
   aliased = false,
-): Promise<Record<string, unknown> | null> {
+): Promise<Profile | null> {
   const { data } = await db.from("user_roles").select(columns).eq("email", email).limit(1);
-  const profile = data?.[0];
+  // `columns` is a runtime string, so the client cannot type the row. It is
+  // whatever was asked for, which is exactly what Partial<Profile> says.
+  const profile = (data as Partial<Profile>[] | null)?.[0];
 
   // An office account and a personal address can belong to the same person, and
   // only one of them carries the role. Signing in with the other found nothing
@@ -61,23 +94,24 @@ export async function getProfileByEmail(
   // there if they are not present yet. Without that, the gap between deploying
   // and migrating is a gap in which no signatory can approve anything — the
   // failed select returns no credentials at all, and every PIN reads as unset.
-  let { data: credentials, error: credError } = await db
+  const withLockout = await db
     .from("user_security_credentials")
     .select("pin_hash,has_pin,saved_signatures,pin_failed_attempts,pin_last_failed_at,pin_locked_until")
     .eq("email", email)
     .maybeSingle();
+  let credentials = withLockout.data as CredentialRow | null;
 
   // Only retry when the *query* failed — which, before migration 111 landed,
   // meant the lockout columns were not there yet. Most people have no
   // credentials row at all (no PIN, no saved signature), and retrying for them
   // would be a second round trip on every action for nothing.
-  if (credError) {
+  if (withLockout.error) {
     const fallback = await db
       .from("user_security_credentials")
       .select("pin_hash,has_pin,saved_signatures")
       .eq("email", email)
       .maybeSingle();
-    credentials = fallback.data;
+    credentials = fallback.data as CredentialRow | null;
   }
 
   return {

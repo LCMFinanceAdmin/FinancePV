@@ -56,7 +56,7 @@ Deno.serve(async (req) => {
     // point of naming one; the right comes from the delegation, which the
     // portfolio holder made and can withdraw.
     const right = await mayVerifyFor(
-      db, user.email!, profile.ministries, pr.ministry, pr.project,
+      db, user.email!, profile?.ministries ?? null, pr.ministry, pr.project,
     );
     const isMinistryExco =
       right.allowed && (right.delegated || isExcoRole(profile.role));
@@ -64,7 +64,7 @@ Deno.serve(async (req) => {
     // Finance does not decide a request, but it does chase one: they are the
     // people who notice a payment has not happened.
     const isFinance = ["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3"]
-      .includes(profile.role);
+      .includes(profile?.role ?? "");
 
     // Who owns the stage the request is currently sitting at?
     const stageOwnerIsExco = pr.status === "SUBMITTED";
@@ -403,7 +403,7 @@ Deno.serve(async (req) => {
 
     return json({ ok: true, status: "GM_APPROVED", claim_no: claimNo, claim_id: claimId });
   } catch (err) {
-    return json({ error: err.message }, 500);
+    return json({ error: err instanceof Error ? err.message : String(err) }, 500);
   }
 });
 

@@ -15,7 +15,7 @@ Deno.serve(async (req) => {
     const db = getServiceClient();
     const profile = await getProfileByEmail(db, user.email!);
     const signatoryRoles = ["BISHOP", "TREASURER", "SECRETARY", "GENERAL_MANAGER"];
-    if (!signatoryRoles.includes(profile?.role)) return json({ error: "Not a signatory" }, 403);
+    if (!profile || !signatoryRoles.includes(profile.role ?? "")) return json({ error: "Not a signatory" }, 403);
 
     const { pv_id, action, remarks, pin, signature_data } = await req.json();
     if (!["APPROVED", "REJECTED", "REVERT", "COMMENT", "EDIT_COMMENT"].includes(action)) return json({ error: "Invalid action" }, 400);
@@ -84,7 +84,7 @@ Deno.serve(async (req) => {
     }
 
     // PIN verification (required for church officer signatories)
-    const requiresPin = ["BISHOP", "TREASURER", "SECRETARY"].includes(profile.role);
+    const requiresPin = ["BISHOP", "TREASURER", "SECRETARY"].includes(profile.role ?? "");
     if (requiresPin) {
       if (!pin) return json({ error: "Approval PIN required" }, 400);
       const userRole = await getProfileByEmail(db, user.email!, "pin_hash,has_pin");
@@ -279,12 +279,12 @@ Deno.serve(async (req) => {
       action, timestamp: new Date().toISOString(),
       remarks: remarks || "",
     };
-    const roleSig = (profile?.saved_signatures as Record<string, string> | null)?.[profile.role] ?? profile?.saved_signature ?? null;
+    const roleSig = (profile?.saved_signatures as Record<string, string> | null)?.[profile.role ?? ""] ?? profile?.saved_signature ?? null;
     if (signature_data) {
       entry.signature_data = signature_data;
       // Persist per-role signature via service role (bypasses RLS)
       if (action === "APPROVED") {
-        const sigs = { ...(profile?.saved_signatures as Record<string, string> || {}), [profile.role]: signature_data };
+        const sigs = { ...(profile?.saved_signatures as Record<string, string> || {}), [profile.role ?? ""]: signature_data };
         await db.from("user_security_credentials").upsert({
           email: user.email!, saved_signatures: sigs, updated_at: new Date().toISOString(),
         }, { onConflict: "email" });
@@ -449,7 +449,7 @@ Deno.serve(async (req) => {
 
     return json({ ok: true, status: newStatus });
   } catch (err) {
-    return json({ error: err.message }, 500);
+    return json({ error: err instanceof Error ? err.message : String(err) }, 500);
   }
 });
 
