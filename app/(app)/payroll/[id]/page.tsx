@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, Wallet, TrendingUp, TrendingDown, Minus, Clock, Table2, Download, Printer, Plus, X, Share2, ListPlus, Trash2, HandCoins, FolderOpen, User, Receipt, ExternalLink, Scale, Pencil, Repeat, ChevronDown, Church, GraduationCap, AlertTriangle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
-import { calcLine, ageAt, incrementEffectiveMonth, grossForMonth, monthDays, grossComponentsForMonth, grossBreakdownForMonth, grossPartsAsAt, thirteenthMonthBase, thirteenthMonthItems, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type GrossPartKey, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
+import { calcLine, ageAt, incrementEffectiveMonth, incrementAwardYear, grossForMonth, monthDays, grossComponentsForMonth, grossBreakdownForMonth, grossPartsAsAt, thirteenthMonthBase, thirteenthMonthItems, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type GrossPartKey, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
 import { installmentForMonth, installmentAmount, outstandingAfter, totalRepayable } from "@/lib/payroll/loan";
 import { groupAdjustments, compressMonths } from "@/lib/payroll/adjustment-range";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
@@ -671,6 +671,26 @@ export default function PayrollEmployeePage() {
    * A sheet that steps up mid-year is a confirmation or a mistake, and until
    * this there was no way to tell them apart.
    */
+  /**
+   * Has any salary revision been recorded for the year being shown?
+   *
+   * A sheet for a year with no revision of its own is not wrong — it is the
+   * salary in force, continuing, which is what somebody is actually paid
+   * until a new one is keyed. It just looks identical to the year before and
+   * says nothing about why, so the reading somebody reaches for is "the
+   * increment has gone missing" when the truth is "the increment has not been
+   * awarded yet". One is a bug to chase; the other is 54 figures to key off
+   * the paper record.
+   */
+  const revisionForYear = salaries.some(s =>
+    incrementAwardYear(s.effective_from, emp.date_commenced, emp.increment_month_override) === year);
+  /** The revision these figures are continuing, when it belongs to an earlier year. */
+  const continuingFrom = revisionForYear ? null
+    : salaries.find(s => {
+        const y = incrementAwardYear(s.effective_from, emp.date_commenced, emp.increment_month_override);
+        return y !== null && y < year;
+      }) ?? null;
+
   const probation = probationFacts(emp, salaries);
   // Total service, which for somebody who left and came back is not the
   // same as the engagement the payroll computes from.
@@ -1577,6 +1597,21 @@ export default function PayrollEmployeePage() {
             <button onClick={() => setYear(y => y + 1)} className="px-2 py-1 text-xs rounded-lg border border-stone-200 hover:bg-stone-50">›</button>
           </div>
         </div>
+        {/* A year nobody has revised. Said once, at the top, rather than left
+            for whoever notices that two sheets read the same. */}
+        {current && continuingFrom && (
+          <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
+            <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-600" />
+            <p className="text-[12px] leading-relaxed text-amber-800">
+              <span className="font-semibold">No salary revision recorded for {year}.</span>{" "}
+              These figures continue the salary effective{" "}
+              {fmtDate(continuingFrom.effective_from)} — so {year} reads the same as the year
+              before it, and the {year} increment has not been awarded. Record it under
+              Salary &amp; Allowances and the gross, EPF, SOCSO, EIS and net all follow.
+            </p>
+          </div>
+        )}
+
         {!current ? (
           <p className="text-sm text-stone-400">Add salary components to compute the sheet.</p>
         ) : (
