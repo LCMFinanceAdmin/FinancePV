@@ -11,7 +11,8 @@ import { describeSlots } from "@/lib/approver-label";
 import { StaffOnly } from "@/components/auth/staff-only";
 import { SignaturePad } from "@/components/ui/signature-pad";
 import { openLeaveForm } from "@/components/leave/leave-form-html";
-import { CalendarDays, Plus, CheckCircle2, XCircle, Clock, X, Upload, Check, AlertTriangle } from "lucide-react";
+import { openLeaveYear } from "@/components/leave/leave-year-html";
+import { CalendarDays, Plus, CheckCircle2, XCircle, Clock, X, Upload, Check, AlertTriangle, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody } from "@/components/ui/card";
 
@@ -535,6 +536,66 @@ function MyLeavesInner() {
     approvals: l.approvals ?? [],
   });
 
+  /** The years this person has applied for leave in, newest first. */
+  const leaveYears = [...new Set(
+    applications.map(a => new Date(a.start_date).getFullYear()).filter(Number.isFinite),
+  )].sort((a, b) => b - a);
+
+  /**
+   * A year of leave on one sheet.
+   *
+   * For the year now running the three columns come from getBalance, which
+   * is the one place that decides entitlement — so the sheet and the Balance
+   * tab cannot disagree, and entitled less taken really does equal the
+   * balance even where two types share a ceiling.
+   *
+   * For an earlier year only the days taken are stated. Entitlement is
+   * derived from years of service as they stand today, so quoting it
+   * against a past year would print a figure that was never true. The sheet
+   * says so on its face rather than leaving two dashes unexplained.
+   */
+  const viewYear = (y: number) => {
+    const inYear = applications.filter(a => new Date(a.start_date).getFullYear() === y);
+    const isCurrent = y === year;
+    const summary = leaveTypes
+      .filter(t => inYear.some(a => a.leave_type_code === t.code))
+      .map(t => {
+        // Days taken against this type and no other. getBalance folds in a
+        // partner type where a ceiling is shared, which is right for the
+        // balance and wrong for a column headed Taken: it would tell
+        // somebody who took no hospitalisation leave that they took four.
+        const taken = inYear
+          .filter(a => a.leave_type_code === t.code && a.status === "APPROVED")
+          .reduce((s, a) => s + Number(a.days), 0);
+        if (!isCurrent) return { name: t.name, taken, entitlement: null, balance: null };
+        const b = getBalance(t.code, t);
+        return { name: t.name, taken, entitlement: b.entitlement, balance: b.remaining };
+      });
+
+    openLeaveYear({
+      year: y,
+      applicant_name: userName,
+      applicant_email: userEmail,
+      designation: userDesignation,
+      balancesAreCurrent: isCurrent,
+      summary,
+      rows: [...inYear]
+        .sort((a, b) => a.start_date.localeCompare(b.start_date))
+        .map(a => ({
+          leave_no: a.leave_no,
+          type_name: leaveTypes.find(t => t.code === a.leave_type_code)?.name ?? a.leave_type_code,
+          start_date: a.start_date,
+          end_date: a.end_date,
+          days: Number(a.days),
+          status: a.status,
+          settled_by: (a.approvals ?? [])
+            .filter(x => x.action === "APPROVED" || x.action === "REJECTED")
+            .map(x => ({ name: x.name, position: x.position, action: x.action })),
+        })),
+      printed_at: new Date().toISOString(),
+    });
+  };
+
   const pending  = applications.filter(a => a.status === "PENDING");
   const history  = applications.filter(a => a.status !== "PENDING");
   const selected = leaveTypes.find(t => t.code === form.leave_type_code);
@@ -752,6 +813,28 @@ function MyLeavesInner() {
       {/* ── History tab ── */}
       {tab === "history" && (
         <div className="space-y-3">
+          {/* One sheet a year: every application, what became of it, and who
+              settled it. This is the thing somebody is asked for at the end of
+              a year and has had to assemble by hand from the cards below. */}
+          {leaveYears.length > 0 && (
+            <div className="rounded-xl border border-[#dbe6f5] bg-white p-4">
+              <div className="mb-2 flex items-center gap-2">
+                <FileText size={15} className="text-[#4a6da7]" />
+                <span className="text-sm font-bold text-stone-800">Yearly leave record</span>
+              </div>
+              <p className="mb-3 text-xs text-stone-500">
+                A year on one sheet, with the print dialog set up to save it as a PDF.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {leaveYears.map(y => (
+                  <button key={y} onClick={() => viewYear(y)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#4a6da7] px-3 py-1.5 text-xs font-semibold text-[#4a6da7] transition-colors hover:bg-[#4a6da7] hover:text-white">
+                    <FileText size={13} /> {y}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {history.length === 0 ? (
             <EmptyState icon={<CalendarDays size={24} />} msg="No leave history" />
           ) : history.map(app => (
