@@ -1,4 +1,17 @@
-import webpush from "npm:web-push";
+// Pinned, and it has to stay pinned.
+//
+// Unpinned, this resolves to whatever web-push published most recently,
+// and the current release does not boot on Supabase's Deno runtime: the
+// function returns BOOT_ERROR 503 before it runs a line. admin-action was
+// deployed on 23 November and was down for a week for exactly this. The
+// other ten functions that import this file kept working only because
+// they were last deployed in September and their bundles were already
+// built — every one of them was a single deploy away from the same fault.
+//
+// Proved rather than guessed: a throwaway function importing "npm:web-push"
+// returned 503 and the identical function importing this pinned version
+// returned 200.
+import webpush from "npm:web-push@3.6.7";
 import { getServiceClient } from "./supabase.ts";
 import { coveringMinistries } from "./ministries.ts";
 import { EXCO_ROLE_FILTER } from "./roles.ts";
