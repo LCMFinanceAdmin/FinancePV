@@ -1366,8 +1366,8 @@ export default function PayrollEmployeePage() {
     // What the gross is made of, then the gross itself. Asked for because a
     // single figure says what somebody is paid and nothing about why, and the
     // why is what a query about a payslip is nearly always about.
-    { bg: SHEET.gross, group: "Gross", label: "Basic", rule: true,
-      title: "Basic salary on the letter of appointment. A month only part worked carries its shortfall here, so the four columns add up to the Gross beside them." },
+    { bg: SHEET.gross, group: "Gross", label: "Starting Base Salary", rule: true,
+      title: "The starting base salary on the letter of appointment, before any increment. A month only part worked carries its shortfall here, so the four columns add up to the Gross beside them." },
     // Two columns, not one. "Everything awarded since you started" and "what
     // you were awarded this year" are different questions, and the second is
     // the one somebody asks when their pay changes mid-year — it is withheld
@@ -1444,7 +1444,7 @@ export default function PayrollEmployeePage() {
       `${c.label} (${c.type === "allowance" ? "+" : "-"}${c.inGross ? ", in gross" : ""})`);
     // Spelt out here too. A column called EE in a spreadsheet opened six
     // months later by somebody in another office is a column nobody can read.
-    const head = ["Month", "Basic",
+    const head = ["Month", "Starting Base Salary",
       `Increment since ${commencementYear ?? "commencement"}`, `Increment ${year}`,
       "Experience", "Allowances", "Gross", "PCB",
       "EPF Employee", "EPF Employer", "SOCSO Employee", "SKBBK", "SOCSO Employer",
@@ -3581,7 +3581,7 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
   const makeUpTotal = partsAsAt.reduce((t, p) => t + p.value, 0);
   /** What each of the five is called on the sheet. */
   const makeUpLabel = (key: GrossPartKey) => ({
-    basic: "Basic",
+    basic: "Starting Base Salary",
     carried: startedIn ? `Increment accumulated (since ${startedIn})` : "Increment accumulated",
     current: `Increment ${year}`,
     experience: "Experience",
