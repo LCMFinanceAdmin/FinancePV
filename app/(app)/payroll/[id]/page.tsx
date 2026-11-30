@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Wallet, TrendingUp, TrendingDown, Minus, Clock, Table2, Download, Printer, Plus, X, Share2, ListPlus, Trash2, HandCoins, FolderOpen, User, Receipt, ExternalLink, Scale, Pencil, Repeat, ChevronDown, Church, GraduationCap, AlertTriangle } from "lucide-react";
@@ -33,6 +33,7 @@ import type { PayrollEmployee, PayrollSalary, EmployeeLoan, UserProfile, Payroll
   PayrollAdjustment, AdjustmentCategory } from "@/lib/types";
 import { ADJUSTMENT_CATEGORIES, adjustmentLabel } from "@/lib/types";
 import { YearlySheetPDF } from "@/components/payroll/yearly-sheet-pdf";
+import { chooseScale, a4Landscape } from "@/lib/payroll/fit-to-page";
 import { EmployeeDocuments } from "@/components/payroll/employee-documents";
 import { AdjustmentModal } from "@/components/payroll/adjustment-modal";
 import { PayItemModal } from "@/components/payroll/pay-item-modal";
@@ -2854,6 +2855,38 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
   });
 
   /**
+   * The scale the sheet will print at, applied to the preview as well — see
+   * fitPreview. Null until it has been measured, and the sheet renders at its
+   * natural size for that one frame so there is something to measure.
+   */
+  const [previewScale, setPreviewScale] = useState<number | null>(null);
+  /** The same figure, readable from the print handlers without re-binding them. */
+  const scaleRef = useRef<number | null>(null);
+  /**
+   * The paper, and the part of it that can be printed on.
+   *
+   * Full A4 landscape is 1123 by 794 CSS pixels at 96 to the inch; the @page
+   * rule takes 10mm off each edge, leaving 1047 by 718 to print in. The
+   * preview draws both — the sheet at its full size, the margin as padding —
+   * so what is on screen is the piece of paper, not an approximation of it.
+   */
+  /**
+   * Slack against a page that is measured and then moves.
+   *
+   * Measured the moment the fonts land, the sheet came back nine pixels under
+   * the page and eleven pixels over it once the paper around it had rendered
+   * — sub-pixel rounding at a fractional zoom, mostly, and it does not settle
+   * in the same place twice. Twenty-four pixels is three percent of the page
+   * and takes the scale from 0.56 to 0.55, which nobody can see. A second
+   * sheet of paper carrying one signature line is not in the same class of
+   * problem.
+   */
+  const FIT_SAFETY_PX = 24;
+  const PRINTABLE = a4Landscape(10);
+  const MARGIN_PX = (10 / 25.4) * 96;
+  const PAPER = { width: PRINTABLE.width + MARGIN_PX * 2, height: PRINTABLE.height + MARGIN_PX * 2 };
+
+  /**
    * Print the sheet and nothing else.
    *
    * This used to hide the page with `visibility: hidden` and pull the sheet out
@@ -3006,9 +3039,7 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
     `;
     document.head.appendChild(style);
 
-    // A4 landscape less the 10mm margins, in CSS pixels (96 to the inch).
-    const PAGE_W = ((297 - 20) / 25.4) * 96;
-    const PAGE_H = ((210 - 20) / 25.4) * 96;
+    const { width: PAGE_W, height: PAGE_H } = a4Landscape(10);
 
     const mark = () => {
       const area = document.getElementById("ys-print-area");
@@ -3040,10 +3071,17 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
        * all, which is the opposite of what a floor is for: the sheet that was
        * too big to fit printed at full size and ran off the page.
        *
-       * So: try each scale from the largest down, lay the sheet out at the
-       * width that scale will actually give it, and take the first one whose
-       * height lands on the page. Costly-looking, but it is a couple of dozen
-       * layouts once, at print time.
+       * So: lay the sheet out at the width a scale will actually give it, and
+       * search for the largest scale whose height lands on the page.
+       *
+       * The search itself is lib/payroll/fit-to-page, where it can be tested.
+       * It replaced a 5%-step scan with one fault left in it: when nothing
+       * fitted even at the floor it applied NO scale at all, so the single
+       * document that most needed shrinking printed at full size over three
+       * pages. The statement reached that state when PTPTN, the make-up block
+       * and the revision log arrived, each eating a little of the slack the
+       * steps had been tuned against. A floor is a limit on how small to go,
+       * not an instruction to give up.
        */
       const kids = Array.from(area.children) as HTMLElement[];
       if (!kids.length) return;
@@ -3057,25 +3095,38 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
         // impose and came back far too tall.
         area.style.maxWidth = "none";
         area.style.width = `${PAGE_W / scale}px`;
-        // getBoundingClientRect already accounts for zoom, so this is the
-        // height the paper will see.
-        return kids[kids.length - 1].getBoundingClientRect().bottom
-             - kids[0].getBoundingClientRect().top;
+        // getBoundingClientRect accounts for zoom, so this is the height the
+        // paper will see. The element's own box, not the span of its children
+        // — a span starts at the first child's top and so drops any margin
+        // above it, and the sheet's first block carries one. Measured that
+        // way it came back 720 against a 718 page while the box was 743, and
+        // 25 pixels is a second sheet with a signature line on it.
+        return area.getBoundingClientRect().height;
       };
 
-      let chosen = 0;
-      for (let pct = 150; pct >= 40; pct -= 5) {
-        if (heightAt(pct / 100) <= PAGE_H) { chosen = pct / 100; break; }
-      }
-      // Nothing down to 40% fits, so let it paginate rather than shrink the
-      // figures past reading. The break rules above keep that tidy.
+      // 0.3 of the 22px the table is set at for paper is about 7px, which is
+      // where the React-PDF copy of this same statement sets its figures — so
+      // the floor is low enough to be worth printing and no lower.
+      const chosen = chooseScale(heightAt, PAGE_H, { min: 0.3, max: 1.5, safetyPx: FIT_SAFETY_PX });
       area.style.width = "";
       area.style.maxWidth = "";
-      area.style.zoom = chosen ? String(chosen) : "";
+      area.style.zoom = String(chosen);
     };
     const unmark = () => {
       const area = document.getElementById("ys-print-area");
-      if (area) { area.style.zoom = ""; area.style.width = ""; area.style.maxWidth = ""; }
+      // Clearing these outright used to be right, when the preview carried no
+      // inline sizing of its own. It does now — it is laid out as the page —
+      // so clearing them after a print left the sheet at its natural size on
+      // a page-sized sheet of paper until something happened to re-render it.
+      if (area) {
+        area.style.maxWidth = "";
+        if (scaleRef.current) {
+          area.style.zoom = String(scaleRef.current);
+          area.style.width = `${PAGE_W / scaleRef.current}px`;
+        } else {
+          area.style.zoom = ""; area.style.width = "";
+        }
+      }
       for (const el of Array.from(document.querySelectorAll(".ys-print-off, .ys-print-path"))) {
         el.classList.remove("ys-print-off", "ys-print-path");
       }
@@ -3083,7 +3134,61 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
 
     window.addEventListener("beforeprint", mark);
     window.addEventListener("afterprint", unmark);
+
+    /*
+     * Show the page, not the markup it is made of.
+     *
+     * The type sizes above are set for paper and deliberately sit outside the
+     * print media query, because the fit is measured in beforeprint and the
+     * browser has not switched to print styles by then — measuring 10px type
+     * and then printing 22px would answer the wrong question entirely.
+     *
+     * The cost was the preview. A sheet laid out for a 1047px page at 22px
+     * type, dropped into a 1400px modal, is a statement about twice the size
+     * it will print at, running off the bottom of the window with no way to
+     * tell whether it was going to fit. Asked whether it fits on one page,
+     * nobody could answer from looking at it.
+     *
+     * So the preview gets exactly what the printer gets: laid out at the page
+     * width the scale implies, zoomed by that scale. What is on screen is then
+     * one A4 landscape page at 1047 by 718 CSS pixels, which is what comes out
+     * of the printer and fits in a laptop window besides.
+     */
+    const fitPreview = () => {
+      const area = document.getElementById("ys-print-area");
+      if (!area) return;
+      const prev = { zoom: area.style.zoom, width: area.style.width,
+                     maxWidth: area.style.maxWidth, padding: area.style.padding };
+      if (!area.children.length) return;
+      const heightAt = (scale: number) => {
+        area.style.zoom = String(scale);
+        area.style.maxWidth = "none";
+        area.style.width = `${PAGE_W / scale}px`;
+        area.style.padding = "0";
+        return area.getBoundingClientRect().height;
+      };
+      const chosen = chooseScale(heightAt, PAGE_H, { min: 0.3, max: 1.5, safetyPx: FIT_SAFETY_PX });
+      // Restore anything that was set, then apply the answer through React.
+      // Measuring left the element at the last scale it tried.
+      area.style.zoom = prev.zoom;
+      area.style.width = prev.width;
+      area.style.maxWidth = prev.maxWidth;
+      area.style.padding = prev.padding;
+      scaleRef.current = chosen;
+      setPreviewScale(chosen);
+    };
+    // Once the fonts are in. Measured on the next frame instead, the sheet
+    // came back 718 against a 718 page and settled two pixels taller when the
+    // fonts arrived — and the preview would have been showing a scale the
+    // printer was never going to use. The frame is the fallback for a browser
+    // that does not offer document.fonts.
+    let raf = 0;
+    const ready = (document as Document & { fonts?: FontFaceSet }).fonts?.ready;
+    if (ready) ready.then(() => { raf = requestAnimationFrame(fitPreview); });
+    else raf = requestAnimationFrame(fitPreview);
+
     return () => {
+      cancelAnimationFrame(raf);
       window.removeEventListener("beforeprint", mark);
       window.removeEventListener("afterprint", unmark);
       unmark();
@@ -3279,8 +3384,31 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
         </div>
       )}
 
-      {/* Sheet content */}
-      <div id="ys-print-area" className="flex-1 px-6 py-5 max-w-[1400px] mx-auto w-full">
+      {/* Sheet content.
+
+          On screen this sits on a page: a white rectangle the size of A4
+          landscape, on a grey surround, with the sheet inside it laid out and
+          zoomed exactly as the printer will. What is on the screen is the
+          sheet of paper, so "does it fit on one page" is a question somebody
+          can answer by looking.
+
+          print:contents dissolves the frame when printing — the paper is real
+          by then, and a wrapper with a fixed height around it is the kind of
+          thing that turns one page into two. */}
+      <div className="flex justify-center overflow-auto bg-stone-200/70 p-6 print:block print:overflow-visible print:bg-white print:p-0">
+        <div
+          className="shrink-0 bg-white shadow-[0_2px_16px_rgba(22,51,94,0.18)] print:shadow-none print:p-0"
+          style={previewScale
+            ? { width: PAPER.width, height: PAPER.height, padding: MARGIN_PX }
+            : undefined}>
+          {/* Padding goes to nothing once a scale is known, because print
+              zeroes it too — the margin is the page's, drawn by the sheet
+              above rather than by this element. Measured the same way in both
+              places for exactly that reason. */}
+          <div id="ys-print-area" className="px-6 py-5"
+            style={previewScale
+              ? { zoom: previewScale, width: PRINTABLE.width / previewScale, padding: 0 }
+              : { maxWidth: 1400, margin: "0 auto" }}>
         {/* Header */}
         <div className="ys-head text-center mb-4">
           <div className="text-[11px] text-stone-500 uppercase tracking-widest mb-0.5">Lutheran Church in Malaysia</div>
@@ -3678,6 +3806,8 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
             <div className="ys-sig-line h-12 border-b border-stone-400 mb-1.5"></div>
             <div className="text-[11px] text-stone-500">Acknowledged by / {emp.full_name}</div>
             <div className="text-[11px] text-stone-400 mt-0.5">Date: ___________________</div>
+          </div>
+        </div>
           </div>
         </div>
       </div>
