@@ -186,7 +186,7 @@ function SigBlock({ title, role, approval, pending, onClickSpace, savedSigFallba
         </span>
       </div>
       {approval?.remarks && (
-        <div className="text-[13px] text-stone-700 italic mt-0.5">"{approval.remarks}"</div>
+        <div className="text-[13px] text-stone-700 italic mt-0.5">“{approval.remarks}”</div>
       )}
       {pending && !approval && (
         <div className="text-[13px] text-stone-600 flex items-center gap-0.5 mt-0.5">

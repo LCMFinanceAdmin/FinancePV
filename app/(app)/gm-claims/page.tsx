@@ -1528,7 +1528,7 @@ export default function GMClaimsPage() {
                                 )}
                               </div>
                             ) : (
-                              <div className="text-[12px] text-stone-400 italic">No files attached yet — click "Add File" to upload</div>
+                              <div className="text-[12px] text-stone-400 italic">No files attached yet — click “Add File” to upload</div>
                             )}
                           </td>
                         </tr>
@@ -1902,7 +1902,7 @@ export default function GMClaimsPage() {
                           })}
                         </div>
                       ) : (
-                        <div className="text-[12px] text-stone-400 italic">No files attached yet — click "Add File" above to upload</div>
+                        <div className="text-[12px] text-stone-400 italic">No files attached yet — click “Add File” above to upload</div>
                       )}
                     </div>
                   )}
@@ -2205,7 +2205,7 @@ export default function GMClaimsPage() {
                   </div>
                   {form.line_items.length === 0 ? (
                     <div className="text-xs text-stone-300 italic text-center py-2 border border-dashed border-stone-200 rounded-lg">
-                      No items yet — tap "Add item"
+                      No items yet — tap “Add item”
                     </div>
                   ) : (
                     <div className="space-y-1.5">
