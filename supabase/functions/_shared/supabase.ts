@@ -1,4 +1,18 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+// Pinned to an exact version, for the reason set out in _shared/push.ts.
+//
+// "@2" means whatever esm.sh resolves it to on the day of the deploy, so
+// two functions deployed months apart run different libraries and a
+// deploy can pick up a release that does not boot. That is precisely how
+// web-push took admin-action down for a week, and there is no reason this
+// import is safer — it was only luckier.
+//
+// 2.119.2 is what "@2" resolved to on 30 November 2026, so pinning it
+// changes nothing about what runs today. Verified on a throwaway function
+// before being committed: it boots, and createClient is a function.
+//
+// Moving this is a deliberate upgrade. Deploy one function first and check
+// it answers before deploying the rest.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.119.2";
 
 export function getServiceClient() {
   return createClient(
