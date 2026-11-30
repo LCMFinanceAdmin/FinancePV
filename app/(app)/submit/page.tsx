@@ -17,6 +17,9 @@ import { svgToPngDataUri } from "@/components/pv/pv-pdf-download";
 import { uploadHtmlDoc } from "@/lib/upload-html";
 import { awaitsGm, awaitingGmReason } from "@/lib/gm-claim-gate";
 import type { PVLineItem, WorkerWorksheet } from "@/lib/types";
+import {
+  entitlementTotals, untypedTotal, untypedProblem, predominantCode, describeLine,
+} from "@/lib/claims/entitlement-lines";
 
 // ── Ministry list ───────────────────────────────────────────────────────
 const MINISTRIES = [
@@ -25,6 +28,8 @@ const MINISTRIES = [
   "Sisters and Women Fellowship (SWF)", "Young Adults & Youth (YAY)",
   "Luther Study Centre",
 ];
+
+const HQ_MINISTRY = "Head Quarters (HQ)";
 
 const sameMinistry = (a: string, b: string) =>
   (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
@@ -126,7 +131,9 @@ const EMPTY_FORM: FormData = {
  * approvers can see the same figures, and a form that refuses the claim only
  * moves the conversation off the record.
  */
-function ClaimEntitlementNote({ ent, amount }: { ent: ClaimEntitlement | null; amount: number }) {
+function ClaimEntitlementNote(
+  { ent, amount, label }: { ent: ClaimEntitlement | null; amount: number; label?: boolean },
+) {
   if (!ent) return null;
 
   const rm = (n: number) => `RM${n.toFixed(2)}`;
@@ -143,6 +150,9 @@ function ClaimEntitlementNote({ ent, amount }: { ent: ClaimEntitlement | null; a
       over || perEventOver
         ? "border-amber-300 bg-amber-50 text-amber-800"
         : "border-[#dce9fb] bg-[#f5f9ff] text-stone-600"}`}>
+      {/* Named only when there is more than one note, because then nothing
+          else on the screen says which allowance this one is about. */}
+      {label && <div className="font-bold text-stone-700">{ent.name} · {rm(amount)}</div>}
       {yearly && (
         <>
           <strong>{rm(ent.remaining ?? 0)}</strong> left of {rm(ent.cap_amount ?? 0)} this year
@@ -163,6 +173,37 @@ function ClaimEntitlementNote({ ent, amount }: { ent: ClaimEntitlement | null; a
         </div>
       )}
       {ent.note && <div className="mt-1 text-stone-400">{ent.note}{ent.source ? ` (${ent.source})` : ""}</div>}
+    </div>
+  );
+}
+
+/**
+ * One note per allowance this claim draws on, plus a word about any money
+ * that has not been told which allowance it comes off.
+ *
+ * A single note against the claim total was right while a claim could only
+ * draw on one entitlement. Against a mixed claim it checked the whole amount
+ * against one cap: the dental allowance would read as overspent because of a
+ * book, and the book allowance as untouched.
+ */
+function ClaimEntitlementNotes(
+  { lines, entitlements }: { lines: PVLineItem[]; entitlements: ClaimEntitlement[] },
+) {
+  const totals = entitlementTotals(lines, entitlements);
+  const loose = untypedTotal(lines);
+  if (totals.length === 0 && loose === 0) return null;
+  return (
+    <div className="mt-1.5 space-y-1.5">
+      {totals.map(({ ent, amount }) => (
+        <ClaimEntitlementNote key={ent.code} ent={ent} amount={amount}
+          label={totals.length > 1} />
+      ))}
+      {loose > 0 && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
+          <strong>RM{loose.toFixed(2)}</strong> has no entitlement against it. Choose a Type
+          for every line, so each allowance is charged what came off it.
+        </div>
+      )}
     </div>
   );
 }
@@ -717,7 +758,6 @@ export default function SubmitPVPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const chosenEntitlement = entitlements.find(e => e.code === form.claim_category) ?? null;
 
   // Whether the ministry on the form is one this person actually holds.
   const holdsPortfolio = userMinistries.length > 0;
@@ -744,16 +784,45 @@ export default function SubmitPVPage() {
   // one of them. Leaving Personal clears the entitlement with it, so a claim
   // can never be submitted as an ordinary payment while still carrying the
   // allowance it was briefly going to draw on.
+  //
+  // Both kinds start at Head Quarters. A personal entitlement is given by LCM
+  // rather than by a committee, and travel is HQ's in the ordinary case — but
+  // only as a starting point: the picker stays open, because a ministry does
+  // sometimes carry a journey made for it.
+  //
+  // Set on the way IN only. Turning the claim back off leaves the ministry
+  // where it is rather than guessing at what it was before.
   function chooseTravel() {
     const next = !isTravelClaim;
     setIsTravelClaim(next);
-    if (next) { setIsPersonalClaim(false); setField("claim_category", ""); }
+    if (next) {
+      setIsPersonalClaim(false);
+      setField("claim_category", "");
+      setField("ministry", HQ_MINISTRY);
+    }
   }
   function choosePersonal() {
     const next = !isPersonalClaim;
     setIsPersonalClaim(next);
-    if (next) setIsTravelClaim(false);
+    if (next) { setIsTravelClaim(false); setField("ministry", HQ_MINISTRY); }
     else setField("claim_category", "");
+  }
+
+  /**
+   * The picker above the table is a DEFAULT, not the claim's entitlement.
+   *
+   * Choosing one fills every line that has not been told its own, which is
+   * the ordinary case — most claims draw on a single allowance and nobody
+   * should have to say so line by line. A line already set is left alone:
+   * picking a default must never silently re-point money somebody has
+   * already placed.
+   */
+  function chooseDefaultEntitlement(code: string) {
+    setForm(f => ({
+      ...f,
+      claim_category: code,
+      line_items: f.line_items.map(i => (i.claim_code ? i : { ...i, claim_code: code })),
+    }));
   }
 
   function updateLineItem(idx: number, field: keyof PVLineItem, value: string | number) {
@@ -762,7 +831,13 @@ export default function SubmitPVPage() {
     );
     setForm(f => ({ ...f, line_items: items }));
   }
-  function addLineItem() { setForm(f => ({ ...f, line_items: [...f.line_items, { description: "", amount: 0, date: "" }] })); }
+  function addLineItem() {
+    setForm(f => ({
+      ...f,
+      line_items: [...f.line_items,
+        { description: "", amount: 0, date: "", claim_code: isPersonalClaim ? f.claim_category : "" }],
+    }));
+  }
   function removeLineItem(idx: number) {
     const items = form.line_items.filter((_, i) => i !== idx);
     setForm(f => ({ ...f, line_items: items.length ? items : [{ description: "", amount: 0, date: "" }] }));
@@ -857,6 +932,26 @@ export default function SubmitPVPage() {
     reader.readAsDataURL(file);
   }
 
+  /**
+   * The lines as they are stored.
+   *
+   * A personal claim keeps its entitlement twice over: as a code, which is
+   * what the cap arithmetic reads, and named in the description, which is
+   * what every voucher, PDF and approval screen renders. Neither is
+   * redundant — nothing downstream knows what an entitlement is, and a
+   * description cannot be added up.
+   */
+  function linesForSubmission(): PVLineItem[] {
+    const kept = form.line_items.filter(i => i.description || i.amount);
+    if (!isPersonalClaim) return kept;
+    return kept.map(i => ({
+      date: i.date || form.pvDate,
+      description: describeLine(i, entitlements),
+      amount: Number(i.amount),
+      claim_code: (i.claim_code ?? "").trim() || undefined,
+    }));
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(""); setSuccess("");
@@ -870,9 +965,12 @@ export default function SubmitPVPage() {
       setError(`${form.ministry} is not your portfolio — choose the project this is being charged to.`);
       return;
     }
-    if (isPersonalClaim && !form.claim_category) {
-      setError("Choose which entitlement this personal claim draws on, or switch it back to a general claim.");
-      return;
+    // Each line, not the claim: one claim may hold a dental bill and a book
+    // receipt, and money with no allowance named against it would be charged
+    // to whichever one the voucher happened to carry.
+    if (isPersonalClaim) {
+      const problem = untypedProblem(form.line_items);
+      if (problem) { setError(problem); return; }
     }
     setSubmitting(true);
     try {
@@ -906,7 +1004,7 @@ export default function SubmitPVPage() {
             purpose: form.purpose,
             estimated_amount: displayAmount,
             vendor_name: form.payee_name,
-            line_items: form.line_items.filter(i => i.description || i.amount),
+            line_items: linesForSubmission(),
             attachments: attachmentUrls,
             payee_name: form.payee_name,
             payee_bank_name: form.payee_bank_name,
@@ -969,14 +1067,17 @@ export default function SubmitPVPage() {
                   : `${TRAVEL_TYPES.find(t => t.value === i.travel_type)?.label ?? ""}: ${i.description}`,
                 amount: Number(i.amount),
               }))
-            : form.line_items.filter(i => i.description || i.amount),
+            : linesForSubmission(),
           payment_type: isTravelClaim ? "TRAVEL_CLAIM" : "GENERAL",
           sig_applicant_name: form.sig_applicant_name,
           sig_applicant_confirm: form.sig_applicant_confirm,
           // Belt and braces: the toggle clears this on the way out of Personal
           // mode, but the payload is the thing that reaches the voucher, so it
           // decides from the mode rather than from a field that could be stale.
-          claim_category: isPersonalClaim ? (form.claim_category || null) : null,
+          // A label, not the arithmetic: pvs.claim_category is one column and
+          // a mixed claim has two answers, so it takes the allowance most of
+          // the money came off. Migration 288 counts the lines.
+          claim_category: isPersonalClaim ? predominantCode(form.line_items) : null,
           attachment_urls: attachmentUrls,
           ...(isFinanceAdmin && finSigData ? { finance_signature_data: finSigData } : {}),
           ...(applicantSigData ? { applicant_signature_data: applicantSigData } : {}),
@@ -1460,13 +1561,17 @@ export default function SubmitPVPage() {
       {entitlements.length > 0 ? (
         isPersonalClaim && (
           <div>
-            <label className={mLabel}>Which entitlement <span className="text-red-400">*</span></label>
+            <label className={mLabel}>Entitlement</label>
             <select className={mInput} value={form.claim_category}
-              onChange={e => setField("claim_category", e.target.value)}>
+              onChange={e => chooseDefaultEntitlement(e.target.value)}>
               <option value="">— Select entitlement —</option>
               {entitlements.map(e => <option key={e.code} value={e.code}>{e.name}</option>)}
             </select>
-            <ClaimEntitlementNote ent={chosenEntitlement} amount={displayAmount} />
+            <p className="mt-1 text-[11px] text-stone-400">
+              Fills the Type on each item below. One claim can draw on more than one —
+              change any item&rsquo;s Type and it comes off that allowance instead.
+            </p>
+            <ClaimEntitlementNotes lines={form.line_items} entitlements={entitlements} />
           </div>
         )
       ) : (
@@ -1635,6 +1740,16 @@ export default function SubmitPVPage() {
                 <input type="date" className={mInput} value={item.date || form.pvDate}
                   onChange={e => updateLineItem(idx, "date", e.target.value)} />
               </div>
+              {isPersonalClaim && (
+                <div>
+                  <label className={mLabel}>Type <span className="text-red-400">*</span></label>
+                  <select className={mInput} value={item.claim_code ?? ""}
+                    onChange={e => updateLineItem(idx, "claim_code", e.target.value)}>
+                    <option value="">— Select entitlement —</option>
+                    {entitlements.map(ent => <option key={ent.code} value={ent.code}>{ent.name}</option>)}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className={mLabel}>Description</label>
                 <textarea rows={1} className={`${mInput} resize-none overflow-hidden leading-snug`} value={item.description}
@@ -2144,13 +2259,15 @@ export default function SubmitPVPage() {
             </Row>
 
             {isPersonalClaim && entitlements.length > 0 && (
-              <Row label="Which entitlement" sublabel="The allowance this claim draws on">
-                <select className={uline} value={form.claim_category}
-                  onChange={e => setField("claim_category", e.target.value)}>
-                  <option value="">— Select entitlement —</option>
-                  {entitlements.map(e => <option key={e.code} value={e.code}>{e.name}</option>)}
-                </select>
-                <ClaimEntitlementNote ent={chosenEntitlement} amount={displayAmount} />
+              <Row label="Entitlement" sublabel="Fills the Type on each item; an item can draw on another">
+                <div className="flex-1">
+                  <select className={`${uline} w-full`} value={form.claim_category}
+                    onChange={e => chooseDefaultEntitlement(e.target.value)}>
+                    <option value="">— Select entitlement —</option>
+                    {entitlements.map(e => <option key={e.code} value={e.code}>{e.name}</option>)}
+                  </select>
+                  <ClaimEntitlementNotes lines={form.line_items} entitlements={entitlements} />
+                </div>
               </Row>
             )}
 
@@ -2274,11 +2391,16 @@ export default function SubmitPVPage() {
                   </tfoot>
                 </table>
               ) : (
-                <table className="w-full border-collapse border border-stone-800 text-sm" style={{ minWidth: 420 }}>
+                <table className="w-full border-collapse border border-stone-800 text-sm" style={{ minWidth: isPersonalClaim ? 540 : 420 }}>
                   <thead>
                     <tr className="bg-stone-50">
                       <th className="border border-stone-800 px-2 py-1.5 text-center text-xs font-bold w-8">#</th>
                       <th className="border border-stone-800 px-2 py-1.5 text-center text-xs font-bold w-28">Date 日期</th>
+                      {/* Only a personal claim: a general payment to a supplier
+                          is not drawn on anybody's allowance. */}
+                      {isPersonalClaim && (
+                        <th className="border border-stone-800 px-2 py-1.5 text-left text-xs font-bold w-36">Type 类型</th>
+                      )}
                       <th className="border border-stone-800 px-2 py-1.5 text-left text-xs font-bold">PARTICULARS 事项</th>
                       <th className="border border-stone-800 px-2 py-1.5 text-right text-xs font-bold w-28">Amount 数目 (RM)</th>
                       <th className="border border-stone-800 w-8 print:hidden" />
@@ -2291,6 +2413,16 @@ export default function SubmitPVPage() {
                         <td className="border border-stone-800 px-1 py-0.5">
                           <input type="date" className="w-full outline-none text-xs text-stone-600 bg-transparent border-0 py-0.5" value={item.date || form.pvDate} onChange={e => updateLineItem(idx, "date", e.target.value)} />
                         </td>
+                        {isPersonalClaim && (
+                          <td className="border border-stone-800 px-1 py-0.5">
+                            <select value={item.claim_code ?? ""}
+                              onChange={e => updateLineItem(idx, "claim_code", e.target.value)}
+                              className="w-full outline-none text-xs bg-transparent border-0 py-0.5 cursor-pointer">
+                              <option value="">— Select —</option>
+                              {entitlements.map(ent => <option key={ent.code} value={ent.code}>{ent.name}</option>)}
+                            </select>
+                          </td>
+                        )}
                         <td className="border border-stone-800 px-1 py-0.5">
                           <textarea rows={1} className="w-full outline-none text-sm bg-transparent border-0 py-0.5 placeholder:text-stone-300 resize-none overflow-hidden leading-snug" placeholder="Description of item / service" value={item.description}
                             onChange={e => { updateLineItem(idx, "description", e.target.value); e.target.style.height = "auto"; e.target.style.height = e.target.scrollHeight + "px"; }}
@@ -2307,10 +2439,20 @@ export default function SubmitPVPage() {
                       </tr>
                     ))}
                     {Array.from({ length: Math.max(0, 5 - form.line_items.length) }).map((_, i) => (
-                      <tr key={`pad-${i}`} className="h-8">
+                      // Click-to-add on the blank rows is the travel table's
+                      // affordance, brought over with the rest of it. Only for
+                      // a personal claim: the general form is unchanged, and
+                      // it is used every day by people who did not ask for it
+                      // to start behaving differently.
+                      <tr key={`pad-${i}`}
+                          className={`h-8 ${isPersonalClaim ? "cursor-pointer hover:bg-amber-50/40 group/pad" : ""}`}
+                          onClick={isPersonalClaim ? addLineItem : undefined}>
                         <td className="border border-stone-800 px-2 py-1 text-center text-xs text-stone-300">{form.line_items.length + i + 1}</td>
                         <td className="border border-stone-800" />
-                        <td className="border border-stone-800" />
+                        {isPersonalClaim && <td className="border border-stone-800" />}
+                        <td className="border border-stone-800 px-2 text-xs text-stone-300 italic group-hover/pad:text-stone-400">
+                          {isPersonalClaim && i === 0 ? "Click to add item…" : ""}
+                        </td>
                         <td className="border border-stone-800" />
                         <td className="border border-stone-800 print:hidden" />
                       </tr>
@@ -2318,7 +2460,7 @@ export default function SubmitPVPage() {
                   </tbody>
                   <tfoot>
                     <tr className="bg-stone-50">
-                      <td colSpan={3} className="border border-stone-800 px-3 py-1.5 text-right text-sm font-bold">TOTAL AMOUNT 总数额</td>
+                      <td colSpan={isPersonalClaim ? 4 : 3} className="border border-stone-800 px-3 py-1.5 text-right text-sm font-bold">TOTAL AMOUNT 总数额</td>
                       <td className="border border-stone-800 px-2 py-1.5 text-right text-sm font-bold text-stone-800">{displayAmount > 0 ? displayAmount.toFixed(2) : "—"}</td>
                       <td className="border border-stone-800 print:hidden" />
                     </tr>
