@@ -15,7 +15,7 @@
 // claimant is shown has to be the figure Finance will apply. Summing a mixed
 // claim against one cap overstates one allowance and hides the other, and the
 // person only finds out when the voucher comes back. So the subtotal is taken
-// per entitlement here, and migration 288 makes the database count the same
+// per entitlement here, and migration 290 makes the database count the same
 // way — the two must not disagree about the same claim.
 
 /** Only what the arithmetic needs; the form's line carries more. */

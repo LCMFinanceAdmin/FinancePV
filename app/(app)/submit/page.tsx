@@ -1076,7 +1076,7 @@ export default function SubmitPVPage() {
           // decides from the mode rather than from a field that could be stale.
           // A label, not the arithmetic: pvs.claim_category is one column and
           // a mixed claim has two answers, so it takes the allowance most of
-          // the money came off. Migration 288 counts the lines.
+          // the money came off. Migration 290 counts the lines.
           claim_category: isPersonalClaim ? predominantCode(form.line_items) : null,
           attachment_urls: attachmentUrls,
           ...(isFinanceAdmin && finSigData ? { finance_signature_data: finSigData } : {}),

@@ -270,7 +270,7 @@ export interface PVLineItem {
    * For a personal claim, the entitlement THIS LINE draws on — one claim may
    * hold a dental bill and a book receipt, and each comes off its own cap.
    * Absent on every other kind of line, and on claims filed before migration
-   * 288, which are still counted against pvs.claim_category as a whole.
+   * 290, which are still counted against pvs.claim_category as a whole.
    */
   claim_code?: string;
 }
