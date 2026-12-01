@@ -6,11 +6,26 @@
 // it is written down once here and read from wherever somebody needs to be
 // told what a person is entitled to.
 //
-// The scale, as the church states it:
+// The PASTORS' scale, as the church states it:
 //
 //     years 1 to 7     RM 90 a year
 //     years 8 to 14    RM 100 a year
 //     year 15 onwards  RM 110 a year
+//
+// It is the pastors' and nobody else's. A parish worker is on a different
+// scale and a member of HQ staff may be on a third; neither has been stated,
+// so neither is here, and this file answers for them with silence rather
+// than with the pastors' figures. That is the whole reason the scale is
+// keyed by category: the keyed increments on the live payroll land on 90,
+// 100 and 110 for forty-five of the forty-seven pastors who have one, and
+// nowhere near them for the parish workers — 15, 20, 25, 27, 35, 60, 100 —
+// so a single scale applied to everybody would be quietly wrong for
+// twenty-five people.
+//
+// The category comes from the directory (`people.category`), reached through
+// `payroll_employees.person_id`, because that is where the distinction is
+// actually recorded. `designation` is free text and holds nine spellings of
+// "pastor"; `is_pastor` lumps parish workers in with office staff.
 //
 // and the timing: an increment falls in January for somebody whose letter of
 // employment commences between January and June, and in July for somebody
@@ -39,17 +54,29 @@ export interface IncrementBand {
   amount: number;
 }
 
-export const INCREMENT_SCALE: readonly IncrementBand[] = [
-  { throughYear: 7, amount: 90 },
-  { throughYear: 14, amount: 100 },
-  { throughYear: Number.POSITIVE_INFINITY, amount: 110 },
-];
+/**
+ * One scale per directory category. A category absent from here has no scale
+ * recorded, which is a different thing from a scale of nought.
+ */
+export const INCREMENT_SCALES: Readonly<Record<string, readonly IncrementBand[]>> = {
+  PASTOR: [
+    { throughYear: 7, amount: 90 },
+    { throughYear: 14, amount: 100 },
+    { throughYear: Number.POSITIVE_INFINITY, amount: 110 },
+  ],
+};
+
+/** The scale for a directory category, or null where none is recorded. */
+export function scaleFor(category: string | null | undefined): readonly IncrementBand[] | null {
+  if (!category) return null;
+  return INCREMENT_SCALES[category] ?? null;
+}
 
 /** What the award in a given year of service is worth. Year 1 is the first. */
-export function incrementForYear(serviceYear: number): number {
+export function incrementForYear(serviceYear: number, scale: readonly IncrementBand[]): number {
   if (serviceYear < 1) return 0;
-  for (const band of INCREMENT_SCALE) if (serviceYear <= band.throughYear) return band.amount;
-  return INCREMENT_SCALE[INCREMENT_SCALE.length - 1].amount;
+  for (const band of scale) if (serviceYear <= band.throughYear) return band.amount;
+  return scale[scale.length - 1].amount;
 }
 
 export interface IncrementAward {
@@ -99,13 +126,15 @@ export interface IncrementSchedule {
 export function incrementSchedule(
   dateCommenced: string | null,
   asOf: { year: number; month: number },
-  incrementMonthOverride?: number | null,
+  opts: { category: string | null | undefined; incrementMonthOverride?: number | null },
 ): IncrementSchedule | null {
+  const scale = scaleFor(opts.category);
+  if (!scale) return null;
   if (!dateCommenced) return null;
   const started = new Date(dateCommenced);
   if (Number.isNaN(started.getTime())) return null;
 
-  const month = incrementEffectiveMonth(dateCommenced, incrementMonthOverride);
+  const month = incrementEffectiveMonth(dateCommenced, opts.incrementMonthOverride);
   // The first award falls in the year after the one they commenced in, on
   // their cycle's month. A January joiner waits to the next January; a
   // September joiner to the July after that.
@@ -118,7 +147,7 @@ export function incrementSchedule(
   const awards: IncrementAward[] = [];
   for (let year = firstYear; year <= currentPeriod; year++) {
     const serviceYear = year - firstYear + 1;
-    awards.push({ year, month, serviceYear, amount: incrementForYear(serviceYear) });
+    awards.push({ year, month, serviceYear, amount: incrementForYear(serviceYear, scale) });
   }
 
   const current = awards.length > 0 && awards[awards.length - 1].year === currentPeriod
@@ -134,7 +163,8 @@ export function incrementSchedule(
     carried,
     current,
     total: carried + current,
-    next: { year: nextYear, month, serviceYear: nextServiceYear, amount: incrementForYear(nextServiceYear) },
+    next: { year: nextYear, month, serviceYear: nextServiceYear,
+            amount: incrementForYear(nextServiceYear, scale) },
   };
 }
 
@@ -146,7 +176,8 @@ export function incrementSchedule(
  * box beside it may be right and the scale's may be the one that is wrong.
  */
 export function describeSchedule(s: IncrementSchedule | null): string {
-  if (!s) return "No commencement date, so the scale cannot be worked out.";
+  if (!s) return "No scale to read — either none is recorded for this category, "
+    + "or there is no commencement date to count from.";
   if (s.awards.length === 0) {
     return `No increment due yet — the first falls in ${monthName(s.next.month)} ${s.next.year}, at RM${s.next.amount}.`;
   }

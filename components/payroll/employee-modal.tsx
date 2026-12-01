@@ -808,12 +808,19 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
    * seeing. An increment is a decision as well — nobody on a contract
    * receives one — so a button that filled these in would be making it.
    */
+  // Which scale applies comes off the directory record, not off this form:
+  // `designation` here is free text with nine spellings of "pastor" in it,
+  // and `is_pastor` puts parish workers in with the office staff.
+  const directoryCategory = personId
+    ? directory.find(d => d.id === personId)?.category ?? null
+    : null;
   const scaleSays = (() => {
     const d = new Date(revisionFrom || new Date().toISOString().slice(0, 10));
     if (Number.isNaN(d.getTime())) return null;
     return incrementSchedule(dateCommenced || null,
       { year: d.getFullYear(), month: d.getMonth() + 1 },
-      incrementOverride ? parseInt(incrementOverride) : null);
+      { category: directoryCategory,
+        incrementMonthOverride: incrementOverride ? parseInt(incrementOverride) : null });
   })();
 
   const inputCls = "w-full border-2 border-stone-800 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#2f5b9c]";
@@ -1208,7 +1215,8 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
                 </label>
                 <input type="number" className={inputCls} value={incrementCurrent} onChange={e => setIncrementCurrent(e.target.value)} />
               </div>
-              <IncrementScaleNote schedule={scaleSays}
+              <IncrementScaleNote schedule={scaleSays} category={directoryCategory}
+                hasCommencementDate={!!dateCommenced}
                 keyedCarried={parseFloat(incrementCarried) || 0}
                 keyedCurrent={parseFloat(incrementCurrent) || 0} />
               {/* When the change took effect, not when it was keyed. The sheet

@@ -9,18 +9,52 @@
 // It states and does not act. The boxes keep whatever Finance types; where
 // the keyed figures and the scale disagree, the note says so and stops.
 
-import type { IncrementSchedule } from "@/lib/payroll/increment-scale";
+import { scaleFor, type IncrementSchedule } from "@/lib/payroll/increment-scale";
+
+/** How a directory category reads in a sentence. */
+const CATEGORY_LABEL: Record<string, string> = {
+  PASTOR: "a pastor", PARISH_WORKER: "a parish worker",
+  HQ_STAFF: "HQ staff", VOLUNTEER: "a volunteer",
+};
 
 const MONTH = (m: number) => (m === 1 ? "January" : "July");
 const rm = (v: number) => `RM${v.toLocaleString("en-MY")}`;
 
-export function IncrementScaleNote({ schedule, keyedCarried, keyedCurrent }: {
+export function IncrementScaleNote({
+  schedule, category, hasCommencementDate, keyedCarried, keyedCurrent,
+}: {
   schedule: IncrementSchedule | null;
+  /** The directory category, which is what decides whose scale applies. */
+  category: string | null;
+  hasCommencementDate: boolean;
   /** What is in the carried box now, so a difference can be pointed at. */
   keyedCarried: number;
   keyedCurrent: number;
 }) {
-  if (!schedule) return null;
+  // No scale for this category. Say so, rather than nothing: a blank space
+  // where the pastors see figures reads as "nothing is due", and what it
+  // means is that nobody has told the app what this person's scale is.
+  if (!schedule && category && !scaleFor(category)) {
+    return (
+      <p className="sm:col-span-3 -mt-1 text-[11px] leading-relaxed text-stone-500">
+        <span className="font-semibold text-stone-600">Scale</span> &mdash; none recorded
+        for {CATEGORY_LABEL[category] ?? category.toLowerCase().replace(/_/g, " ")}.
+        The pastors&rsquo; scale is not applied to anybody else, so key these from the
+        paper record.
+      </p>
+    );
+  }
+  if (!schedule) {
+    if (!hasCommencementDate && category) {
+      return (
+        <p className="sm:col-span-3 -mt-1 text-[11px] leading-relaxed text-amber-700">
+          <span className="font-semibold">Scale</span> &mdash; no commencement date on this
+          record, so the cycle and the award cannot be worked out.
+        </p>
+      );
+    }
+    return null;
+  }
   const { awards, carried, current, next } = schedule;
   const matches = keyedCarried === carried && keyedCurrent === current;
 
