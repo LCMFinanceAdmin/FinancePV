@@ -58,7 +58,7 @@ export function affordabilityOf(
     gross,
     age: ageAt(employee.dob, year, month),
     month,
-    employmentType: employee.employment_type,
+    isPastor: employee.is_pastor,
     isOrangAsli: employee.is_orang_asli,
     voluntaryEpf: Number(employee.epf_voluntary_ee_amount) || 0,
     skbbkOptedOut: employee.skbbk_opted_out,

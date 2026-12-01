@@ -17,7 +17,7 @@ import { repaidBySchedule, outstandingBalance, installmentForMonth, dueFromBalan
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 const line = (o: Partial<CalcInput>) => calcLine({
-  gross: 3000, age: 40, employmentType: "PERMANENT", isOrangAsli: false,
+  gross: 3000, age: 40, isPastor: false, isOrangAsli: false,
   voluntaryEpf: 0, manualPcb: 0, eplDeduction: 0, is13thMonth: false, month: 10,
   ...o,
 } as CalcInput);
@@ -40,6 +40,62 @@ test("past 60 the employee's half is a choice; the employer pays either way", ()
   const staying = line({ gross: 3000, age: 65, epfOver60Contributing: true });
   assert.equal(staying.epf.ee, 330, "staying in pays the ordinary 11%");
   assert.equal(staying.epf.er, 480, "and the employer the ordinary 16%");
+});
+
+test("a contract is not an EPF tier", () => {
+  // It was one. The rate branch read `employmentType === "PERMANENT"`, so
+  // everybody on a contract was charged the nominal figures — nil from the
+  // employee, 7% from the church — at any age. Somebody of 59 on a contract
+  // therefore had no EPF deducted at all while their SOCSO was taken at the
+  // full under-60 rate: two rules reading one date of birth and disagreeing.
+  //
+  // CalcInput no longer carries an employment type, which is the real repair
+  // — there is no way left to express the fault.
+  assert.equal(line({ gross: 3200, age: 59 }).epf.ee, 352, "11% of the wage band");
+  assert.equal(line({ gross: 3200, age: 59 }).epf.er, 512, "13% statutory, and LCM's three");
+});
+
+// ── Retirement, which is not one age ──────────────────────────────────
+//
+// LCM pays the full 11% and 16% for anybody who has not retired. A pastor
+// retires at 70; everybody else at 60.
+
+test("a pastor keeps the full EPF rates until 70", () => {
+  const sixtyFive = line({ gross: 3200, age: 65, isPastor: true });
+  assert.equal(sixtyFive.epf.ee, 352, "the church contributes for a pastor who has not retired");
+  assert.equal(sixtyFive.epf.er, 512);
+
+  const seventy = line({ gross: 3200, age: 70, isPastor: true });
+  assert.equal(seventy.epf.ee, 0, "70 is the pastors' retirement age, and it is reached");
+  assert.equal(seventy.epf.er, 224, "the nominal 4% + 3% from there");
+});
+
+test("staff step down at 60, and the role is the only thing that moves it", () => {
+  const staff = line({ gross: 3200, age: 65 });
+  assert.equal(staff.epf.ee, 0, "retired at 60, so no employee half");
+  assert.equal(staff.epf.er, 224);
+  const pastor = line({ gross: 3200, age: 65, isPastor: true });
+  assert.ok(pastor.epf.ee > staff.epf.ee, "the same age, the same wage, a different retirement");
+});
+
+test("SOCSO and EIS do not follow the pastors' retirement age", () => {
+  // PERKESO's schedules step at 60 for everybody. A pastor of 65 therefore
+  // pays EPF at the full rate and no SOCSO and no EIS at all — the intended
+  // answer, and the one worth pinning, because it looks like a disagreement.
+  const out = line({ gross: 3200, age: 65, isPastor: true, bands: BANDS });
+  assert.equal(out.epf.ee, 352, "EPF carries on to 70");
+  assert.equal(out.socso.ee, 0, "SOCSO's employee half still ends at 60");
+  assert.equal(out.eis.ee, 0, "and EIS ends for both sides");
+  assert.equal(out.eis.er, 0);
+});
+
+test("past the retirement age the election still decides the employee half", () => {
+  const staff = line({ gross: 3200, age: 65, epfOver60Contributing: true });
+  assert.deepEqual([staff.epf.ee, staff.epf.er], [352, 512],
+    "a member of staff who has elected to stay in");
+  const pastor = line({ gross: 3200, age: 72, isPastor: true, epfOver60Contributing: true });
+  assert.deepEqual([pastor.epf.ee, pastor.epf.er], [352, 512],
+    "and a pastor who has elected to stay in past 70");
 });
 
 test("EPF closes to both sides at 75", () => {
@@ -1014,7 +1070,7 @@ test("a year with nobody employed in it has nothing to say", async () => {
 // a net out by exactly the item, which looks like nothing.
 
 const BASE = {
-  gross: 3000, age: 35, month: 6, employmentType: "PERMANENT" as const,
+  gross: 3000, age: 35, month: 6, isPastor: false,
   isOrangAsli: false, voluntaryEpf: 0, manualPcb: 0,
   eplDeduction: 0, is13thMonth: false,
 };

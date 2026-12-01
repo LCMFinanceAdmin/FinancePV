@@ -315,9 +315,10 @@ export default function PayrollRunDetailPage() {
       const ptptn = (ptptnByEmp[e.id] ?? []).reduce((s, d) =>
         s + ptptnDue(d, ptptnTaken, run.year, run.month, run.id).amount, 0);
       const line = calcLine({
-        gross, age: ageAt(e.dob, run.year, ageMonth), employmentType: e.employment_type,
+        gross, age: ageAt(e.dob, run.year, ageMonth),
         month: run.month, bands,
-        isOrangAsli: e.is_orang_asli, voluntaryEpf: Number(e.epf_voluntary_ee_amount) || 0,
+        isPastor: e.is_pastor, isOrangAsli: e.is_orang_asli,
+        voluntaryEpf: Number(e.epf_voluntary_ee_amount) || 0,
         skbbkOptedOut: e.skbbk_opted_out, epfOver60Contributing: e.epf_over60_contributing,
         isForeigner: e.is_foreigner, epfForeignerElected: e.epf_foreigner_elected,
         manualPcb: pcb[e.id] || 0, eplDeduction: epl, ptptnDeduction: ptptn,

@@ -45,8 +45,8 @@ Extract the contribution rates and return ONLY a valid JSON object with these ex
 {
   "epf_ee_under60": <EPF employee rate % for employees under 60, e.g. 11>,
   "epf_er_under60": <EPF employer rate % for employees under 60, e.g. 13>,
-  "epf_ee_over60": <EPF employee rate % for employees aged 60 or above / on contract, e.g. 0>,
-  "epf_er_over60": <EPF employer rate % for employees aged 60 or above / on contract, e.g. 4>,
+  "epf_ee_over60": <EPF employee rate % for employees aged 60 or above, e.g. 0>,
+  "epf_er_over60": <EPF employer rate % for employees aged 60 or above, e.g. 4>,
   "epf_ee_orang_asli": <EPF employee rate % for Orang Asli, e.g. 11>,
   "epf_er_orang_asli": <EPF employer rate % for Orang Asli, e.g. 13>,
   "socso_ee": <SOCSO employee contribution rate %, typically 0.5>,

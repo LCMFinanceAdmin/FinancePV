@@ -18,7 +18,7 @@
 // few sen of the published figures but not identical, and the two are never
 // mixed within one payslip: a wage either finds a band or it does not.
 
-import type { AdjustmentCategory, EmploymentType } from "@/lib/types";
+import type { AdjustmentCategory } from "@/lib/types";
 
 export type { AdjustmentCategory };
 
@@ -73,6 +73,23 @@ export interface RateConfig {
    */
   epf_ceases_age?: number;
   /**
+   * The age at which EPF steps down to the nominal rates — nil from the
+   * employee, the employer's 4% and LCM's three.
+   *
+   * Two of them, because LCM's own contribution follows retirement and a
+   * pastor does not retire when a member of staff does. The church pays the
+   * full 11% and 16% for anybody who has not reached their own retirement
+   * age: 70 for a pastor, 60 for everybody else. SOCSO and EIS are NOT
+   * affected — those are PERKESO's schedules and they step at 60 for
+   * everyone, pastor or not, which is why they read `60` directly and do not
+   * come through here.
+   *
+   * Like `epf_ceases_age` these are ages rather than rates, so they are not
+   * on the editable rate table; change them here.
+   */
+  epf_step_down_age?: number;
+  epf_step_down_age_pastor?: number;
+  /**
    * The wage at which EPF's Third Schedule changes shape.
    *
    * At or below it the table steps in RM20 and the employer's statutory
@@ -109,6 +126,7 @@ export const DEFAULT_RATES: RateConfig = {
   skbbk_ee: 0, skbbk_ceiling: 6000, skbbk_from_month: 1,
   epf_ee_foreigner: 0.11, epf_ee_foreigner_over60: 0.055, epf_er_foreigner_flat: 5,
   epf_ceases_age: 75,
+  epf_step_down_age: 60, epf_step_down_age_pastor: 70,
   epf_wage_threshold: 5000,
   epf_er_under60_over_threshold: 0.15,
   epf_er_orang_asli_over_threshold: 0.12,
@@ -171,7 +189,14 @@ export interface StatPortion {
 export interface CalcInput {
   gross: number;
   age: number;                 // age in the month being computed
-  employmentType: EmploymentType;
+  /**
+   * Sets the EPF retirement age, and nothing else here.
+   *
+   * Required rather than optional on purpose: left to default, somebody added
+   * to a new call site would quietly be treated as a member of staff and have
+   * their contribution stopped ten years early.
+   */
+  isPastor: boolean;
   isOrangAsli: boolean;
   voluntaryEpf: number;        // fixed RM, added to employee EPF
   manualPcb: number;           // keyed by Finance
@@ -358,7 +383,7 @@ export interface EpfRates {
 
 export function resolveEpfRates(
   input: {
-    gross: number; age: number; employmentType: EmploymentType; isOrangAsli: boolean;
+    gross: number; age: number; isOrangAsli: boolean; isPastor: boolean;
     epfOver60Contributing?: boolean; isForeigner?: boolean; epfForeignerElected?: boolean;
   },
   rates: RateConfig = DEFAULT_RATES,
@@ -399,8 +424,33 @@ export function resolveEpfRates(
         : rates.epf_er_orang_asli,
     };
   }
-  const stillContributing = input.age < 60 || input.epfOver60Contributing === true;
-  if (input.employmentType === "PERMANENT" && stillContributing) {
+  // The step down to the nominal rates follows RETIREMENT, not 60, and not
+  // the shape of the contract.
+  //
+  // It used to follow the contract: the test was `employmentType ===
+  // "PERMANENT" && stillContributing`, which sent everybody on a contract to
+  // the nominal tier whatever their age. A 59-year-old on a contract had no
+  // EPF deducted at all while their SOCSO was charged at the full under-60
+  // rate — two rules reading one date of birth and disagreeing, because only
+  // one of them was looking at it.
+  //
+  // What it follows now is LCM's policy: the church pays the full 11% and 16%
+  // for anybody who has not reached their own retirement age, and a pastor
+  // retires at 70 where a member of staff retires at 60. Past that age the
+  // employee half stops and the employer pays the nominal 4% + 3%, unless the
+  // person has elected to keep contributing.
+  //
+  // SOCSO and EIS do NOT move with this. They are PERKESO's schedules, they
+  // step at 60 for everybody, and a pastor of 65 is therefore contributing to
+  // EPF at the full rate while paying no SOCSO and no EIS. That is the
+  // intended answer, not a disagreement between two rules.
+  const retirementAge = input.isPastor
+    ? rates.epf_step_down_age_pastor ?? 70
+    : rates.epf_step_down_age ?? 60;
+  // The election can only ever turn a contribution ON. Below the retirement
+  // age there is nothing to elect: the rate is the rate.
+  const stillContributing = input.age < retirementAge || input.epfOver60Contributing === true;
+  if (stillContributing) {
     return {
       ee: rates.epf_ee_under60,
       er: aboveThreshold
@@ -408,7 +458,7 @@ export function resolveEpfRates(
         : rates.epf_er_under60,
     };
   }
-  // Stepped out at 60+, or contract. The over-60 employer rate is 4% statutory
+  // Retired, and not contributing. The nominal employer rate is 4% statutory
   // plus LCM's three either side of the threshold, so it does not step.
   return { ee: rates.epf_ee_over60, er: rates.epf_er_over60 };
 }

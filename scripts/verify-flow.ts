@@ -212,7 +212,7 @@ function figureFor(month: number, category: AdjustmentCategory): number | null {
   const sal = inForceFor(promoted, 2026, month);
   if (!sal) return null;
   return figureOf(calcLine({
-    gross: fullGross(sal), age: 40, employmentType: "PERMANENT", isOrangAsli: false,
+    gross: fullGross(sal), age: 40, isPastor: false, isOrangAsli: false,
     voluntaryEpf: 0, manualPcb: 0, eplDeduction: 0, is13thMonth: false, month,
   }), category);
 }
@@ -279,7 +279,7 @@ section("One payslip, with all of it on at once");
 
 const julyGross = fullGross(july);
 const adjustments = [{ category: "EPF_EE" as const, amount: 381, reason: "allowance mixed in" }];
-const base = { gross: julyGross, age: 40, employmentType: "PERMANENT" as const,
+const base = { gross: julyGross, age: 40, isPastor: false,
   isOrangAsli: false, voluntaryEpf: 0, manualPcb: 0, eplDeduction: 0,
   is13thMonth: false, month: 7 };
 

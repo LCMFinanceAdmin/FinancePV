@@ -196,9 +196,10 @@ const computed: { emp: PayrollEmployee; line: CalcLine }[] = d.employees
     const ptptn = (ptptnByEmp[e.id] ?? []).reduce((s, p) =>
       s + ptptnDue(p, d.ptptn_taken, run.year, run.month, run.id).amount, 0);
     const line = calcLine({
-      gross, age: ageAt(e.dob, run.year, ageMonth), employmentType: e.employment_type,
+      gross, age: ageAt(e.dob, run.year, ageMonth),
       month: run.month, bands: d.bands,
-      isOrangAsli: e.is_orang_asli, voluntaryEpf: Number(e.epf_voluntary_ee_amount) || 0,
+      isPastor: e.is_pastor, isOrangAsli: e.is_orang_asli,
+      voluntaryEpf: Number(e.epf_voluntary_ee_amount) || 0,
       skbbkOptedOut: e.skbbk_opted_out, epfOver60Contributing: e.epf_over60_contributing,
       isForeigner: e.is_foreigner, epfForeignerElected: e.epf_foreigner_elected,
       // The seed the page starts each PCB box at: a figure keyed for this
