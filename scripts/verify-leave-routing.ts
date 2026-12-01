@@ -99,10 +99,22 @@ const db = directory({
 const congById = new Map(d.congregations.map(c => [String(c.id), c]));
 const servesOf = new Map(d.postings.map(p => [norm(p.email), p.serves]));
 
-/** Anyone the pastoral rules could pick up, plus Deans and the Bishop. */
+/**
+ * Anyone the congregational rules could pick up, plus Deans and the Bishop.
+ *
+ * "serves" first, is_pastor second \u2014 the same order the rules themselves use.
+ * Asking is_pastor alone left the seven parish workers out of this report
+ * entirely, which is to say it left out exactly the people the rule had just
+ * been changed for: a verifier that asks the old question cannot see the new
+ * answer.
+ */
 const deanEmails = new Set(d.districts.map(x => norm(x.dean_email)));
+const servesByEmail = new Map(d.postings.map(x => [norm(x.email), x.serves]));
 const pastoral = d.user_roles.filter(u =>
-  u.is_pastor === true || deanEmails.has(norm(u.email)) || norm(u.role) === "bishop");
+  servesByEmail.get(norm(u.email)) === true
+  || u.is_pastor === true
+  || deanEmails.has(norm(u.email))
+  || norm(u.role) === "bishop");
 const subjects = ALL ? d.user_roles : pastoral;
 
 interface Line { who: string; email: string; where: string; chain: string; r: LeaveRouting }

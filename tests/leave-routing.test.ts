@@ -341,3 +341,57 @@ test("the form knows whether it is a congregational chain", async () => {
     postings: [{ email: "p@lcm", serves: true }] }), "p@lcm");
   assert.equal(serving.pastoral, true);
 });
+
+test("a parish worker climbs the same chain a pastor does", async () => {
+  // Not ordained, and that is not the question. They answer to the same
+  // Pastor in Charge; sending their leave to the General Manager routed it
+  // past the person who oversees their week.
+  //
+  // The alternative was to set is_pastor on people who are not ordained.
+  // That flag answers a different question — see migration 287 — and a rule
+  // that is wrong is better fixed than worked around with a false record.
+  assert.equal(
+    await chain({
+      user_roles: [BISHOP, GM,
+        { email: "pic@lcm", full_name: "Tang Kam Poh", role: "STAFF", is_pastor: true,
+          congregation_id: "c1" },
+        { email: "worker@lcm", full_name: "Brandon Wong", role: "STAFF", is_pastor: false,
+          congregation_id: "c1" },
+        { email: "dean@lcm", full_name: "Tan Hee Ming", role: "STAFF", is_pastor: true }],
+      congregations: [{ id: "c1", name: "Taman Midah", head_pastor_email: "pic@lcm", district_id: "d1" }],
+      districts: [{ id: "d1", name: "Central District 1", dean_email: "dean@lcm" }],
+      postings: [{ email: "worker@lcm", serves: true }, { email: "pic@lcm", serves: true }],
+    }, "worker@lcm"),
+    "1:Tang Kam Poh  2:Tan Hee Ming");
+});
+
+test("the directory moves somebody off the chain, never onto it by accident", async () => {
+  // NULL means the directory does not say. is_pastor then stands in exactly
+  // as it did before, so an account the directory has never heard of cannot
+  // be reclassified by a join that missed.
+  const tables = {
+    user_roles: [BISHOP, GM,
+      { email: "pic@lcm", full_name: "Tang Kam Poh", role: "STAFF", is_pastor: true, congregation_id: "c1" },
+      { email: "clerk@lcm", full_name: "A Clerk", role: "STAFF", is_pastor: false, congregation_id: "c1" }],
+    congregations: [{ id: "c1", name: "Taman Midah", head_pastor_email: "pic@lcm", district_id: "d1" }],
+    districts: [{ id: "d1", name: "Central District 1", dean_email: "dean@lcm" }],
+  };
+  // No posting row at all: unchanged, still office staff.
+  assert.equal(await chain({ ...tables, postings: [] }, "clerk@lcm"),
+    "1:Jeffrey Koit  2:Bishop Thomas");
+  // The directory says HQ: still office staff, however they are flagged.
+  assert.equal(await chain({ ...tables, postings: [{ email: "clerk@lcm", serves: false }] }, "clerk@lcm"),
+    "1:Jeffrey Koit  2:Bishop Thomas");
+});
+
+test("an ordained pastor posted to the office is still office staff", async () => {
+  // The same rule read from the other end, and the one migration 287 exists
+  // for. Four of them hold accounts today.
+  assert.equal(
+    await chain({
+      user_roles: [BISHOP, GM,
+        { email: "sivin@lcm", full_name: "Sivin Kit", role: "STAFF", is_pastor: true }],
+      postings: [{ email: "sivin@lcm", serves: false }],
+    }, "sivin@lcm"),
+    "1:Jeffrey Koit  2:Bishop Thomas");
+});

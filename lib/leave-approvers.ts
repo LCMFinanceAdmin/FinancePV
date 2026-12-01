@@ -8,16 +8,22 @@
 // Order of precedence:
 //   1. An explicit assignment in leave_approver_assignments always wins. That
 //      is the escape hatch for anyone the rules don't describe.
-//   2. A pastor who serves a congregation has their leave climb one rung at
-//      a time: the Pastor in Charge of
-//      their congregation, then their district Dean. A Pastor in Charge goes
-//      to the Dean, then the Bishop. A Dean goes to the Bishop alone. A rung
-//      nobody fills is skipped rather than blocking, and one person never
-//      holds two rungs of the same chain.
+//   2. Anyone who SERVES A CONGREGATION has their leave climb one rung at a
+//      time: the Pastor in Charge of their congregation, then their district
+//      Dean. A Pastor in Charge goes to the Dean, then the Bishop. A Dean
+//      goes to the Bishop alone. A rung nobody fills is skipped rather than
+//      blocking, and one person never holds two rungs of the same chain.
+//
+//      Serves, not ordained. Parish workers are on this chain too: they
+//      answer to the same Pastor in Charge a pastor does, and routing them
+//      to the General Manager sent their leave past the person who actually
+//      oversees their week. The directory's posting decides it, and
+//      is_pastor only stands in where the directory is silent.
 //   3. Everyone else goes to the General Manager, then the Bishop — including
 //      an ordained pastor posted to the office or retired onto a contract
 //      there, who is office staff for this purpose however they are addressed.
 //      The directory decides that, not the is_pastor flag: see migration 287.
+//      Which is the same principle as 2, read from the other end.
 //
 // Note 2 replaced the September 2026 rule, under which any ONE of the Bishop,
 // the Dean or the Pastor in Charge could settle it alone. This header said
@@ -235,7 +241,29 @@ export async function leaveRouting(
   const { data: servesCongregation } = await supabase
     .rpc("serves_a_congregation", { p_email: applicantEmail });
 
-  if ((me?.is_pastor && servesCongregation !== false) || isDean) {
+  /**
+   * Whether this person's leave climbs the congregational chain.
+   *
+   * The question is where they SERVE, not whether they are ordained. A parish
+   * worker is not a pastor and answers to the same Pastor in Charge as one;
+   * sending their leave to the General Manager instead routed it past the
+   * person who actually oversees their week.
+   *
+   * The alternative was to set is_pastor on seven people who are not
+   * ordained. That flag is the directory's answer to a different question,
+   * and this codebase has already had to separate the two once \u2014 see
+   * migration 287 and the comment above. A rule that is wrong is better
+   * fixed than worked around with a false record.
+   *
+   * The directory decides where it has an answer. NULL means it does not
+   * say, and then is_pastor stands in as it always has.
+   */
+  const onCongregationalChain =
+    servesCongregation === true ? true
+    : servesCongregation === false ? false
+    : !!me?.is_pastor;
+
+  if (onCongregationalChain || isDean) {
     let congregationName = "";
     let districtId: string | null = null;
     let headPastorEmail: string | null = null;
