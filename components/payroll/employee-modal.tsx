@@ -202,6 +202,7 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
   // ones that matter are the ones that would not have been.
   const [confirmedOn, setConfirmedOn] = useState(existing?.confirmed_on ?? "");
   const [incrementOverride, setIncrementOverride] = useState(existing?.increment_month_override != null ? String(existing.increment_month_override) : "");
+  const [incrementCountFrom, setIncrementCountFrom] = useState(existing?.increment_count_from ?? "");
   const [postingType, setPostingType] = useState<PostingType>(existing?.posting_type ?? "OFFICE");
   const [churchName, setChurchName] = useState(existing?.church_name ?? "");
   const [department, setDepartment] = useState(existing?.department ?? "");
@@ -564,6 +565,7 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
         date_commenced: dateCommenced || null,
         confirmed_on: confirmedOn || null,
         increment_month_override: incrementOverride ? parseInt(incrementOverride) : null,
+        increment_count_from: incrementCountFrom || null,
         posting_type: postingType,
         church_name: postingType === "CHURCH" ? churchName.trim() : "",
         department: postingType === "OFFICE" ? department.trim() : "",
@@ -820,7 +822,8 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
     return incrementSchedule(dateCommenced || null,
       { year: d.getFullYear(), month: d.getMonth() + 1 },
       { category: directoryCategory,
-        incrementMonthOverride: incrementOverride ? parseInt(incrementOverride) : null });
+        incrementMonthOverride: incrementOverride ? parseInt(incrementOverride) : null,
+        countFrom: incrementCountFrom || null });
   })();
 
   const inputCls = "w-full border-2 border-stone-800 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#2f5b9c]";
@@ -964,6 +967,18 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
                 <option value="1">January (override)</option>
                 <option value="7">July (override)</option>
               </select>
+              <div className="mt-3">
+                <label className={labelCls}>Increment count starts</label>
+                <input type="date" className={inputCls} value={incrementCountFrom}
+                  onChange={e => setIncrementCountFrom(e.target.value)} />
+                <p className="mt-1 text-[10.5px] leading-snug text-stone-400">
+                  Leave blank unless this person has crossed between scales. A parish
+                  worker who becomes a pastor starts again at year 1 of the pastors&rsquo;
+                  scale, and the date that happened goes here &mdash; the commencement date
+                  above has to stay as it is, because the yearly sheet, the thirteenth
+                  month and the joining month all read it.
+                </p>
+              </div>
               <p className="mt-1 text-[10.5px] leading-snug text-stone-400">
                 Taken on January to June: increment from January. July to December: from July,
                 so the increment year runs July to June. Override only where the terms say so.

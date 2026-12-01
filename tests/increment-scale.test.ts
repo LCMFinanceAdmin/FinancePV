@@ -90,6 +90,43 @@ test("no commencement date is answered with silence, not a guess", () => {
   assert.match(describeSchedule(null), /no commencement date to count from/);
 });
 
+// ── Crossing between scales ────────────────────────────────────────
+//
+// A parish worker who becomes a pastor starts again at year 1. The
+// commencement date cannot say so — it is still the day they joined as a
+// parish worker, and the yearly sheet, the thirteenth month and the joining
+// month all read it — so the crossing point is its own column.
+
+test("the count starts at the crossing point, not at the commencement date", () => {
+  // Joined as a parish worker in January 2023, became a pastor on 1 November
+  // 2026. Counting from 2023 would put four awards on him and RM270 carried;
+  // the first award is in fact his first, in July 2027.
+  const crossed = incrementSchedule("2023-01-01", { year: 2027, month: 7 },
+    { category: "PASTOR", countFrom: "2026-11-01" })!;
+  assert.equal(crossed.month, 7, "November is in the second half, so July");
+  assert.equal(crossed.awards.length, 1);
+  assert.equal(crossed.carried, 0, "nothing carried — this is year 1 of this scale");
+  assert.equal(crossed.current, 90);
+
+  const uncrossed = asPastor("2023-01-01", 2027, 7);
+  assert.equal(uncrossed.carried, 270, "and without it, the old count stands");
+});
+
+test("nothing is due before the crossing point", () => {
+  const s = incrementSchedule("2023-01-01", { year: 2027, month: 1 },
+    { category: "PASTOR", countFrom: "2026-11-01" })!;
+  assert.deepEqual(s.awards, [], "January 2027 is before the July the count opens on");
+  assert.deepEqual([s.next.year, s.next.month, s.next.amount], [2027, 7, 90]);
+});
+
+test("a blank crossing point is the ordinary case and changes nothing", () => {
+  for (const countFrom of [null, undefined, ""]) {
+    const s = incrementSchedule("2023-01-01", { year: 2027, month: 1 },
+      { category: "PASTOR", countFrom })!;
+    assert.equal(s.carried, 270, "counted from the commencement date, as before");
+  }
+});
+
 test("every scale is stated once and its bands do not overlap", () => {
   // A guard on the tables themselves: somebody adding the parish workers'
   // scale should not be able to leave a year uncovered or covered twice.

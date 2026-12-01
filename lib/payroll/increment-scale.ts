@@ -22,6 +22,14 @@
 // so a single scale applied to everybody would be quietly wrong for
 // twenty-five people.
 //
+// WHERE THE COUNT STARTS. From the commencement date, except where the
+// record carries `increment_count_from`, which it does for somebody who has
+// crossed between scales: a parish worker who becomes a pastor starts again
+// at year 1 of the pastors' scale. The commencement date cannot be moved to
+// say that — four other things read it, and moving it takes months off the
+// yearly sheet and can cancel a thirteenth month — so the crossing point is
+// its own column.
+//
 // The category comes from the directory (`people.category`), reached through
 // `payroll_employees.person_id`, because that is where the distinction is
 // actually recorded. `designation` is free text and holds nine spellings of
@@ -126,15 +134,25 @@ export interface IncrementSchedule {
 export function incrementSchedule(
   dateCommenced: string | null,
   asOf: { year: number; month: number },
-  opts: { category: string | null | undefined; incrementMonthOverride?: number | null },
+  opts: {
+    category: string | null | undefined;
+    incrementMonthOverride?: number | null;
+    /**
+     * Where this scale's count starts, when that is not the commencement
+     * date — somebody who has crossed from one scale to another begins again
+     * at year 1 from here. `payroll_employees.increment_count_from`.
+     */
+    countFrom?: string | null;
+  },
 ): IncrementSchedule | null {
   const scale = scaleFor(opts.category);
   if (!scale) return null;
-  if (!dateCommenced) return null;
-  const started = new Date(dateCommenced);
+  const from = opts.countFrom || dateCommenced;
+  if (!from) return null;
+  const started = new Date(from);
   if (Number.isNaN(started.getTime())) return null;
 
-  const month = incrementEffectiveMonth(dateCommenced, opts.incrementMonthOverride);
+  const month = incrementEffectiveMonth(from, opts.incrementMonthOverride);
   // The first award falls in the year after the one they commenced in, on
   // their cycle's month. A January joiner waits to the next January; a
   // September joiner to the July after that.

@@ -580,7 +580,17 @@ export interface PayrollEmployee {
    * keyed. Null where confirmation does not apply or was never recorded.
    */
   confirmed_on?: string | null;
-  increment_month_override: number | null; // NULL = automatic (join-date rule); else 1 or 7
+  increment_month_override: number | null;
+  /**
+   * Where the current scale's increment count starts — migration 297.
+   *
+   * Null, which is nearly every row, means count from `date_commenced`. Set
+   * for somebody who has crossed between scales: a parish worker who becomes
+   * a pastor begins again at year 1 of the pastors' scale, and the
+   * commencement date has to stay where it is because the yearly sheet, the
+   * thirteenth month and the joining month all read it.
+   */
+  increment_count_from: string | null; // NULL = automatic (join-date rule); else 1 or 7
   /**
    * Standing monthly PCB in RM, or null when there is none.
    *
