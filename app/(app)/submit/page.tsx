@@ -104,12 +104,6 @@ interface FormData {
   payee_name: string; payment_method: string; payee_bank_name: string;
   payee_bank_acct: string; cheque_no: string; biller_code: string; ref_no: string; ref_no_2: string;
   ministry: string; project: string; purpose: string;
-  /**
-   * Which personal entitlement this claim draws on — dental, books, moving.
-   * Empty for the ordinary case, a payment to a supplier out of a ministry
-   * budget, which is not an entitlement at all.
-   */
-  claim_category: string;
   line_items: PVLineItem[];
   sig_applicant_name: string; sig_applicant_confirm: boolean;
   // An earlier voucher this one follows from — a correction, a top-up, a
@@ -124,7 +118,7 @@ const EMPTY_FORM: FormData = {
   payee_name: "", payment_method: "Online Transfer",
   payee_bank_name: "", payee_bank_acct: "",
   cheque_no: "", biller_code: "", ref_no: "", ref_no_2: "",
-  ministry: "", project: "", purpose: "", claim_category: "",
+  ministry: "", project: "", purpose: "",
   line_items: [{ description: "", amount: 0, date: "" }],
   sig_applicant_name: "", sig_applicant_confirm: false,
   reference_pv_no: "", reference_note: "",
@@ -710,34 +704,12 @@ export default function SubmitPVPage() {
   function chooseTravel() {
     const next = !isTravelClaim;
     setIsTravelClaim(next);
-    if (next) {
-      setIsPersonalClaim(false);
-      setField("claim_category", "");
-      setField("ministry", HQ_MINISTRY);
-    }
+    if (next) { setIsPersonalClaim(false); setField("ministry", HQ_MINISTRY); }
   }
   function choosePersonal() {
     const next = !isPersonalClaim;
     setIsPersonalClaim(next);
     if (next) { setIsTravelClaim(false); setField("ministry", HQ_MINISTRY); }
-    else setField("claim_category", "");
-  }
-
-  /**
-   * The picker above the table is a DEFAULT, not the claim's entitlement.
-   *
-   * Choosing one fills every line that has not been told its own, which is
-   * the ordinary case — most claims draw on a single allowance and nobody
-   * should have to say so line by line. A line already set is left alone:
-   * picking a default must never silently re-point money somebody has
-   * already placed.
-   */
-  function chooseDefaultEntitlement(code: string) {
-    setForm(f => ({
-      ...f,
-      claim_category: code,
-      line_items: f.line_items.map(i => (i.claim_code ? i : { ...i, claim_code: code })),
-    }));
   }
 
   function updateLineItem(idx: number, field: keyof PVLineItem, value: string | number) {
@@ -746,11 +718,14 @@ export default function SubmitPVPage() {
     );
     setForm(f => ({ ...f, line_items: items }));
   }
+  // A new line starts with no Type. There was a picker above the table that
+  // seeded one; the Type column replaced it, and a default guessed from the
+  // row above is the kind of help that quietly files a dental bill against
+  // the books allowance.
   function addLineItem() {
     setForm(f => ({
       ...f,
-      line_items: [...f.line_items,
-        { description: "", amount: 0, date: "", claim_code: isPersonalClaim ? f.claim_category : "" }],
+      line_items: [...f.line_items, { description: "", amount: 0, date: "" }],
     }));
   }
   function removeLineItem(idx: number) {
@@ -1472,23 +1447,7 @@ export default function SubmitPVPage() {
           onChange={e => setField("purpose", e.target.value)}
           placeholder="e.g. Monthly Cost of Living Allowance" />
       </div>
-      {entitlements.length > 0 ? (
-        isPersonalClaim && (
-          <div>
-            <label className={mLabel}>Entitlement</label>
-            <select className={mInput} value={form.claim_category}
-              onChange={e => chooseDefaultEntitlement(e.target.value)}>
-              <option value="">— Select entitlement —</option>
-              {entitlements.map(e => <option key={e.code} value={e.code}>{e.name}</option>)}
-            </select>
-            <p className="mt-1 text-[11px] text-stone-400">
-              Fills the Type on each item below. One claim can draw on more than one —
-              change any item&rsquo;s Type and it comes off that allowance instead.
-            </p>
-            <ClaimEntitlementNotes lines={form.line_items} entitlements={entitlements} />
-          </div>
-        )
-      ) : (
+      {entitlements.length === 0 && (
         // An empty list means LCM does not employ you — pastors and parish
         // workers employed by their own congregation, former pastors, people
         // under another organisation within LCM. Saying nothing here would read
@@ -1685,6 +1644,14 @@ export default function SubmitPVPage() {
             className="w-full flex items-center justify-center gap-2 py-3.5 border-2 border-dashed border-stone-200 rounded-2xl text-sm text-stone-400 hover:border-stone-300 hover:text-stone-500 transition-colors">
             <Plus size={14} /> Add item
           </button>
+          {/* What each allowance has left, and a word where money carries no
+              Type. These used to sit under a picker that chose the claim's
+              entitlement; the Type column on each item does that job now, but
+              what is left of a cap is still worth saying, and so is the
+              warning that will stop a submission. */}
+          {isPersonalClaim && (
+            <ClaimEntitlementNotes lines={form.line_items} entitlements={entitlements} />
+          )}
         </div>
       )}
 
@@ -2174,19 +2141,6 @@ export default function SubmitPVPage() {
                 onChange={e => setField("purpose", e.target.value)} placeholder="e.g. Monthly Cost of Living Allowance" required />
             </Row>
 
-            {isPersonalClaim && entitlements.length > 0 && (
-              <Row label="Entitlement" sublabel="Fills the Type on each item; an item can draw on another">
-                <div className="flex-1">
-                  <select className={`${uline} w-full`} value={form.claim_category}
-                    onChange={e => chooseDefaultEntitlement(e.target.value)}>
-                    <option value="">— Select entitlement —</option>
-                    {entitlements.map(e => <option key={e.code} value={e.code}>{e.name}</option>)}
-                  </select>
-                  <ClaimEntitlementNotes lines={form.line_items} entitlements={entitlements} />
-                </div>
-              </Row>
-            )}
-
             {canReferencePv && (
               <Row label="Relates to PV" sublabel="Only if this corrects or follows an earlier voucher">
                 <ReferenceFields form={form} setField={setField} earlierPvs={earlierPvs} />
@@ -2319,6 +2273,17 @@ export default function SubmitPVPage() {
                 />
               )}
             </div>
+
+            {/* What each allowance has left, and a word where money carries
+                no Type. These used to sit under a picker that chose the
+                claim's entitlement; the Type column does that job now, but
+                what is left of a cap is still worth saying, and so is the
+                warning that will stop a submission. */}
+            {isPersonalClaim && (
+              <div className="mt-2 max-w-xl print:hidden">
+                <ClaimEntitlementNotes lines={form.line_items} entitlements={entitlements} />
+              </div>
+            )}
 
             <div className="flex items-center justify-between mt-2 print:hidden">
               <button type="button" onClick={isTravelClaim ? addTravelItem : addLineItem}
