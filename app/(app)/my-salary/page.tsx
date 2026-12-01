@@ -24,6 +24,8 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Wallet, Download, Loader2, TrendingUp, Landmark, HandCoins, Info, ReceiptText, FileSpreadsheet } from "lucide-react";
 import { buildYearSheet, yearsWithStatement } from "@/lib/payroll/sheet-from-lines";
+import { salaryProgression, progressionSummary } from "@/lib/payroll/salary-progression";
+import { SalaryHistory } from "@/components/payroll/salary-history";
 import Link from "next/link";
 import type { PayrollEmployee, PayrollSalary } from "@/lib/types";
 
@@ -255,6 +257,12 @@ function MySalaryInner() {
       + Number(current.increment_carried ?? 0) + Number(current.increment_current ?? 0)
     : 0;
 
+  // The history as a progression of the GROSS. Printing base_salary under a
+  // heading of "Salary" told one employee "no change" across a RM260 rise,
+  // because his base was RM4,000 at both ends.
+  const steps = salaryProgression(salaries);
+  const summary = progressionSummary(salaries);
+
   const finalized = runs.filter(r => r.status === "FINALIZED");
   // A year is on offer when a finalised run in it paid this person.
   const statementYears = yearsWithStatement(runs, lines);
@@ -312,39 +320,7 @@ function MySalaryInner() {
           <TrendingUp size={15} className="text-[#4a6da7]" />
           <span className="text-sm font-bold text-stone-800">Salary history</span>
         </CardHeader>
-        {salaries.length === 0 ? (
-          <CardBody><p className="text-sm text-stone-500">Nothing recorded yet.</p></CardBody>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-b border-[#e3edf9] bg-[#f5f9ff]">
-                <tr>
-                  <th className="px-5 py-2 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Effective from</th>
-                  <th className="px-3 py-2 text-right text-xs font-semibold uppercase tracking-wide text-stone-500">Salary</th>
-                  <th className="px-3 py-2 text-right text-xs font-semibold uppercase tracking-wide text-stone-500">Change</th>
-                  <th className="px-5 py-2 text-left text-xs font-semibold uppercase tracking-wide text-stone-500">Reason</th>
-                </tr>
-              </thead>
-              <tbody>
-                {salaries.map((s, i) => {
-                  const prev = salaries[i + 1];
-                  const delta = prev ? Number(s.base_salary) - Number(prev.base_salary) : null;
-                  return (
-                    <tr key={s.id} className="border-b border-[#eef4fc] last:border-0">
-                      <td className="px-5 py-2 whitespace-nowrap text-stone-700">{formatDate(s.effective_from)}</td>
-                      <td className="px-3 py-2 text-right tabular-nums font-semibold text-stone-800">{formatCurrency(s.base_salary)}</td>
-                      <td className={`px-3 py-2 text-right tabular-nums ${
-                        delta == null ? "text-stone-300" : delta > 0 ? "text-green-600" : delta < 0 ? "text-red-600" : "text-stone-400"}`}>
-                        {delta == null ? "—" : delta === 0 ? "no change" : `${delta > 0 ? "+" : "−"}${formatCurrency(Math.abs(delta))}`}
-                      </td>
-                      <td className="px-5 py-2 text-stone-500">{s.reason || "—"}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <SalaryHistory steps={steps} summary={summary} />
       </Card>
 
       {/* ── Payslips ────────────────────────────────────────────────────── */}
