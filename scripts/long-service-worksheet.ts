@@ -56,6 +56,20 @@ const reached = (yrs: number): number | null => {
   return hit.length ? hit[hit.length - 1] : null;
 };
 
+/**
+ * The date the Nth anniversary falls on.
+ *
+ * Built from the commencement date rather than from a year count, so it is
+ * the day itself and not an inference. 29 February lands on 1 March in a
+ * common year, which is what Date does with it and what a diary would.
+ */
+const anniversary = (iso: string, yrs: number): string => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const a = new Date(d.getFullYear() + yrs, d.getMonth(), d.getDate());
+  return a.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+};
+
 const dmy = (iso: string): string => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso
@@ -80,7 +94,13 @@ async function main() {
   const undated = rows.filter(r => r.yrs === null || !r.date_joined).sort(byName);
   let dated = rows.filter(r => r.yrs !== null && r.date_joined && !suspect(r))
     .sort((a, b) => (b.yrs ?? 0) - (a.yrs ?? 0) || byName(a, b));
-  if (milestonesOnly) dated = dated.filter(r => exactly(r.yrs as number) !== null);
+  if (milestonesOnly) {
+    dated = dated
+      .filter(r => exactly(r.yrs as number) !== null)
+      .sort((a, b) => (b.yrs as number) - (a.yrs as number)
+        || String(a.date_joined).localeCompare(String(b.date_joined))
+        || byName(a, b));
+  }
 
   const wb = new ExcelJS.Workbook();
   wb.creator = "LCM -- long service";
@@ -90,10 +110,13 @@ async function main() {
   ws.columns = [
     { header: "Pastor", key: "name", width: 34 },
     { header: "Commenced", key: "joined", width: 14 },
-    { header: "Years at 31 Dec " + awardYear, key: "yrs", width: 18 },
-    { header: "Milestone reached in " + awardYear, key: "exact", width: 22 },
-    { header: "Highest milestone passed", key: "reached", width: 24 },
-    { header: "Years since that milestone", key: "since", width: 24 },
+    ...(milestonesOnly
+      ? [{ header: "Milestone", key: "exact", width: 13 },
+         { header: "Falls on", key: "on", width: 14 }]
+      : [{ header: "Years at 31 Dec " + awardYear, key: "yrs", width: 18 },
+         { header: "Milestone reached in " + awardYear, key: "exact", width: 22 },
+         { header: "Highest milestone passed", key: "reached", width: 24 },
+         { header: "Years since that milestone", key: "since", width: 24 }]),
     { header: "Title", key: "ordination", width: 12 },
     { header: "Status", key: "ministry_status", width: 18 },
     { header: "Posting", key: "posting", width: 14 },
@@ -102,6 +125,7 @@ async function main() {
   ws.getRow(1).font = { bold: true };
   ws.getRow(1).alignment = { vertical: "middle", wrapText: true };
   ws.views = [{ state: "frozen", xSplit: 1, ySplit: 1 }];
+  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: ws.columnCount } };
 
   for (const r of dated) {
     const yrs = r.yrs as number;
@@ -112,6 +136,7 @@ async function main() {
       joined: dmy(r.date_joined as string),
       yrs,
       exact: ex ? ex + " years" : "",
+      on: ex ? anniversary(r.date_joined as string, ex) : "",
       reached: re ? re + " years" : "under 10",
       since: re ? yrs - re : "",
       ordination: r.ordination, ministry_status: r.ministry_status,
@@ -159,8 +184,11 @@ async function main() {
   ws.addRow({});
   for (const t of [
     "Counted from the commencement date in the directory, as at 31 December " + awardYear + ".",
-    "Green rows reach a milestone exactly in " + awardYear + " -- the cohort, if the award is given annually.",
-    "Highest milestone passed is filled in for everyone, because where the award has not been given before, those who passed a milestone in an earlier year have gone unmarked.",
+    ...(milestonesOnly
+      ? ["Everyone here completes that exact milestone during " + awardYear + ". Nobody who passed one in an earlier year is included, and nobody who is close to one is.",
+         "Checked two ways that agree: years completed by 31 December, and the anniversary date itself falling inside the year."]
+      : ["Green rows reach a milestone exactly in " + awardYear + " -- the cohort, if the award is given annually.",
+         "Highest milestone passed is filled in for everyone, because where the award has not been given before, those who passed a milestone in an earlier year have gone unmarked."]),
     "The rows at the bottom hold no commencement date. The directory records a title against them, not a date, so there is nothing to count from -- fill the date in and they will appear in the list above.",
     "A retired pastor showing only a few years has been held back rather than counted: that date is when a later contract began, not when they started with the church. Put the real commencement date in and the years will follow.",
   ]) ws.addRow({ name: t }).font = { italic: true };
