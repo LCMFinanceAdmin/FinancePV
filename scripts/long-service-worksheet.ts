@@ -21,7 +21,14 @@
 // date, so for those there is nothing to count from and they are listed at the
 // bottom to be filled in rather than quietly dropped.
 //
-//   npm run worksheet:long-service -- <pastors.json> [AWARD_YEAR]
+// A retired pastor whose recorded service is short is flagged rather than
+// counted. A pastor who has already retired has a career behind them, so a
+// handful of years on the record is the date a later contract began and not
+// the day they started with the church. The sheet says so and asks for the
+// real date; it does not guess one, and it does not quietly award four years
+// to somebody who served thirty.
+//
+//   npm run worksheet:long-service -- <pastors.json> [AWARD_YEAR] [--milestones-only]
 
 import { readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -59,12 +66,21 @@ async function main() {
   const file = process.argv[2];
   if (!file) { console.error("Pass the dumped pastors JSON."); process.exit(1); }
   const awardYear = Number(process.argv[3] ?? new Date().getFullYear());
+  const milestonesOnly = process.argv.includes("--milestones-only");
   const rows = JSON.parse(readFileSync(file, "utf8")) as Row[];
 
-  const dated = rows.filter(r => r.yrs !== null && r.date_joined)
-    .sort((a, b) => (b.yrs ?? 0) - (a.yrs ?? 0) || a.full_name.localeCompare(b.full_name));
-  const undated = rows.filter(r => r.yrs === null || !r.date_joined)
-    .sort((a, b) => a.full_name.localeCompare(b.full_name));
+  // Retired, yet only a few years on the record: that is a contract start
+  // date standing in for a career. Asking is the only honest move.
+  const SHORT_FOR_A_RETIREE = 10;
+  const suspect = (r: Row) =>
+    /^RETIRED/i.test(r.ministry_status) && r.yrs !== null && r.yrs < SHORT_FOR_A_RETIREE;
+
+  const byName = (a: Row, b: Row) => a.full_name.localeCompare(b.full_name);
+  const needChecking = rows.filter(suspect).sort(byName);
+  const undated = rows.filter(r => r.yrs === null || !r.date_joined).sort(byName);
+  let dated = rows.filter(r => r.yrs !== null && r.date_joined && !suspect(r))
+    .sort((a, b) => (b.yrs ?? 0) - (a.yrs ?? 0) || byName(a, b));
+  if (milestonesOnly) dated = dated.filter(r => exactly(r.yrs as number) !== null);
 
   const wb = new ExcelJS.Workbook();
   wb.creator = "LCM -- long service";
@@ -110,6 +126,22 @@ async function main() {
     }
   }
 
+  if (needChecking.length) {
+    ws.addRow({});
+    const head = ws.addRow({
+      name: "Recorded date looks like a later contract, not the start of service" });
+    head.font = { bold: true };
+    head.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFE08A" } };
+    for (const r of needChecking) {
+      ws.addRow({
+        name: r.full_name, joined: dmy(r.date_joined as string), yrs: r.yrs,
+        exact: "", reached: "check the date", since: "",
+        ordination: r.ordination, ministry_status: r.ministry_status,
+        posting: r.posting, serves: r.serves_entity,
+      });
+    }
+  }
+
   if (undated.length) {
     ws.addRow({});
     const head = ws.addRow({ name: "No commencement date on record -- cannot be counted" });
@@ -130,12 +162,14 @@ async function main() {
     "Green rows reach a milestone exactly in " + awardYear + " -- the cohort, if the award is given annually.",
     "Highest milestone passed is filled in for everyone, because where the award has not been given before, those who passed a milestone in an earlier year have gone unmarked.",
     "The rows at the bottom hold no commencement date. The directory records a title against them, not a date, so there is nothing to count from -- fill the date in and they will appear in the list above.",
+    "A retired pastor showing only a few years has been held back rather than counted: that date is when a later contract began, not when they started with the church. Put the real commencement date in and the years will follow.",
   ]) ws.addRow({ name: t }).font = { italic: true };
 
   const dir = process.env.OUT_DIR
     ?? join(process.env.USERPROFILE ?? process.env.HOME ?? ".", "Downloads");
   mkdirSync(dir, { recursive: true });
-  const out = join(dir, "pastor-long-service-" + awardYear + ".xlsx");
+  const out = join(dir, "pastor-long-service-" + awardYear
+    + (milestonesOnly ? "-milestones" : "") + ".xlsx");
   await wb.xlsx.writeFile(out);
 
   console.log("\n" + out + "\n");
@@ -148,7 +182,13 @@ async function main() {
   }
   const none = MILESTONES.filter(m => !dated.some(r => exactly(r.yrs as number) === m));
   console.log("\n  nobody at: " + none.join(", ") + " years");
-  console.log("\n" + dated.length + " pastors counted, " + undated.length + " with no commencement date");
+  console.log("\n" + dated.length + " pastors on the sheet, "
+    + undated.length + " with no commencement date, "
+    + needChecking.length + " whose recorded date needs checking");
+  for (const r of needChecking) {
+    console.log("  check: " + r.full_name + " -- recorded "
+      + dmy(r.date_joined as string) + " (" + r.yrs + " years) but " + r.ministry_status);
+  }
 }
 
 main().catch(e => { console.error(e); process.exit(1); });
