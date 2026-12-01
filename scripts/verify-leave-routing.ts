@@ -283,6 +283,29 @@ for (const b of blockedNow) {
 }
 
 
+// The blocking approvers as data, not as a number on a screen.
+//
+// Anything that acts on this list — a migration creating their accounts, say
+// — should be generated from the same computation that found them, not from
+// somebody reading the console and retyping names.
+const blockingList = [...deadApprovers.entries()]
+  .map(([email, count]) => {
+    const named = d.people.find(q => norm(q.email) === norm(email));
+    return {
+      email,
+      name: named?.name ?? null,
+      congregation_id: named?.congregation_id ?? null,
+      posting: named?.posting ?? null,
+      ministry_status: named?.ministry_status ?? null,
+      blocks: count,
+      leads: d.congregations
+        .filter(c => norm(c.head_pastor_email) === norm(email))
+        .map(c => String(c.name)),
+    };
+  })
+  .sort((a, b2) => b2.blocks - a.blocks || String(a.name).localeCompare(String(b2.name)));
+
+
 // A worked example, so the shape of it is on the page rather than a count.
 const example = settled.find(x => x.r.approvers.length >= 2) ?? settled[0];
 if (example) {
@@ -307,3 +330,7 @@ const csv = ["Name,Email,Congregation,Step 1,Step 2,Gap,Told"]
 const out = join(dir, "leave-routing.csv");
 writeFileSync(out, "﻿" + csv, "utf8");
 console.log(`\n${out}\n`);
+const blockingOut = join(dir, "leave-routing-blocking.json");
+writeFileSync(blockingOut, JSON.stringify(blockingList, null, 2), "utf8");
+console.log(`${blockingOut}`);
+
