@@ -19,6 +19,8 @@ import { logPayrollAudit } from "@/lib/payroll/audit";
 import { serviceSpan } from "@/lib/payroll/service";
 import { dobFromIc } from "@/lib/ic-no";
 import { ComboBox } from "@/components/ui/combo-box";
+import { incrementSchedule } from "@/lib/payroll/increment-scale";
+import { IncrementScaleNote } from "@/components/payroll/increment-scale-note";
 import { incrementEffectiveMonth } from "@/lib/payroll/calc";
 import type { UserProfile, PayrollEmployee, EmploymentType, PostingType, PayrollEmployeeCustomItem } from "@/lib/types";
 import { itemAppliesToMonth } from "@/lib/payroll/custom-items";
@@ -795,6 +797,25 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
 
   const revisionBackdated = !!revisionFrom && revisionFrom < new Date().toISOString().slice(0, 10);
 
+  /**
+   * What the increment scale comes to for this record, as at the date the
+   * revision takes effect — which is the date these figures start being
+   * paid from, and so the one the scale has to be read at.
+   *
+   * Shown, never applied. The boxes keep whatever Finance types in them: the
+   * keyed figures on the live payroll came off the paper record, and where
+   * the paper and the scale disagree the disagreement is the thing worth
+   * seeing. An increment is a decision as well — nobody on a contract
+   * receives one — so a button that filled these in would be making it.
+   */
+  const scaleSays = (() => {
+    const d = new Date(revisionFrom || new Date().toISOString().slice(0, 10));
+    if (Number.isNaN(d.getTime())) return null;
+    return incrementSchedule(dateCommenced || null,
+      { year: d.getFullYear(), month: d.getMonth() + 1 },
+      incrementOverride ? parseInt(incrementOverride) : null);
+  })();
+
   const inputCls = "w-full border-2 border-stone-800 rounded-lg px-3 py-2 text-sm outline-none focus:border-[#2f5b9c]";
   const labelCls = "block text-xs font-semibold text-stone-600 mb-1";
 
@@ -1187,6 +1208,9 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
                 </label>
                 <input type="number" className={inputCls} value={incrementCurrent} onChange={e => setIncrementCurrent(e.target.value)} />
               </div>
+              <IncrementScaleNote schedule={scaleSays}
+                keyedCarried={parseFloat(incrementCarried) || 0}
+                keyedCurrent={parseFloat(incrementCurrent) || 0} />
               {/* When the change took effect, not when it was keyed. The sheet
                   reads these dates a month at a time, so a figure dated today
                   leaves the rest of the year on whatever came before it. */}

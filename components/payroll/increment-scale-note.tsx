@@ -1,0 +1,45 @@
+// What the increment scale says, under the boxes somebody types into.
+//
+// Its own file so that scripts/preview-employee-modal.tsx can render it with
+// a schedule of its choosing. Left inside the form, a static render could
+// only ever show one of its branches: the form seeds its revision date from
+// the commencement date, and on that date nobody has been awarded anything
+// yet, so the "no award due" line was the only one anybody could look at.
+//
+// It states and does not act. The boxes keep whatever Finance types; where
+// the keyed figures and the scale disagree, the note says so and stops.
+
+import type { IncrementSchedule } from "@/lib/payroll/increment-scale";
+
+const MONTH = (m: number) => (m === 1 ? "January" : "July");
+const rm = (v: number) => `RM${v.toLocaleString("en-MY")}`;
+
+export function IncrementScaleNote({ schedule, keyedCarried, keyedCurrent }: {
+  schedule: IncrementSchedule | null;
+  /** What is in the carried box now, so a difference can be pointed at. */
+  keyedCarried: number;
+  keyedCurrent: number;
+}) {
+  if (!schedule) return null;
+  const { awards, carried, current, next } = schedule;
+  const matches = keyedCarried === carried && keyedCurrent === current;
+
+  return (
+    <p className="sm:col-span-3 -mt-1 text-[11px] leading-relaxed text-stone-500">
+      <span className="font-semibold text-stone-600">Scale</span>
+      {awards.length === 0 ? (
+        <> &mdash; no award due yet. The first falls in {MONTH(next.month)} {next.year},
+          at {rm(next.amount)} a month.</>
+      ) : (
+        <> &mdash; {awards.length} award{awards.length === 1 ? "" : "s"} by then:{" "}
+          <span className="tabular-nums font-medium text-stone-600">{rm(carried)}</span> carried
+          and <span className="tabular-nums font-medium text-stone-600">{rm(current)}</span> for
+          the current year. Next {rm(next.amount)} in {MONTH(next.month)} {next.year}.</>
+      )}
+      {awards.length > 0 && !matches && (
+        <span className="text-amber-700"> The boxes say something else, which may well be
+          right &mdash; the scale is shown, never applied.</span>
+      )}
+    </p>
+  );
+}
