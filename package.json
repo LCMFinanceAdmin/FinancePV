@@ -24,7 +24,8 @@
     "preview:claim": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/preview-claim.tsx",
     "preview:row": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/preview-row.ts",
     "preview:leave-year": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/preview-leave-year.ts",
-    "worksheet:salary-splits": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types scripts/salary-split-worksheet.ts"
+    "worksheet:salary-splits": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types scripts/salary-split-worksheet.ts",
+    "worksheet:long-service": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types scripts/long-service-worksheet.ts"
   },
   "dependencies": {
     "@react-pdf/renderer": "^4.5.1",
