@@ -3286,12 +3286,18 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
          size of its own heading, next to figures three times its height.
          The two fixed columns are restated for the same reason ys-rev-lab is:
          they are sized for the 10px they are set in on screen. */
-      #ys-print-area .ys-makeup div { font-size: 19px !important; }
+      #ys-print-area .ys-makeup td { font-size: 19px !important; }
       #ys-print-area .ys-makeup .ys-mk-head { font-size: 17px !important; }
-      #ys-print-area .ys-makeup .ys-mk-when { width: 150px !important; }
-      #ys-print-area .ys-makeup .ys-mk-sum { width: 190px !important; }
+      #ys-print-area .ys-makeup .ys-mk-when { font-size: 17px !important; }
+      /* No fixed widths here any more. They were sized for three columns of
+         divs; the block is a table now, and a table sizes its own columns
+         around labels that must not wrap. Forcing a width back on would
+         reintroduce the very wrap the table was made to stop. */
 
       #ys-print-area .ys-signatures div { font-size: 21px !important; }
+      /* The name is what identifies the sheet in a stack of printed ones, so
+         it outgrows the line of type beside it rather than matching it. */
+      #ys-print-area .ys-signatures .ys-sig-name { font-size: 28px !important; }
 
       /* The annual line is the one somebody looks for first. Black fill and
          white type carry that through a monochrome print, where the blue it
@@ -3608,6 +3614,17 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
     allowances: "Allowances",
   })[key];
 
+  /**
+   * The seven statutory columns, narrower than the rest.
+   *
+   * What makes them wide is the word above them — "Employee", "Employer" —
+   * and not the figure underneath, which is four digits at most. So the
+   * padding and the label size are what gets spent, and the three schemes
+   * stop pushing the net and the total off the right of the page.
+   */
+  const statTh = "border border-[#3d5c8f] px-1 py-1 text-[10px] font-medium";
+  const statTd = "border border-stone-200 px-1 py-1 text-right font-mono";
+
   function handlePrint() { window.print(); }
 
   async function handleWhatsApp() {
@@ -3861,13 +3878,13 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
                   so a sheet that merged it into SOCSO EE could not be lined up
                   against theirs. */}
               <tr className="bg-[#4a6da7] text-white">
-                <th className="border border-[#3d5c8f] px-2 py-1 text-[11px]">Employee</th>
-                <th className="border border-[#3d5c8f] px-2 py-1 text-[11px]">Employer</th>
-                <th className="border border-[#3d5c8f] px-2 py-1 text-[11px]">Employee</th>
-                <th className="border border-[#3d5c8f] px-2 py-1 text-[11px] bg-[#3d5c8f]">SKBBK</th>
-                <th className="border border-[#3d5c8f] px-2 py-1 text-[11px]">Employer</th>
-                <th className="border border-[#3d5c8f] px-2 py-1 text-[11px]">Employee</th>
-                <th className="border border-[#3d5c8f] px-2 py-1 text-[11px]">Employer</th>
+                <th className={statTh}>Employee</th>
+                <th className={statTh}>Employer</th>
+                <th className={statTh}>Employee</th>
+                <th className={`${statTh} bg-[#3d5c8f]`}>SKBBK</th>
+                <th className={statTh}>Employer</th>
+                <th className={statTh}>Employee</th>
+                <th className={statTh}>Employer</th>
               </tr>
             </thead>
             <tbody>
@@ -3878,13 +3895,13 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
                     <td className="border border-stone-200 px-2 py-1 font-semibold text-stone-600">{MONTH_LABELS[i]}</td>
                     <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(l.gross)}</td>
                     <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(pcbArr[i] || 0)}</td>
-                    <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(l.epf.ee)}</td>
-                    <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(l.epf.er)}</td>
-                    <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(l.socso.ee)}</td>
-                    <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(l.skbbk)}</td>
-                    <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(l.socso.er)}</td>
-                    <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(l.eis.ee)}</td>
-                    <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(l.eis.er)}</td>
+                    <td className={statTd}>{num(l.epf.ee)}</td>
+                    <td className={statTd}>{num(l.epf.er)}</td>
+                    <td className={statTd}>{num(l.socso.ee)}</td>
+                    <td className={statTd}>{num(l.skbbk)}</td>
+                    <td className={statTd}>{num(l.socso.er)}</td>
+                    <td className={statTd}>{num(l.eis.ee)}</td>
+                    <td className={statTd}>{num(l.eis.er)}</td>
                     {hasEpl && <td className="border border-stone-200 px-2 py-1 text-right font-mono bg-red-50 text-red-700 font-semibold">{l.eplDeduction > 0 ? num(l.eplDeduction) : <span className="text-stone-200">—</span>}</td>}
                     {hasPtptn && <td className="border border-stone-200 px-2 py-1 text-right font-mono bg-red-50 text-red-700 font-semibold">{l.ptptnDeduction > 0 ? num(l.ptptnDeduction) : <span className="text-stone-200">—</span>}</td>}
                     {customCols.map(col => {
@@ -3897,7 +3914,7 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
                         </td>
                       );
                     })}
-                    <td className="border border-stone-200 px-2 py-1 text-right font-mono font-semibold">{num(l.net)}</td>
+                    <td className="border border-stone-200 px-2 py-1 text-right font-mono font-bold text-stone-900">{num(l.net)}</td>
                     <td className="border border-stone-200 px-2 py-1 text-right font-mono font-semibold text-[#4a6da7]">{num(l.totalLcmPayment)}</td>
                   </tr>
                 );
@@ -4059,61 +4076,79 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
             above, which is where it belongs. */}
         {partsAsAt.length > 0 && (
           <div className="ys-makeup ys-keep mt-5 border-t border-stone-200 pt-3">
-            <div className="ys-mk-head text-[9px] font-black uppercase tracking-widest text-stone-400 mb-1.5">
+            <div className="ys-mk-head text-[10px] font-black uppercase tracking-widest text-stone-400 mb-2">
               How the gross is made up
             </div>
-            <div className="space-y-0.5 max-w-md">
-              {partsAsAt.map(p => (
-                <div key={p.key} className="flex items-baseline gap-2">
-                  <div className="ys-mk-when flex-1 text-[10px] text-stone-500">{makeUpLabel(p.key)}</div>
-                  <div className="ys-mk-sum text-right text-[10px] font-bold text-stone-700 tabular-nums">
-                    {num(p.value)}
-                  </div>
-                  {/* The month a revision or a new contract took effect. Only
-                      where it moved: a date against a figure that has been the
-                      same all year is a revision nobody made. */}
-                  <div className="ys-mk-when w-20 text-[9px] italic text-stone-400">
-                    {p.changedIn ? `(${MONTH_LABELS[p.changedIn - 1]} ${year})` : ""}
-                  </div>
-                </div>
-              ))}
-              <div className="flex items-baseline gap-2 border-t border-stone-300 pt-0.5">
-                <div className="ys-mk-when flex-1 text-[10px] font-bold text-stone-700">Gross</div>
-                <div className="ys-mk-sum text-right text-[10px] font-bold text-[#2f5b9c] tabular-nums">
-                  {num(makeUpTotal)}
-                </div>
-                <div className="w-20" />
-              </div>
-              {/* The scale point the basic is set against — not a part of the
-                  sum, which is why it sits under the total. LCM sets base
-                  salary by the qualification held, so this is the line that
-                  says where the figure above came from. */}
-              <div className="flex items-baseline gap-2 pt-1">
-                <div className="ys-mk-when flex-1 text-[10px] text-stone-500">
-                  Qualification{qualificationLabel ? ` — ${qualificationLabel}` : ""}
-                </div>
-                <div className="ys-mk-sum text-right text-[10px] font-bold text-stone-700 tabular-nums">
-                  {qualificationAmount !== null ? num(qualificationAmount) : ""}
-                </div>
-                <div className="ys-mk-when w-20 text-[9px] italic text-stone-400">
-                  {qualificationAmount === null ? "not recorded" : `(as at ${year})`}
-                </div>
-              </div>
-            </div>
+            {/* A table rather than three columns of divs, because that is what
+                it is: a label, a figure, and the month the figure moved. The
+                label column does not wrap — "Increment accumulated (since
+                2023)" broke over three lines and the block read as a list of
+                fragments rather than a sum. */}
+            <table className="ys-mk-table border-collapse text-[12px]">
+              <tbody>
+                {partsAsAt.map(p => (
+                  <tr key={p.key}>
+                    <td className="ys-mk-what border border-stone-200 px-3 py-1 text-stone-600 whitespace-nowrap">
+                      {makeUpLabel(p.key)}
+                    </td>
+                    <td className="ys-mk-sum border border-stone-200 px-3 py-1 text-right font-semibold text-stone-800 tabular-nums">
+                      {num(p.value)}
+                    </td>
+                    {/* The month a revision or a new contract took effect. Only
+                        where it moved: a date against a figure that has been the
+                        same all year is a revision nobody made. */}
+                    <td className="ys-mk-when border border-stone-200 px-3 py-1 text-[11px] italic text-stone-400 whitespace-nowrap">
+                      {p.changedIn ? `${MONTH_LABELS[p.changedIn - 1]} ${year}` : ""}
+                    </td>
+                  </tr>
+                ))}
+                <tr className="bg-stone-50">
+                  <td className="ys-mk-what border border-stone-300 px-3 py-1 font-bold text-stone-800 whitespace-nowrap">Gross</td>
+                  <td className="ys-mk-sum border border-stone-300 px-3 py-1 text-right font-bold text-[#2f5b9c] tabular-nums">
+                    {num(makeUpTotal)}
+                  </td>
+                  <td className="border border-stone-300 px-3 py-1" />
+                </tr>
+                {/* The scale point the basic is set against — not a part of the
+                    sum, which is why it sits under the total. LCM sets base
+                    salary by the qualification held, so this is the line that
+                    says where the figure above came from. */}
+                <tr>
+                  <td className="ys-mk-what border border-stone-200 px-3 py-1 text-stone-600 whitespace-nowrap">
+                    Qualification{qualificationLabel ? ` — ${qualificationLabel}` : ""}
+                  </td>
+                  <td className="ys-mk-sum border border-stone-200 px-3 py-1 text-right font-semibold text-stone-800 tabular-nums">
+                    {qualificationAmount !== null ? num(qualificationAmount) : ""}
+                  </td>
+                  <td className="ys-mk-when border border-stone-200 px-3 py-1 text-[11px] italic text-stone-400 whitespace-nowrap">
+                    {qualificationAmount === null ? "not recorded" : `as at ${year}`}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         )}
 
         {/* Signature section */}
-        <div className="ys-signatures ys-keep grid grid-cols-2 gap-8 mt-8 print:mt-12">
+        {/* Whose statement this is, and who drew it up — in that order.
+            
+            Nobody acknowledges a statement of their own pay, so the
+            employee's name is no longer a line to sign over and no longer
+            carries a date to fill in. It identifies the sheet when a stack
+            of them is being flipped through on paper, which is why it is set
+            large and sits where the thumb is. The signature that remains is
+            the one somebody actually signs. */}
+        <div className="ys-signatures ys-keep grid grid-cols-2 gap-8 mt-8 print:mt-12 items-end">
           <div>
-            <div className="ys-sig-line h-12 border-b border-stone-400 mb-1.5"></div>
-            <div className="text-[11px] text-stone-500">Prepared by / Finance Executive</div>
-            <div className="text-[11px] text-stone-400 mt-0.5">Date: {producedStamp}</div>
+            <div className="ys-sig-name text-[15px] font-bold text-stone-800">{emp.full_name}</div>
+            <div className="text-[11px] text-stone-500 mt-0.5">
+              {emp.emp_no || "\u2014"}{emp.designation ? ` · ${emp.designation}` : ""} · Year {year}
+            </div>
           </div>
           <div>
             <div className="ys-sig-line h-12 border-b border-stone-400 mb-1.5"></div>
-            <div className="text-[11px] text-stone-500">Acknowledged by / {emp.full_name}</div>
-            <div className="text-[11px] text-stone-400 mt-0.5">Date: ___________________</div>
+            <div className="text-[13px] text-stone-600">Prepared by / Finance Executive</div>
+            <div className="text-[12px] text-stone-400 mt-0.5">Date: {producedStamp}</div>
           </div>
         </div>
           </div>
