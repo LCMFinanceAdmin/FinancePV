@@ -4,21 +4,27 @@
 // -- as at the end of the award year, so somebody who commenced in April and
 // somebody who commenced in October both count the year they complete in it.
 //
-// THAT DATE IS THE WRONG ONE FOR A RETURNER, and this sheet cannot tell who
-// they are. Finance settled it on 2 December 2026: somebody who resigns and
-// is later taken back keeps the record of the whole -- the church knows how
-// long it has known them -- but the appreciation award counts from the NEW
-// engagement, as the 13th month and the increments already do. The dump this
-// reads is `people` alone, which holds one date and no break, so a returner
-// is counted here from the first time they joined and would be awarded years
-// they did not serve in this engagement.
+// EXCEPT FOR A RETURNER. Finance settled it on 2 December 2026: somebody who
+// resigns and is later taken back keeps the record of the whole -- the church
+// knows how long it has known them -- but the appreciation award counts from
+// the NEW engagement, as the 13th month and the increments already do.
 //
-// So the sheet now asks rather than guesses, the same way it already does for
-// a retiree whose recorded service is too short to be a career: anybody who
-// is flagged as having returned, or whose record cannot say, is listed to be
-// checked rather than counted. Giving this sheet the payroll's
-// `date_commenced` and `previous_service_to` would settle it properly and is
-// the right next change; until then the honest answer is a question.
+// So the sheet reads two more fields, both from payroll: `date_commenced`,
+// the engagement being paid, and `previous_service_to`, which is set only
+// where an earlier engagement ended. A break on the record means the award
+// counts from `date_commenced`; no break means it counts from `date_joined`,
+// which reaches back further for anybody who was part of LCM before they
+// were ever on the payroll.
+//
+// BOTH DATES ARE PRINTED, side by side, because the church wants to know how
+// long it has known somebody as well as what they are owed. Where the two
+// differ the sheet says which one the years were counted from, so a figure
+// shorter than somebody's memory of them has its reason written beside it.
+//
+// The years are worked out HERE rather than taken from the dump. They used to
+// come down as a `yrs` column, which was fine while there was one date to
+// count from; with two there is a choice to make, and a column computed in
+// SQL would silently answer it the old way.
 //
 // Two questions, and they are different:
 //
@@ -54,12 +60,81 @@ const MILESTONES = [10, 15, 20, 25, 30, 35, 40, 45, 50] as const;
 
 interface Row {
   full_name: string;
+  /** When LCM first knew them. Reaches back before the payroll record. */
   date_joined: string | null;
-  yrs: number | null;
+  /** The engagement being paid. Null for somebody not on the payroll. */
+  date_commenced?: string | null;
+  /**
+   * When an EARLIER engagement ended. Set only where somebody left and came
+   * back, which is the whole of what this field is here to say.
+   */
+  previous_service_to?: string | null;
   ordination: string;
   ministry_status: string;
   posting: string;
   serves_entity: string;
+}
+
+/**
+ * The dump this reads, printed rather than run.
+ *
+ * Deliberately not executed from here: a worksheet that proposes an award
+ * list should not be able to reach the database at all.
+ */
+const DUMP_SQL = `select p.full_name,
+       p.date_joined,
+       e.date_commenced,
+       e.previous_service_to,
+       coalesce(p.ordination, '')      as ordination,
+       coalesce(p.ministry_status, '') as ministry_status,
+       coalesce(p.posting, '')         as posting,
+       coalesce(p.serves_entity, '')   as serves_entity
+  from people p
+  left join payroll_employees e on e.id = p.payroll_employee_id
+ where p.status = 'ACTIVE'
+   and p.category in ('PASTOR', 'PARISH_WORKER')
+ order by p.full_name;`;
+
+/** Whole years from a date to the last day of the award year. */
+function yearsAt(iso: string | null | undefined, awardYear: number): number | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const end = new Date(awardYear, 11, 31);
+  let y = end.getFullYear() - d.getFullYear();
+  const m = end.getMonth() - d.getMonth();
+  if (m < 0 || (m === 0 && end.getDate() < d.getDate())) y--;
+  return Math.max(0, y);
+}
+
+/**
+ * The date the award is counted from, and whether it is the whole story.
+ *
+ * A break on the record sends the count to the current engagement. Without
+ * one it runs from the day LCM first knew them, falling back to the payroll
+ * date for somebody the directory has no joining date for.
+ *
+ * A BREAK HAS TO MAKE SENSE BEFORE IT COUNTS AS ONE. `previous_service_to`
+ * says an earlier engagement ended, so the current one has to begin after
+ * it; where `date_commenced` falls on or before that date the two cannot
+ * both be describing this person, and the row is sent to be checked rather
+ * than labelled. The first live record this met was exactly that -- a
+ * continuously serving pastor whose transfer had been keyed as the end of a
+ * previous engagement -- and without this it was called re-engaged on an
+ * award sheet while being counted from a date that had not moved.
+ */
+function awardBasis(r: Row): {
+  from: string | null; afterBreak: boolean; incoherent: boolean;
+} {
+  const claimed = !!r.previous_service_to;
+  const broke = claimed && !!r.date_commenced
+    && (r.date_commenced as string) > (r.previous_service_to as string);
+  if (broke) return { from: r.date_commenced as string, afterBreak: true, incoherent: false };
+  return {
+    from: r.date_joined ?? r.date_commenced ?? null,
+    afterBreak: false,
+    incoherent: claimed,
+  };
 }
 
 /** The milestone this many years lands exactly on, or null. */
@@ -94,46 +169,62 @@ const dmy = (iso: string): string => {
 
 async function main() {
   const file = process.argv[2];
-  if (!file) { console.error("Pass the dumped pastors JSON."); process.exit(1); }
+  if (!file) {
+    console.error("Pass the dumped JSON. Produce it with:\n");
+    console.error(DUMP_SQL + "\n");
+    process.exit(1);
+  }
   const awardYear = Number(process.argv[3] ?? new Date().getFullYear());
   const milestonesOnly = process.argv.includes("--milestones-only");
-  const rows = JSON.parse(readFileSync(file, "utf8")) as Row[];
+  // A bare array, or whatever the CLI wrapped it in. Both have turned up.
+  const parsed = JSON.parse(readFileSync(file, "utf8")) as
+    Row[] | { rows?: Row[]; payload?: Row[] };
+  const rows: Row[] = Array.isArray(parsed)
+    ? parsed : parsed.rows ?? parsed.payload ?? [];
+
+  // Everything downstream counts from this, not from date_joined.
+  type Counted = Row & { basis: ReturnType<typeof awardBasis>; yrs: number | null };
+  const counted: Counted[] = rows.map(r => {
+    const basis = awardBasis(r);
+    return { ...r, basis, yrs: yearsAt(basis.from, awardYear) };
+  });
 
   // Retired, yet only a few years on the record: that is a contract start
   // date standing in for a career. Asking is the only honest move.
+  //
+  // A RETURNER IS NOT ONE OF THESE ANY MORE. Until the break reached this
+  // sheet it could only guess at them from the words on the record, so it
+  // held them back to be checked. `previous_service_to` says it outright,
+  // and a few years after a genuine re-engagement is the right answer rather
+  // than a suspicious one.
   const SHORT_FOR_A_RETIREE = 10;
-  // Two reasons to ask rather than count. The first: retired, yet only a few
-  // years on the record. The second: anything on the record saying they left
-  // and came back, because the award counts from the engagement they are on
-  // now and `date_joined` is the one before it.
-  const returned = (r: Row) =>
-    /RETURN|RE-?ENGAG|REJOIN|RE-?APPOINT/i.test(
-      `${r.ministry_status} ${r.posting} ${r.serves_entity}`);
-  const suspect = (r: Row) =>
-    (/^RETIRED/i.test(r.ministry_status) && r.yrs !== null && r.yrs < SHORT_FOR_A_RETIREE)
-    || returned(r);
+  const suspect = (r: Counted) =>
+    (/^RETIRED/i.test(r.ministry_status) && !r.basis.afterBreak
+      && r.yrs !== null && r.yrs < SHORT_FOR_A_RETIREE)
+    || r.basis.incoherent;
 
-  const byName = (a: Row, b: Row) => a.full_name.localeCompare(b.full_name);
-  const needChecking = rows.filter(suspect).sort(byName);
-  const undated = rows.filter(r => r.yrs === null || !r.date_joined).sort(byName);
-  let dated = rows.filter(r => r.yrs !== null && r.date_joined && !suspect(r))
+  const byName = (a: Counted, b: Counted) => a.full_name.localeCompare(b.full_name);
+  const needChecking = counted.filter(suspect).sort(byName);
+  const undated = counted.filter(r => r.yrs === null || !r.basis.from).sort(byName);
+  let dated = counted.filter(r => r.yrs !== null && r.basis.from && !suspect(r))
     .sort((a, b) => (b.yrs ?? 0) - (a.yrs ?? 0) || byName(a, b));
   if (milestonesOnly) {
     dated = dated
       .filter(r => exactly(r.yrs as number) !== null)
       .sort((a, b) => (b.yrs as number) - (a.yrs as number)
-        || String(a.date_joined).localeCompare(String(b.date_joined))
+        || String(a.basis.from).localeCompare(String(b.basis.from))
         || byName(a, b));
   }
 
   const wb = new ExcelJS.Workbook();
   wb.creator = "LCM -- long service";
   wb.created = new Date();
-  const ws = wb.addWorksheet("Pastors by service");
+  const ws = wb.addWorksheet("Service");
 
   ws.columns = [
-    { header: "Pastor", key: "name", width: 34 },
-    { header: "Commenced", key: "joined", width: 14 },
+    { header: "Name", key: "name", width: 34 },
+    { header: "With LCM since", key: "joined", width: 16 },
+    { header: "Counted from", key: "from", width: 14 },
     ...(milestonesOnly
       ? [{ header: "Milestone", key: "exact", width: 13 },
          { header: "Falls on", key: "on", width: 14 }]
@@ -141,6 +232,7 @@ async function main() {
          { header: "Milestone reached in " + awardYear, key: "exact", width: 22 },
          { header: "Highest milestone passed", key: "reached", width: 24 },
          { header: "Years since that milestone", key: "since", width: 24 }]),
+    { header: "Basis", key: "basis", width: 30 },
     { header: "Title", key: "ordination", width: 12 },
     { header: "Status", key: "ministry_status", width: 18 },
     { header: "Posting", key: "posting", width: 14 },
@@ -157,12 +249,16 @@ async function main() {
     const re = reached(yrs);
     const row = ws.addRow({
       name: r.full_name,
-      joined: dmy(r.date_joined as string),
+      joined: r.date_joined ? dmy(r.date_joined) : "",
+      from: dmy(r.basis.from as string),
       yrs,
       exact: ex ? ex + " years" : "",
-      on: ex ? anniversary(r.date_joined as string, ex) : "",
+      on: ex ? anniversary(r.basis.from as string, ex) : "",
       reached: re ? re + " years" : "under 10",
       since: re ? yrs - re : "",
+      basis: r.basis.afterBreak
+        ? "Re-engaged -- counted from the new engagement"
+        : r.date_joined ? "" : "No joining date -- counted from the payroll record",
       ordination: r.ordination, ministry_status: r.ministry_status,
       posting: r.posting, serves: r.serves_entity,
     });
@@ -178,13 +274,19 @@ async function main() {
   if (needChecking.length) {
     ws.addRow({});
     const head = ws.addRow({
-      name: "Recorded date looks like a later contract, not the start of service" });
+      name: "Held back to be checked -- the recorded dates do not tell a whole story" });
     head.font = { bold: true };
     head.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFE08A" } };
     for (const r of needChecking) {
       ws.addRow({
-        name: r.full_name, joined: dmy(r.date_joined as string), yrs: r.yrs,
-        exact: "", reached: "check the date", since: "",
+        name: r.full_name,
+        joined: r.date_joined ? dmy(r.date_joined) : "",
+        from: r.basis.from ? dmy(r.basis.from) : "", yrs: r.yrs,
+        exact: "", since: "",
+        reached: r.basis.incoherent ? "dates contradict" : "check the date",
+        basis: r.basis.incoherent
+          ? "A previous engagement is recorded as ending on or after this one began"
+          : "",
         ordination: r.ordination, ministry_status: r.ministry_status,
         posting: r.posting, serves: r.serves_entity,
       });
@@ -198,7 +300,8 @@ async function main() {
     head.getCell(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFE08A" } };
     for (const r of undated) {
       ws.addRow({
-        name: r.full_name, joined: "", yrs: "", exact: "", reached: "", since: "",
+        name: r.full_name, joined: "", from: "", yrs: "", exact: "",
+        reached: "", since: "", basis: "",
         ordination: r.ordination, ministry_status: r.ministry_status,
         posting: r.posting, serves: r.serves_entity,
       });
@@ -207,14 +310,16 @@ async function main() {
 
   ws.addRow({});
   for (const t of [
-    "Counted from the commencement date in the directory, as at 31 December " + awardYear + ".",
+    "Counted as at 31 December " + awardYear + ", from the date in Counted from.",
+    "With LCM since is how long the church has known somebody. Counted from is what the award is worked out on, and the two are the same date for everybody who has served without a break.",
+    "Somebody who resigned and was later taken back is counted from the new engagement, not from the first time they joined -- the same rule the 13th month and the annual increments follow. The Basis column says so on their row. Leave is the exception and still counts the whole.",
     ...(milestonesOnly
       ? ["Everyone here completes that exact milestone during " + awardYear + ". Nobody who passed one in an earlier year is included, and nobody who is close to one is.",
          "Checked two ways that agree: years completed by 31 December, and the anniversary date itself falling inside the year."]
       : ["Green rows reach a milestone exactly in " + awardYear + " -- the cohort, if the award is given annually.",
          "Highest milestone passed is filled in for everyone, because where the award has not been given before, those who passed a milestone in an earlier year have gone unmarked."]),
     "The rows at the bottom hold no commencement date. The directory records a title against them, not a date, so there is nothing to count from -- fill the date in and they will appear in the list above.",
-    "A retired pastor showing only a few years has been held back rather than counted: that date is when a later contract began, not when they started with the church. Put the real commencement date in and the years will follow.",
+    "A retired pastor showing only a few years has been held back rather than counted: that date is when a later contract began, not when they started with the church. Put the real commencement date in and the years will follow. Somebody re-engaged after a recorded break is NOT held back -- their short count is the right answer.",
   ]) ws.addRow({ name: t }).font = { italic: true };
 
   const dir = process.env.OUT_DIR
