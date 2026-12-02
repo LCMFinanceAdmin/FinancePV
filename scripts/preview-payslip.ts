@@ -121,7 +121,7 @@ const line = calcLine({
   gross: Math.round(
     grossForMonth(salary, emp.date_commenced, month, is13th, null, days,
       { year: YEAR, effectiveFrom: salary.effective_from }) * fraction * 100) / 100,
-  age: 41, month: is13th ? 12 : month, isPastor: false,
+  age: 41, month: is13th ? 12 : month, payrollCategory: "HQ_STAFF",
   isOrangAsli: false, voluntaryEpf: 0,
   manualPcb: is13th ? 185 : 142,
   eplDeduction: is13th ? 0 : 280,

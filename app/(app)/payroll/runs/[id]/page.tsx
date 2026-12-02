@@ -61,6 +61,8 @@ export default function PayrollRunDetailPage() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [run, setRun] = useState<PayrollRun | null>(null);
   const [employees, setEmployees] = useState<PayrollEmployee[]>([]);
+  /** person_id to directory category, which sets the EPF retirement age. */
+  const [categoryByPerson, setCategoryByPerson] = useState<Record<string, string | null>>({});
   const [salByEmp, setSalByEmp] = useState<Record<string, PayrollSalary>>({});
   const [loansByEmp, setLoansByEmp] = useState<Record<string, EmployeeLoan[]>>({});
   // PTPTN directions and what has been deducted against them. LCM is not
@@ -118,7 +120,7 @@ export default function PayrollRunDetailPage() {
     if (!runRow) { setLoading(false); return; }
 
     const [{ data: rateRow }, { data: bandRows }, { data: emps }, { data: sals }, { data: lns }, { data: reps },
-           { data: ptptnRows }, { data: ptptnDeds }] = await Promise.all([
+           { data: ptptnRows }, { data: ptptnDeds }, { data: persons }] = await Promise.all([
       supabase.from("payroll_statutory_rates").select("*").eq("year", runRow.year).maybeSingle(),
       // PERKESO's schedule for the year. calcLine uses it where it covers the
       // wage and falls back to the percentage where it does not.
@@ -137,10 +139,18 @@ export default function PayrollRunDetailPage() {
       // Directed by PTPTN, collected by LCM, handed on.
       supabase.from("employee_ptptn").select("*").eq("status", "ACTIVE"),
       supabase.from("ptptn_deductions").select("ptptn_id,year,month,amount,payroll_run_id"),
+      // The directory category, which sets the EPF retirement age: 70 for a
+      // pastor or a parish worker, 60 for HQ staff. Read separately rather
+      // than embedded, so that an empty result is an empty list and not a
+      // column of silent nulls that would retire fourteen people early.
+      supabase.from("people").select("id,category"),
     ]);
     setRates((rateRow as RateConfig) ?? undefined);
     setBands((bandRows as ContributionBand[]) ?? []);
     setEmployees((emps as PayrollEmployee[]) ?? []);
+    setCategoryByPerson(Object.fromEntries(
+      ((persons as { id: string; category: string | null }[]) ?? [])
+        .map(r => [r.id, r.category])));
 
     // The salary in force for the month being paid, not simply the newest on
     // record. A rise agreed in advance belongs to the month it is dated from:
@@ -317,7 +327,8 @@ export default function PayrollRunDetailPage() {
       const line = calcLine({
         gross, age: ageAt(e.dob, run.year, ageMonth),
         month: run.month, bands,
-        isPastor: e.is_pastor, isOrangAsli: e.is_orang_asli,
+        payrollCategory: e.person_id ? categoryByPerson[e.person_id] ?? null : null,
+        isOrangAsli: e.is_orang_asli,
         voluntaryEpf: Number(e.epf_voluntary_ee_amount) || 0,
         skbbkOptedOut: e.skbbk_opted_out, epfOver60Contributing: e.epf_over60_contributing,
         isForeigner: e.is_foreigner, epfForeignerElected: e.epf_foreigner_elected,

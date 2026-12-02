@@ -86,6 +86,10 @@ select json_build_object(
                     (select employer_id from r),
                     (select employer_id from payroll_runs where year = ${year} order by month desc limit 1),
                     (select id from payroll_employers where active order by code limit 1))), '[]'::json),
+  -- The directory category sets the EPF retirement age: 70 in ministry,
+  -- 60 at HQ. Taken from people, because is_pastor puts parish workers in
+  -- with the office staff and they retire at 70 like the pastors.
+  'people',     coalesce((select json_agg(json_build_object('id', t.id, 'category', t.category)) from people t), '[]'::json),
   'salaries',   coalesce((select json_agg(to_jsonb(t) order by t.effective_from desc) from payroll_salary t), '[]'::json),
   'loans',      coalesce((select json_agg(to_jsonb(t)) from employee_loans t where t.status = 'ACTIVE'), '[]'::json),
   'repayments', coalesce((select json_agg(json_build_object('loan_id', t.loan_id, 'amount', t.amount, 'payroll_run_id', t.payroll_run_id)) from loan_repayments t), '[]'::json),
@@ -105,6 +109,7 @@ interface Payload {
   rates: RateConfig | null;
   bands: ContributionBand[];
   employees: PayrollEmployee[];
+  people: { id: string; category: string | null }[];
   salaries: PayrollSalary[];
   loans: EmployeeLoan[];
   repayments: { loan_id: string; amount: number; payroll_run_id: string | null }[];
@@ -179,6 +184,9 @@ for (const item of itemsForRun(d.custom, run.year, run.month)) {
 }
 
 const skipped: string[] = [];
+const categoryByPerson: Record<string, string | null> =
+  Object.fromEntries((d.people ?? []).map(r => [r.id, r.category]));
+
 const computed: { emp: PayrollEmployee; line: CalcLine }[] = d.employees
   .filter(e => owedForRunMonth(e, run.year, run.month))
   .filter(e => !is13th || thirteenthMonthFor(e, run.year).entitled)
@@ -198,7 +206,8 @@ const computed: { emp: PayrollEmployee; line: CalcLine }[] = d.employees
     const line = calcLine({
       gross, age: ageAt(e.dob, run.year, ageMonth),
       month: run.month, bands: d.bands,
-      isPastor: e.is_pastor, isOrangAsli: e.is_orang_asli,
+      payrollCategory: categoryByPerson[e.person_id ?? ""] ?? null,
+      isOrangAsli: e.is_orang_asli,
       voluntaryEpf: Number(e.epf_voluntary_ee_amount) || 0,
       skbbkOptedOut: e.skbbk_opted_out, epfOver60Contributing: e.epf_over60_contributing,
       isForeigner: e.is_foreigner, epfForeignerElected: e.epf_foreigner_elected,

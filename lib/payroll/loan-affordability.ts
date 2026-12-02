@@ -41,6 +41,8 @@ const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 export function affordabilityOf(
   loan: Pick<EmployeeLoan, "monthly_installment">,
   employee: PayrollEmployee,
+  /** `people.category` — sets the EPF retirement age. See CalcInput. */
+  payrollCategory: string | null,
   salary: PayrollSalary | null,
   others: Pick<EmployeeLoan, "monthly_installment">[],
   rates: RateConfig | undefined,
@@ -58,7 +60,7 @@ export function affordabilityOf(
     gross,
     age: ageAt(employee.dob, year, month),
     month,
-    isPastor: employee.is_pastor,
+    payrollCategory,
     isOrangAsli: employee.is_orang_asli,
     voluntaryEpf: Number(employee.epf_voluntary_ee_amount) || 0,
     skbbkOptedOut: employee.skbbk_opted_out,

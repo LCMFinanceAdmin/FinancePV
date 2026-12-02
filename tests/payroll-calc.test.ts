@@ -5,7 +5,7 @@
 // real salaries.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { figureOf,
+import { figureOf, epfRetirementAge,
   calcLine, monthDays, monthFraction, grossForMonth, grossComponentsForMonth, thirteenthMonthBase, incrementEffectiveMonth,
   incrementPaidFrom, DEFAULT_RATES, owedForRunMonth,
   type CalcInput, type ContributionBand, type SalaryComponents,
@@ -17,7 +17,7 @@ import { repaidBySchedule, outstandingBalance, installmentForMonth, dueFromBalan
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 const line = (o: Partial<CalcInput>) => calcLine({
-  gross: 3000, age: 40, isPastor: false, isOrangAsli: false,
+  gross: 3000, age: 40, payrollCategory: "HQ_STAFF", isOrangAsli: false,
   voluntaryEpf: 0, manualPcb: 0, eplDeduction: 0, is13thMonth: false, month: 10,
   ...o,
 } as CalcInput);
@@ -57,32 +57,75 @@ test("a contract is not an EPF tier", () => {
 
 // ── Retirement, which is not one age ──────────────────────────────────
 //
-// LCM pays the full 11% and 16% for anybody who has not retired. A pastor
-// retires at 70; everybody else at 60.
+// LCM pays the full 11% and 16% for anybody who has not retired. A ministry
+// role — pastor or parish worker — retires at 70; HQ staff at 60.
 
 test("a pastor keeps the full EPF rates until 70", () => {
-  const sixtyFive = line({ gross: 3200, age: 65, isPastor: true });
+  const sixtyFive = line({ gross: 3200, age: 65, payrollCategory: "PASTOR" });
   assert.equal(sixtyFive.epf.ee, 352, "the church contributes for a pastor who has not retired");
   assert.equal(sixtyFive.epf.er, 512);
 
-  const seventy = line({ gross: 3200, age: 70, isPastor: true });
+  const seventy = line({ gross: 3200, age: 70, payrollCategory: "PASTOR" });
   assert.equal(seventy.epf.ee, 0, "70 is the pastors' retirement age, and it is reached");
   assert.equal(seventy.epf.er, 224, "the nominal 4% + 3% from there");
 });
 
-test("staff step down at 60, and the role is the only thing that moves it", () => {
+test("a parish worker retires at 70 as well", () => {
+  // The one that is easy to get wrong: a parish worker is not a pastor on
+  // the payroll record — `is_pastor` is false — and retires at 70 all the
+  // same. There is nobody over 60 in the category today; the oldest is 59
+  // and turns 60 within the year, which is precisely when a rule keyed off
+  // `is_pastor` would have stopped his contribution ten years early.
+  const sixtyFive = line({ gross: 3200, age: 65, payrollCategory: "PARISH_WORKER" });
+  assert.deepEqual([sixtyFive.epf.ee, sixtyFive.epf.er], [352, 512]);
+  const seventy = line({ gross: 3200, age: 70, payrollCategory: "PARISH_WORKER" });
+  assert.deepEqual([seventy.epf.ee, seventy.epf.er], [0, 224], "and steps down at 70, not before");
+});
+
+test("retiring at 60 by choice is leaving, not a smaller contribution", () => {
+  // A parish worker may take retirement at 60. Taking it means coming off
+  // the payroll, so there is nothing to express here: while they are still
+  // being paid they have not retired, and the rate says so.
+  const stillWorking = line({ gross: 3200, age: 62, payrollCategory: "PARISH_WORKER" });
+  assert.equal(stillWorking.epf.ee, 352, "being paid at 62 means not retired");
+});
+
+test("the retirement age is read off the category and nothing else", () => {
+  assert.equal(epfRetirementAge("PASTOR"), 70);
+  assert.equal(epfRetirementAge("PARISH_WORKER"), 70);
+  assert.equal(epfRetirementAge("HQ_STAFF"), 60);
+  assert.equal(epfRetirementAge("VOLUNTEER"), 60);
+  assert.equal(epfRetirementAge(null), 60, "an unknown category takes the earlier age");
+  assert.equal(epfRetirementAge("pastor"), 60, "the category is a key, not a word matched loosely");
+});
+
+test("HQ staff step down at 60, and the category is the only thing that moves it", () => {
   const staff = line({ gross: 3200, age: 65 });
   assert.equal(staff.epf.ee, 0, "retired at 60, so no employee half");
   assert.equal(staff.epf.er, 224);
-  const pastor = line({ gross: 3200, age: 65, isPastor: true });
+  const pastor = line({ gross: 3200, age: 65, payrollCategory: "PASTOR" });
   assert.ok(pastor.epf.ee > staff.epf.ee, "the same age, the same wage, a different retirement");
+});
+
+test("a parish worker aged 60 on RM1,980 — the figures Finance stated", () => {
+  // Pinned against the stated answer rather than against the code: EPF
+  // RM218 and RM317, no EIS either side, no employee SOCSO, and the whole
+  // of the gross less EPF and SKBBK reaching the bank.
+  const out = line({
+    gross: 1980, age: 60, month: 10, payrollCategory: "PARISH_WORKER",
+    bands: BANDS, rates: { ...DEFAULT_RATES, skbbk_from_month: 6 },
+  });
+  assert.deepEqual([out.epf.ee, out.epf.er], [218, 317]);
+  assert.deepEqual([out.eis.ee, out.eis.er], [0, 0]);
+  assert.equal(out.socso.ee, 0);
+  assert.equal(out.net, round2(1980 - 218 - out.skbbk), "gross less EPF and SKBBK");
 });
 
 test("SOCSO and EIS do not follow the pastors' retirement age", () => {
   // PERKESO's schedules step at 60 for everybody. A pastor of 65 therefore
   // pays EPF at the full rate and no SOCSO and no EIS at all — the intended
   // answer, and the one worth pinning, because it looks like a disagreement.
-  const out = line({ gross: 3200, age: 65, isPastor: true, bands: BANDS });
+  const out = line({ gross: 3200, age: 65, payrollCategory: "PASTOR", bands: BANDS });
   assert.equal(out.epf.ee, 352, "EPF carries on to 70");
   assert.equal(out.socso.ee, 0, "SOCSO's employee half still ends at 60");
   assert.equal(out.eis.ee, 0, "and EIS ends for both sides");
@@ -93,7 +136,7 @@ test("past the retirement age the election still decides the employee half", () 
   const staff = line({ gross: 3200, age: 65, epfOver60Contributing: true });
   assert.deepEqual([staff.epf.ee, staff.epf.er], [352, 512],
     "a member of staff who has elected to stay in");
-  const pastor = line({ gross: 3200, age: 72, isPastor: true, epfOver60Contributing: true });
+  const pastor = line({ gross: 3200, age: 72, payrollCategory: "PASTOR", epfOver60Contributing: true });
   assert.deepEqual([pastor.epf.ee, pastor.epf.er], [352, 512],
     "and a pastor who has elected to stay in past 70");
 });
@@ -1070,7 +1113,7 @@ test("a year with nobody employed in it has nothing to say", async () => {
 // a net out by exactly the item, which looks like nothing.
 
 const BASE = {
-  gross: 3000, age: 35, month: 6, isPastor: false,
+  gross: 3000, age: 35, month: 6, payrollCategory: "HQ_STAFF" as const,
   isOrangAsli: false, voluntaryEpf: 0, manualPcb: 0,
   eplDeduction: 0, is13thMonth: false,
 };

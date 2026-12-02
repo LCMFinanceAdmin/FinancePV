@@ -187,6 +187,13 @@ export default function PayrollEmployeePage() {
   const { id } = useParams<{ id: string }>();
   const supabase = createClient();
   const [emp, setEmp] = useState<PayrollEmployee | null>(null);
+  /**
+   * The directory category, which sets the EPF retirement age — 70 for a
+   * pastor or a parish worker, 60 for HQ staff. Read from `people` rather
+   * than taken off the payroll record: `is_pastor` puts parish workers in
+   * with the office staff, and they retire at 70 like the pastors.
+   */
+  const [payrollCategory, setPayrollCategory] = useState<string | null>(null);
   const [salaries, setSalaries] = useState<PayrollSalary[]>([]);
   const [loans, setLoans] = useState<EmployeeLoan[]>([]);
   const [loanRepayments, setLoanRepayments] = useState<LoanRepayment[]>([]);
@@ -504,6 +511,14 @@ export default function PayrollEmployeePage() {
       supabase.from("payroll_pcb_reliefs").select("*").eq("year", year).maybeSingle(),
     ]);
     setEmp(e as PayrollEmployee);
+    const personId = (e as PayrollEmployee | null)?.person_id ?? null;
+    if (personId) {
+      const { data: person } = await supabase
+        .from("people").select("category").eq("id", personId).maybeSingle();
+      setPayrollCategory((person as { category: string | null } | null)?.category ?? null);
+    } else {
+      setPayrollCategory(null);
+    }
     setCongregations((cg as { id: string; name: string }[]) ?? []);
     setSalaries((s as PayrollSalary[]) ?? []);
     setLoans((ln as EmployeeLoan[]) ?? []);
@@ -965,7 +980,7 @@ export default function PayrollEmployeePage() {
           thirteenthDue.fraction,
         ),
         age: ageAt(emp.dob, year, 12),
-        isPastor: emp.is_pastor, isOrangAsli: emp.is_orang_asli,
+        payrollCategory, isOrangAsli: emp.is_orang_asli,
         voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
         skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected,
         epfOver60Contributing: emp.epf_over60_contributing,
@@ -995,7 +1010,7 @@ export default function PayrollEmployeePage() {
       age: ageAt(emp.dob, year, m),
       month: m,
       bands,
-      isPastor: emp.is_pastor, isOrangAsli: emp.is_orang_asli,
+      payrollCategory, isOrangAsli: emp.is_orang_asli,
       voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
       skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected,
       epfOver60Contributing: emp.epf_over60_contributing,
@@ -1143,7 +1158,7 @@ export default function PayrollEmployeePage() {
       gross,
       age: ageAt(emp.dob, year, is13 ? 12 : m),
       month: is13 ? undefined : m,
-      isPastor: emp.is_pastor, isOrangAsli: emp.is_orang_asli,
+      payrollCategory, isOrangAsli: emp.is_orang_asli,
       voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
       skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected,
       epfOver60Contributing: emp.epf_over60_contributing,
@@ -3010,7 +3025,7 @@ export default function PayrollEmployeePage() {
 
       {showRevision && current && (
         <RevisionModal employeeId={emp.id} latest={current}
-          emp={emp} rates={rates} bands={bands} year={year}
+          emp={emp} payrollCategory={payrollCategory} rates={rates} bands={bands} year={year}
           onClose={() => setShowRevision(false)}
           onSaved={(summary) => {
             setShowRevision(false);
@@ -4450,10 +4465,13 @@ function SlipModal({ emp, month, monthNum, year, line, salary, onClose }: {
 
 // ─── Revision Modal ───────────────────────────────────────────────────────────
 
-function RevisionModal({ employeeId, latest, emp, rates, bands, year, onClose, onSaved }: {
+function RevisionModal({ employeeId, latest, emp, payrollCategory, rates, bands, year, onClose, onSaved }: {
   employeeId: string; latest: PayrollSalary;
   /** Needed to price the revision: age, scheme membership and the rate table. */
-  emp: PayrollEmployee; rates: RateConfig | undefined; bands: ContributionBand[]; year: number;
+  emp: PayrollEmployee;
+  /** `people.category` — the EPF retirement age turns on it. */
+  payrollCategory: string | null;
+  rates: RateConfig | undefined; bands: ContributionBand[]; year: number;
   onClose: () => void;
   /** The summary is what the toast says afterwards. */
   onSaved: (summary: string) => void;
@@ -4553,7 +4571,7 @@ function RevisionModal({ employeeId, latest, emp, rates, bands, year, onClose, o
     const after = fullGross(components(vals));
     const priced = (gross: number) => calcLine({
       gross, age: ageAt(emp.dob, effYear, effMonth), month: effMonth,
-      isPastor: emp.is_pastor, isOrangAsli: emp.is_orang_asli,
+      payrollCategory, isOrangAsli: emp.is_orang_asli,
       voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
       skbbkOptedOut: emp.skbbk_opted_out, epfOver60Contributing: emp.epf_over60_contributing,
       isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected,

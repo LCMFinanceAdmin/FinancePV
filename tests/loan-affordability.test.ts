@@ -25,7 +25,7 @@ const loan = (id: string, monthly: number) => ({
 } as EmployeeLoan);
 
 const at = (base: number, thisLoan: number, others: EmployeeLoan[] = []) =>
-  affordabilityOf(loan("L1", thisLoan), emp(), salary(base), others, undefined, [], 2026, 11);
+  affordabilityOf(loan("L1", thisLoan), emp(), "HQ_STAFF", salary(base), others, undefined, [], 2026, 11);
 
 test("a modest loan on a decent salary leaves most of it", () => {
   const a = at(3450, 280)!;
@@ -60,21 +60,21 @@ test("exactly nothing left is still not a shortfall", () => {
 });
 
 test("a standing PCB lowers what there is to take the loan from", () => {
-  const without = affordabilityOf(loan("L1", 280), emp(), salary(3450), [], undefined, [], 2026, 11)!;
-  const withPcb = affordabilityOf(loan("L1", 280), emp({ fixed_pcb: 150 }), salary(3450), [], undefined, [], 2026, 11)!;
+  const without = affordabilityOf(loan("L1", 280), emp(), "HQ_STAFF", salary(3450), [], undefined, [], 2026, 11)!;
+  const withPcb = affordabilityOf(loan("L1", 280), emp({ fixed_pcb: 150 }), "HQ_STAFF", salary(3450), [], undefined, [], 2026, 11)!;
   assert.equal(Math.round((without.netBeforeLoans - withPcb.netBeforeLoans) * 100) / 100, 150);
   assert.ok(withPcb.leftOver < without.leftOver);
 });
 
 test("no salary on record means no claim about what is left", () => {
-  assert.equal(affordabilityOf(loan("L1", 280), emp(), null, [], undefined, [], 2026, 11), null);
-  assert.equal(affordabilityOf(loan("L1", 280), emp(), salary(0), [], undefined, [], 2026, 11), null);
+  assert.equal(affordabilityOf(loan("L1", 280), emp(), "HQ_STAFF", null, [], undefined, [], 2026, 11), null);
+  assert.equal(affordabilityOf(loan("L1", 280), emp(), "HQ_STAFF", salary(0), [], undefined, [], 2026, 11), null);
 });
 
 test("an over-60 keeps more of the gross, so the same loan bites less", () => {
   // No employee EPF, no employee SOCSO, no EIS from the month they turn 60.
-  const under = affordabilityOf(loan("L1", 280), emp({ dob: "1985-01-01" }), salary(3450), [], undefined, [], 2026, 11)!;
-  const over = affordabilityOf(loan("L1", 280), emp({ dob: "1960-01-01" }), salary(3450), [], undefined, [], 2026, 11)!;
+  const under = affordabilityOf(loan("L1", 280), emp({ dob: "1985-01-01" }), "HQ_STAFF", salary(3450), [], undefined, [], 2026, 11)!;
+  const over = affordabilityOf(loan("L1", 280), emp({ dob: "1960-01-01" }), "HQ_STAFF", salary(3450), [], undefined, [], 2026, 11)!;
   assert.ok(over.netBeforeLoans > under.netBeforeLoans);
   assert.ok(over.leftOver > under.leftOver);
 });

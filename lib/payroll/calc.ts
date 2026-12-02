@@ -88,7 +88,12 @@ export interface RateConfig {
    * on the editable rate table; change them here.
    */
   epf_step_down_age?: number;
-  epf_step_down_age_pastor?: number;
+  /**
+   * The later age, for a ministry role. Which categories count as ministry
+   * is `MINISTRY_CATEGORIES` below — a parish worker retires at 70 like a
+   * pastor, so it is not the pastors' age alone.
+   */
+  epf_step_down_age_ministry?: number;
   /**
    * The wage at which EPF's Third Schedule changes shape.
    *
@@ -126,7 +131,7 @@ export const DEFAULT_RATES: RateConfig = {
   skbbk_ee: 0, skbbk_ceiling: 6000, skbbk_from_month: 1,
   epf_ee_foreigner: 0.11, epf_ee_foreigner_over60: 0.055, epf_er_foreigner_flat: 5,
   epf_ceases_age: 75,
-  epf_step_down_age: 60, epf_step_down_age_pastor: 70,
+  epf_step_down_age: 60, epf_step_down_age_ministry: 70,
   epf_wage_threshold: 5000,
   epf_er_under60_over_threshold: 0.15,
   epf_er_orang_asli_over_threshold: 0.12,
@@ -190,13 +195,22 @@ export interface CalcInput {
   gross: number;
   age: number;                 // age in the month being computed
   /**
-   * Sets the EPF retirement age, and nothing else here.
+   * The directory category — `people.category`, reached through
+   * `payroll_employees.person_id`. Sets the EPF retirement age and nothing
+   * else here.
+   *
+   * It has to be the directory's, not the payroll's own flags. `is_pastor`
+   * puts parish workers in with the office staff, and they retire at 70 like
+   * the pastors; `is_staff` separates neither; `posting_type` and
+   * `designation` track nothing at all — all three categories appear under
+   * CHURCH, OFFICE and OTHER, and `designation` is free text holding nine
+   * spellings of "pastor".
    *
    * Required rather than optional on purpose: left to default, somebody added
-   * to a new call site would quietly be treated as a member of staff and have
-   * their contribution stopped ten years early.
+   * to a new call site would quietly be treated as HQ staff and have their
+   * contribution stopped ten years early.
    */
-  isPastor: boolean;
+  payrollCategory: string | null;
   isOrangAsli: boolean;
   voluntaryEpf: number;        // fixed RM, added to employee EPF
   manualPcb: number;           // keyed by Finance
@@ -381,9 +395,30 @@ export interface EpfRates {
   erFlat?: number;
 }
 
+/**
+ * The directory categories that retire at the later age.
+ *
+ * A pastor retires at 70 and so does a parish worker, who may take it at 60
+ * if they choose — and taking it means leaving, not drawing a smaller
+ * contribution, so there is nothing here to express the choice. HQ staff
+ * retire at 60. A category not named here takes the earlier age.
+ */
+export const MINISTRY_CATEGORIES: ReadonlySet<string> = new Set(["PASTOR", "PARISH_WORKER"]);
+
+/** The age EPF steps down at for somebody in this directory category. */
+export function epfRetirementAge(
+  payrollCategory: string | null,
+  rates: RateConfig = DEFAULT_RATES,
+): number {
+  return MINISTRY_CATEGORIES.has(payrollCategory ?? "")
+    ? rates.epf_step_down_age_ministry ?? 70
+    : rates.epf_step_down_age ?? 60;
+}
+
 export function resolveEpfRates(
   input: {
-    gross: number; age: number; isOrangAsli: boolean; isPastor: boolean;
+    gross: number; age: number; isOrangAsli: boolean;
+    payrollCategory: string | null;
     epfOver60Contributing?: boolean; isForeigner?: boolean; epfForeignerElected?: boolean;
   },
   rates: RateConfig = DEFAULT_RATES,
@@ -435,8 +470,9 @@ export function resolveEpfRates(
   // one of them was looking at it.
   //
   // What it follows now is LCM's policy: the church pays the full 11% and 16%
-  // for anybody who has not reached their own retirement age, and a pastor
-  // retires at 70 where a member of staff retires at 60. Past that age the
+  // for anybody who has not reached their own retirement age, and a ministry
+  // role — pastor or parish worker — retires at 70 where a member of HQ
+  // staff retires at 60. Past that age the
   // employee half stops and the employer pays the nominal 4% + 3%, unless the
   // person has elected to keep contributing.
   //
@@ -444,9 +480,7 @@ export function resolveEpfRates(
   // step at 60 for everybody, and a pastor of 65 is therefore contributing to
   // EPF at the full rate while paying no SOCSO and no EIS. That is the
   // intended answer, not a disagreement between two rules.
-  const retirementAge = input.isPastor
-    ? rates.epf_step_down_age_pastor ?? 70
-    : rates.epf_step_down_age ?? 60;
+  const retirementAge = epfRetirementAge(input.payrollCategory, rates);
   // The election can only ever turn a contribution ON. Below the retirement
   // age there is nothing to elect: the rate is the rate.
   const stillContributing = input.age < retirementAge || input.epfOver60Contributing === true;

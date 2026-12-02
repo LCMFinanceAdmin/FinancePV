@@ -311,6 +311,8 @@ export default function PayrollLoansPage() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [loans, setLoans] = useState<EmployeeLoan[]>([]);
   const [empById, setEmpById] = useState<Record<string, PayrollEmployee>>({});
+  /** person_id to directory category, which sets the EPF retirement age. */
+  const [categoryByPerson, setCategoryByPerson] = useState<Record<string, string | null>>({});
   const [employees, setEmployees] = useState<PayrollEmployee[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
@@ -350,7 +352,8 @@ export default function PayrollLoansPage() {
     setLoading(true);
     const year = new Date().getFullYear();
     const month = new Date().getMonth() + 1;
-    const [{ data: ln }, { data: emps }, { data: reps }, { data: sals }, { data: rateRow }, { data: bandRows }] =
+    const [{ data: ln }, { data: emps }, { data: reps }, { data: sals }, { data: rateRow }, { data: bandRows },
+           { data: persons }] =
       await Promise.all([
         supabase.from("employee_loans").select("*").order("created_at", { ascending: false }),
         supabase.from("payroll_employees").select("*").order("full_name"),
@@ -360,6 +363,9 @@ export default function PayrollLoansPage() {
         supabase.from("payroll_salary").select("*"),
         supabase.from("payroll_statutory_rates").select("*").eq("year", year).maybeSingle(),
         supabase.from("payroll_contribution_bands").select("*").eq("year", year).order("wage_from"),
+        // The directory category, which sets the EPF retirement age and so
+        // what is left of a wage after the deductions this page weighs.
+        supabase.from("people").select("id,category"),
       ]);
     setSalByEmp(inForceByPerson((sals as PayrollSalary[]) ?? [], r => r.employee_id, year, month));
     setRates((rateRow as RateConfig) ?? undefined);
@@ -369,6 +375,9 @@ export default function PayrollLoansPage() {
     const list = (emps as PayrollEmployee[]) ?? [];
     setEmployees(list.filter(e => e.status === "ACTIVE"));
     setEmpById(Object.fromEntries(list.map(e => [e.id, e])));
+    setCategoryByPerson(Object.fromEntries(
+      ((persons as { id: string; category: string | null }[]) ?? [])
+        .map(r => [r.id, r.category])));
     setLoading(false);
   }, [supabase]);
 
@@ -596,7 +605,9 @@ export default function PayrollLoansPage() {
                         const employee = empById[loan.employee_id];
                         if (!employee) return null;
                         const a = affordabilityOf(
-                          loan, employee, salByEmp[loan.employee_id] ?? null, others,
+                          loan, employee,
+                          employee.person_id ? categoryByPerson[employee.person_id] ?? null : null,
+                          salByEmp[loan.employee_id] ?? null, others,
                           rates, bands, new Date().getFullYear(), new Date().getMonth() + 1);
                         if (!a) return null;
                         return <LoanAffordability a={a} others={others} />;

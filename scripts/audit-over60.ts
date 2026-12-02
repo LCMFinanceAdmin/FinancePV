@@ -46,7 +46,7 @@ const LABEL: Record<string, string> = {
 interface Employee {
   id: string; emp_no: string; full_name: string;
   dob: string | null; date_commenced: string | null; resigned_date: string | null;
-  status: string; employment_type: EmploymentType;
+  status: string; employment_type: EmploymentType; person_id: string | null;
   is_pastor: boolean; is_staff: boolean; is_orang_asli: boolean;
   epf_voluntary_ee_amount: number | string; skbbk_opted_out: boolean;
   epf_over60_contributing: boolean | null; increment_month_override: number | null;
@@ -64,6 +64,7 @@ interface Adjustment {
 }
 interface Payload {
   employees: Employee[]; salaries: Salary[]; adjustments: Adjustment[];
+  people: { id: string; category: string | null }[];
   rates: (RateConfig & { year: number })[];
   bands: (ContributionBand & { year: number })[];
 }
@@ -81,7 +82,7 @@ const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "O
 const DUMP_SQL = `select json_build_object(
   'employees', (select coalesce(json_agg(row_to_json(e)),'[]'::json) from (
       select id, emp_no, full_name, dob, date_commenced, resigned_date, status,
-             employment_type, is_pastor, is_staff, is_orang_asli,
+             employment_type, is_pastor, is_staff, is_orang_asli, person_id,
              epf_voluntary_ee_amount, skbbk_opted_out, epf_over60_contributing,
              increment_month_override, fixed_pcb
       from payroll_employees) e),
@@ -92,6 +93,11 @@ const DUMP_SQL = `select json_build_object(
   'adjustments', (select coalesce(json_agg(row_to_json(a)),'[]'::json) from (
       select id, employee_id, year, month, category, amount, reason, created_by, created_at
       from payroll_adjustments) a),
+  -- The directory category sets the EPF retirement age: 70 in ministry,
+  -- 60 at HQ. Taken from people, because is_pastor puts parish workers in
+  -- with the office staff and they retire at 70 like the pastors.
+  'people', (select coalesce(json_agg(row_to_json(p)),'[]'::json) from (
+      select id, category from people) p),
   'rates', (select coalesce(json_agg(row_to_json(r)),'[]'::json) from payroll_statutory_rates r),
   'bands', (select coalesce(json_agg(row_to_json(b)),'[]'::json) from payroll_contribution_bands b)
 ) as payload;`;
@@ -120,6 +126,8 @@ function audit(p: Payload): Finding[] {
     salariesOf.set(s.employee_id, list);
   }
   const empById = new Map(p.employees.map(e => [e.id, e]));
+  const categoryByPerson: Record<string, string | null> =
+    Object.fromEntries((p.people ?? []).map(r => [r.id, r.category]));
 
   // Only the months that actually carry a correction can disagree with the
   // rule — everything else is computed fresh and is right by construction.
@@ -166,7 +174,8 @@ function audit(p: Payload): Finding[] {
 
     const base = {
       gross, age, month: is13th ? undefined : month, bands, rates,
-      isPastor: emp.is_pastor, isOrangAsli: emp.is_orang_asli,
+      payrollCategory: categoryByPerson[emp.person_id ?? ""] ?? null,
+      isOrangAsli: emp.is_orang_asli,
       voluntaryEpf: n(emp.epf_voluntary_ee_amount),
       skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected,
       epfOver60Contributing: emp.epf_over60_contributing ?? false,

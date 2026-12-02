@@ -105,7 +105,7 @@ const monthLines = Array.from({ length: 12 }, (_, i) => {
           monthDays(emp.date_commenced, null, YEAR, month),
           { year: YEAR, effectiveFrom: sal.effective_from })
       : 0,
-    age: 38, month, isPastor: false, isOrangAsli: false,
+    age: 38, month, payrollCategory: "HQ_STAFF", isOrangAsli: false,
     voluntaryEpf: 0, manualPcb: employed ? 95 : 0,
     eplDeduction: !plain && employed ? 280 : 0,
     ptptnDeduction: !plain && employed ? 120 : 0,
