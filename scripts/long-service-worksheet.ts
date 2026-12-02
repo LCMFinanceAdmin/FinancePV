@@ -4,6 +4,22 @@
 // -- as at the end of the award year, so somebody who commenced in April and
 // somebody who commenced in October both count the year they complete in it.
 //
+// THAT DATE IS THE WRONG ONE FOR A RETURNER, and this sheet cannot tell who
+// they are. Finance settled it on 2 December 2026: somebody who resigns and
+// is later taken back keeps the record of the whole -- the church knows how
+// long it has known them -- but the appreciation award counts from the NEW
+// engagement, as the 13th month and the increments already do. The dump this
+// reads is `people` alone, which holds one date and no break, so a returner
+// is counted here from the first time they joined and would be awarded years
+// they did not serve in this engagement.
+//
+// So the sheet now asks rather than guesses, the same way it already does for
+// a retiree whose recorded service is too short to be a career: anybody who
+// is flagged as having returned, or whose record cannot say, is listed to be
+// checked rather than counted. Giving this sheet the payroll's
+// `date_commenced` and `previous_service_to` would settle it properly and is
+// the right next change; until then the honest answer is a question.
+//
 // Two questions, and they are different:
 //
 //   Who reaches a milestone THIS year. The award cohort, if the award is given
@@ -86,8 +102,16 @@ async function main() {
   // Retired, yet only a few years on the record: that is a contract start
   // date standing in for a career. Asking is the only honest move.
   const SHORT_FOR_A_RETIREE = 10;
+  // Two reasons to ask rather than count. The first: retired, yet only a few
+  // years on the record. The second: anything on the record saying they left
+  // and came back, because the award counts from the engagement they are on
+  // now and `date_joined` is the one before it.
+  const returned = (r: Row) =>
+    /RETURN|RE-?ENGAG|REJOIN|RE-?APPOINT/i.test(
+      `${r.ministry_status} ${r.posting} ${r.serves_entity}`);
   const suspect = (r: Row) =>
-    /^RETIRED/i.test(r.ministry_status) && r.yrs !== null && r.yrs < SHORT_FOR_A_RETIREE;
+    (/^RETIRED/i.test(r.ministry_status) && r.yrs !== null && r.yrs < SHORT_FOR_A_RETIREE)
+    || returned(r);
 
   const byName = (a: Row, b: Row) => a.full_name.localeCompare(b.full_name);
   const needChecking = rows.filter(suspect).sort(byName);

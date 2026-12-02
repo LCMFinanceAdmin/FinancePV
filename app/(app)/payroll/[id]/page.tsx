@@ -10,7 +10,7 @@ import { installmentForMonth, outstandingAfter } from "@/lib/payroll/loan";
 import { groupAdjustments, compressMonths } from "@/lib/payroll/adjustment-range";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
 import { thirteenthMonthFor } from "@/lib/payroll/thirteenth-month";
-import { postingHistory, lcmService, inYears, type PostingRow } from "@/lib/church/postings";
+import { postingHistory, lcmService, involvementFrom, inYears, type PostingRow } from "@/lib/church/postings";
 import { itemAppliesToMonth, itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
 import { pcbForMonth } from "@/lib/payroll/pcb";
 import { suggestPcb, categoryFor, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
@@ -3667,15 +3667,20 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
   const statTd = "border border-stone-200 px-1 py-1 text-right font-mono";
 
   /**
-   * Two different lengths of service, and the statement says both.
+   * Two different lengths of service, and the statement says both because
+   * they are counted on for different things.
    *
-   * `date_commenced` is the engagement being paid: it is what the sheet, the
-   * thirteenth month and the increment cycle count on, and it moves when
-   * somebody is re-engaged. `date_joined` is the whole of their time with
-   * LCM, which a transfer does not reset, and it is what the appreciation
-   * for long service is counted on.
+   * The engagement being paid is `date_commenced`. The 13th month, the
+   * increments and the appreciation award all count from it, so somebody
+   * who resigned and was taken back starts those three again.
+   *
+   * Involvement with LCM runs from the first posting, and a transfer does
+   * not reset it. It is the record of how long the church has known them —
+   * not an entitlement. Leave is the one thing that does count the whole,
+   * including across a break; see `leaveServiceFrom`.
    */
-  const lcmSince = lcmService(dateJoined);
+  const since = involvementFrom(dateJoined, postings);
+  const lcmSince = lcmService(since.from);
   const served = postingHistory(postings);
 
   function handlePrint() { window.print(); }
@@ -3820,16 +3825,23 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
                 <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{fmtDate(emp.dob)}{emp.dob ? ` (age ${ageFrom(emp.dob)})` : ""}</td>
               </tr>
               <tr>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">Joined LCM</td>
+                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">With LCM since</td>
                 <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">
-                  {lcmSince ? lcmSince.label : fmtDate(dateJoined) || "—"}
+                  {lcmSince ? lcmSince.label : fmtDate(since.from) || "—"}
                   {/* The engagement being paid, where it is not the same day.
-                      Both belong on the statement: one is what the bonus and
-                      the increment cycle count on, the other is what the
-                      appreciation for long service counts on. */}
-                  {emp.date_commenced && emp.date_commenced !== dateJoined && (
+                      Both belong here, and they are counted on for different
+                      things: the bonus, the increments and the appreciation
+                      award all run from this one, while the line above is
+                      the record of how long the church has known them. */}
+                  {emp.date_commenced && emp.date_commenced !== since.from && (
                     <span className="block text-[11px] font-normal text-stone-500">
                       Current engagement from {fmtDate(emp.date_commenced)} · {serviceSpan(emp).label}
+                      {" — 13th month, increments and the appreciation award count from here"}
+                    </span>
+                  )}
+                  {since.disagreement && (
+                    <span className="block text-[11px] font-normal italic text-amber-700 print:hidden">
+                      {since.disagreement}
                     </span>
                   )}
                 </td>

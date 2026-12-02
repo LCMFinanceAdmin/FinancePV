@@ -8,7 +8,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  postingHistory, lcmService, inYears, type PostingRow,
+  postingHistory, lcmService, involvementFrom, inYears, type PostingRow,
 } from "@/lib/church/postings";
 
 const TODAY = new Date("2026-12-02T00:00:00Z");
@@ -104,6 +104,37 @@ test("no postings at all is an empty history, not an error", () => {
   assert.deepEqual(h.postings, []);
   assert.equal(h.countedMonths, 0);
   assert.equal(h.caveat, null);
+});
+
+// ── Where involvement begins ─────────────────────────────────────────────
+
+test("involvement begins at the first posting, not at what was keyed", () => {
+  const r = involvementFrom("2023-01-01", [
+    at("Permai", "2026-11-01"),
+    at("Kajang", "2019-03-01", "2026-10-31"),
+  ]);
+  assert.equal(r.from, "2019-03-01");
+  assert.equal(r.source, "first posting");
+  assert.match(r.disagreement!, /directory has them joining 2023-01-01/);
+});
+
+test("the directory stands in while the postings have no dates", () => {
+  // Which is every posting on record today.
+  const r = involvementFrom("2023-01-01", [at("Kajang", null)]);
+  assert.equal(r.from, "2023-01-01");
+  assert.equal(r.source, "directory");
+  assert.equal(r.disagreement, null, "nothing to disagree with");
+});
+
+test("agreement is silence", () => {
+  const r = involvementFrom("2019-03-01", [at("Kajang", "2019-03-01")]);
+  assert.equal(r.from, "2019-03-01");
+  assert.equal(r.disagreement, null);
+});
+
+test("nothing recorded anywhere is answered with nothing", () => {
+  const r = involvementFrom(null, []);
+  assert.deepEqual([r.from, r.source, r.disagreement], [null, "none", null]);
 });
 
 // ── Time with LCM, which a transfer does not reset ───────────────────────
