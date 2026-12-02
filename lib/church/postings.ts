@@ -37,7 +37,10 @@ export interface PostingSpan {
   months: number | null;
   /** True where nothing has ended it. */
   current: boolean;
-  /** "Nov 2026 — present", "Jan 2019 — Oct 2026", "dates not recorded". */
+  /**
+   * "Nov 2026 — present", "Jan 2019 — Oct 2026", "until Oct 2026 · start not
+   * recorded", "dates not recorded".
+   */
   period: string;
 }
 
@@ -107,7 +110,17 @@ export function postingHistory(
     const from = parse(row.start_date);
     const to = parse(row.end_date);
     const current = !to;
-    if (!from) return { row, months: null, current, period: "dates not recorded" };
+    if (!from) {
+      // An ended posting with no start. It happens the moment somebody is
+      // transferred off a posting that was entered before there was
+      // anywhere to say when it began: the end is known and the beginning
+      // is not. Saying "dates not recorded" of it would throw away the one
+      // date there is.
+      return {
+        row, months: null, current,
+        period: to ? `until ${stamp(to)} · start not recorded` : "dates not recorded",
+      };
+    }
     return {
       row,
       months: monthsBetween(from, to ?? today),

@@ -56,6 +56,18 @@ test("a posting with no dates says so, rather than being given one", () => {
   assert.equal(h.postings[0].period, "dates not recorded");
 });
 
+test("an ended posting with no start keeps the one date it has", () => {
+  // The live case, made by the first transfer recorded against a posting
+  // that was entered before there was anywhere to say when it began: the
+  // end is known, the beginning is not. Calling that "dates not recorded"
+  // would throw away the date somebody did key.
+  const h = postingHistory([at("Kajang", null, "2026-10-31")], TODAY);
+  assert.equal(h.postings[0].period, "until Oct 2026 · start not recorded");
+  assert.equal(h.postings[0].months, null, "still nothing that can be added up");
+  assert.equal(h.postings[0].current, false, "and it is over");
+  assert.equal(h.uncounted, 1);
+});
+
 test("an undated posting is left out of the total AND said to be", () => {
   // The quiet failure this is written against: adding up only the dated
   // postings and presenting the sum as the person's service. It would look
