@@ -10,6 +10,7 @@ import { installmentForMonth, outstandingAfter } from "@/lib/payroll/loan";
 import { groupAdjustments, compressMonths } from "@/lib/payroll/adjustment-range";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
 import { thirteenthMonthFor } from "@/lib/payroll/thirteenth-month";
+import { postingHistory, lcmService, inYears, type PostingRow } from "@/lib/church/postings";
 import { itemAppliesToMonth, itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
 import { pcbForMonth } from "@/lib/payroll/pcb";
 import { suggestPcb, categoryFor, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
@@ -194,6 +195,18 @@ export default function PayrollEmployeePage() {
    * with the office staff, and they retire at 70 like the pastors.
    */
   const [payrollCategory, setPayrollCategory] = useState<string | null>(null);
+  /**
+   * When they joined LCM, and where they have served.
+   *
+   * Both from the directory, not from payroll. `payroll_employees
+   * .date_commenced` is the engagement being paid — it moves when somebody
+   * is re-engaged, and it is what the yearly sheet and the thirteenth month
+   * count on. The appreciation for long service counts the whole of a
+   * person's time with the church, which a transfer does not reset, and that
+   * is `people.date_joined`.
+   */
+  const [dateJoined, setDateJoined] = useState<string | null>(null);
+  const [postings, setPostings] = useState<PostingRow[]>([]);
   const [salaries, setSalaries] = useState<PayrollSalary[]>([]);
   const [loans, setLoans] = useState<EmployeeLoan[]>([]);
   const [loanRepayments, setLoanRepayments] = useState<LoanRepayment[]>([]);
@@ -513,11 +526,30 @@ export default function PayrollEmployeePage() {
     setEmp(e as PayrollEmployee);
     const personId = (e as PayrollEmployee | null)?.person_id ?? null;
     if (personId) {
-      const { data: person } = await supabase
-        .from("people").select("category").eq("id", personId).maybeSingle();
-      setPayrollCategory((person as { category: string | null } | null)?.category ?? null);
+      const [{ data: person }, { data: pcs }] = await Promise.all([
+        supabase.from("people").select("category,date_joined").eq("id", personId).maybeSingle(),
+        // The postings. The congregation's name is joined here rather than
+        // looked up by hand: the name is the whole of what prints.
+        supabase.from("person_congregations")
+          .select("start_date,end_date,is_primary,role,congregations(name)")
+          .eq("person_id", personId),
+      ]);
+      const row = person as { category: string | null; date_joined: string | null } | null;
+      setPayrollCategory(row?.category ?? null);
+      setDateJoined(row?.date_joined ?? null);
+      setPostings(((pcs ?? []) as unknown as {
+        start_date: string | null; end_date: string | null;
+        is_primary: boolean | null; role: string | null;
+        congregations: { name: string } | null;
+      }[]).map(r => ({
+        congregation: r.congregations?.name ?? null,
+        role: r.role, start_date: r.start_date, end_date: r.end_date,
+        is_primary: r.is_primary,
+      })));
     } else {
       setPayrollCategory(null);
+      setDateJoined(null);
+      setPostings([]);
     }
     setCongregations((cg as { id: string; name: string }[]) ?? []);
     setSalaries((s as PayrollSalary[]) ?? []);
@@ -3109,6 +3141,7 @@ export default function PayrollEmployeePage() {
           qualificationLabel={qualificationLabel} qualificationAmount={qualificationAmount}
           ptptnClosing={ptptnBalance(13)}
           adjustments={adjustments} loans={loans}
+          dateJoined={dateJoined} postings={postings}
           onClose={() => setShowYearlySheet(false)}
         />
       )}
@@ -3117,8 +3150,16 @@ export default function PayrollEmployeePage() {
 }
 
 // ─── Yearly Sheet Modal ──────────────────────────────────────────────────────
-function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, adjustments, loans, onClose }: {
+function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, adjustments, loans, dateJoined, postings, onClose }: {
   emp: PayrollEmployee;
+  /**
+   * When they joined LCM, and where they have served — both from the
+   * directory. The statement prints the engagement being paid and the
+   * whole of their time with the church, because the bonus counts on one
+   * and the appreciation for long service counts on the other.
+   */
+  dateJoined: string | null;
+  postings: PostingRow[];
   year: number;
   salary: PayrollSalary;
   monthLines: CalcLine[];
@@ -3625,6 +3666,18 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
   const statTh = "border border-[#3d5c8f] px-1 py-1 text-[10px] font-medium";
   const statTd = "border border-stone-200 px-1 py-1 text-right font-mono";
 
+  /**
+   * Two different lengths of service, and the statement says both.
+   *
+   * `date_commenced` is the engagement being paid: it is what the sheet, the
+   * thirteenth month and the increment cycle count on, and it moves when
+   * somebody is re-engaged. `date_joined` is the whole of their time with
+   * LCM, which a transfer does not reset, and it is what the appreciation
+   * for long service is counted on.
+   */
+  const lcmSince = lcmService(dateJoined);
+  const served = postingHistory(postings);
+
   function handlePrint() { window.print(); }
 
   async function handleWhatsApp() {
@@ -3767,8 +3820,19 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
                 <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{fmtDate(emp.dob)}{emp.dob ? ` (age ${ageFrom(emp.dob)})` : ""}</td>
               </tr>
               <tr>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">Date Commenced</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{fmtDate(emp.date_commenced)}{emp.date_commenced ? ` · ${serviceSpan(emp).label} service` : ""}</td>
+                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">Joined LCM</td>
+                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">
+                  {lcmSince ? lcmSince.label : fmtDate(dateJoined) || "—"}
+                  {/* The engagement being paid, where it is not the same day.
+                      Both belong on the statement: one is what the bonus and
+                      the increment cycle count on, the other is what the
+                      appreciation for long service counts on. */}
+                  {emp.date_commenced && emp.date_commenced !== dateJoined && (
+                    <span className="block text-[11px] font-normal text-stone-500">
+                      Current engagement from {fmtDate(emp.date_commenced)} · {serviceSpan(emp).label}
+                    </span>
+                  )}
+                </td>
                 <td className="border border-stone-200 px-3 py-1.5 text-stone-500">Marital Status</td>
                 <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{emp.marital_status || "—"}{emp.spouse_working ? " · Spouse working" : ""}</td>
               </tr>
@@ -3848,6 +3912,60 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {/* Postings — where they have served, and for how long.
+            
+            On the statement because the appreciation for long service is
+            counted across the whole of somebody's time with LCM, and a
+            pastor moved three times is not three people with short careers.
+            The periods come from the People Directory; this only reads them.
+            
+            A posting with no dates is printed saying so. None of the
+            sixty-nine rows on record carries a start date yet — they were
+            entered as "where this person is", before there was anywhere to
+            put "since when" — and a cumulative figure that quietly skipped
+            them would look complete while being short by years. */}
+        {served.postings.length > 0 && (
+          <div className="ys-postings ys-keep mb-5">
+            <div className="text-[10px] font-black uppercase tracking-widest text-stone-400 mb-2">
+              Postings
+            </div>
+            <table className="w-full text-[12px] border-collapse">
+              <tbody>
+                {served.postings.map((sp, i) => (
+                  <tr key={i} className={i % 2 === 0 ? "bg-white" : "bg-stone-50"}>
+                    <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800 whitespace-nowrap">
+                      {sp.row.congregation || "—"}
+                      {sp.row.is_primary && served.postings.length > 1
+                        ? <span className="ml-1.5 text-[10px] font-normal text-stone-400">primary</span> : null}
+                    </td>
+                    <td className="border border-stone-200 px-3 py-1.5 text-stone-600 whitespace-nowrap">
+                      {sp.row.role || ""}
+                    </td>
+                    <td className={`border border-stone-200 px-3 py-1.5 whitespace-nowrap ${
+                      sp.months === null ? "italic text-amber-700" : "text-stone-600"}`}>
+                      {sp.period}
+                    </td>
+                    <td className="border border-stone-200 px-3 py-1.5 text-right text-stone-600 whitespace-nowrap">
+                      {sp.months === null ? "" : inYears(sp.months)}
+                    </td>
+                  </tr>
+                ))}
+                <tr className="bg-stone-50">
+                  <td colSpan={3} className="border border-stone-300 px-3 py-1.5 font-bold text-stone-800">
+                    Across the postings on record
+                  </td>
+                  <td className="border border-stone-300 px-3 py-1.5 text-right font-bold text-stone-800 whitespace-nowrap">
+                    {inYears(served.countedMonths)}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            {served.caveat && (
+              <div className="mt-1 text-[11px] italic text-amber-700">{served.caveat}</div>
+            )}
           </div>
         )}
 
