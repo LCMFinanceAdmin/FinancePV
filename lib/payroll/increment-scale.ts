@@ -6,21 +6,19 @@
 // it is written down once here and read from wherever somebody needs to be
 // told what a person is entitled to.
 //
-// The PASTORS' scale, as the church states it:
+// The scales, as the church states them. Same bands either side; different
+// money.
 //
-//     years 1 to 7     RM 90 a year
-//     years 8 to 14    RM 100 a year
-//     year 15 onwards  RM 110 a year
+//                      pastor    parish worker
+//     years 1 to 7     RM  90    RM 60
+//     years 8 to 14    RM 100    RM 70
+//     year 15 onwards  RM 110    RM 80
 //
-// It is the pastors' and nobody else's. A parish worker is on a different
-// scale and a member of HQ staff may be on a third; neither has been stated,
-// so neither is here, and this file answers for them with silence rather
-// than with the pastors' figures. That is the whole reason the scale is
-// keyed by category: the keyed increments on the live payroll land on 90,
-// 100 and 110 for forty-five of the forty-seven pastors who have one, and
-// nowhere near them for the parish workers — 15, 20, 25, 27, 35, 60, 100 —
-// so a single scale applied to everybody would be quietly wrong for
-// twenty-five people.
+// HQ staff are on a third and it has not been stated, so it is not here and
+// this file answers for them with silence rather than with somebody else's
+// figures. That is the whole reason the scale is keyed by category: a single
+// scale applied to everybody would have been quietly wrong for twenty-five
+// people on the live payroll.
 //
 // WHERE THE COUNT STARTS. From the commencement date, except where the
 // record carries `increment_count_from`, which it does for somebody who has
@@ -71,6 +69,11 @@ export const INCREMENT_SCALES: Readonly<Record<string, readonly IncrementBand[]>
     { throughYear: 7, amount: 90 },
     { throughYear: 14, amount: 100 },
     { throughYear: Number.POSITIVE_INFINITY, amount: 110 },
+  ],
+  PARISH_WORKER: [
+    { throughYear: 7, amount: 60 },
+    { throughYear: 14, amount: 70 },
+    { throughYear: Number.POSITIVE_INFINITY, amount: 80 },
   ],
 };
 

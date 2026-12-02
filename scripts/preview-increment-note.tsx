@@ -30,8 +30,10 @@ const CASES: { title: string; commenced: string | null; category: string | null;
     commenced: "2019-09-01", category: "PASTOR", asOf: [2027, 7], keyed: [1200, 120] },
   { title: "Twenty-six years, into the RM110 band",
     commenced: "2000-01-01", category: "PASTOR", asOf: [2026, 1], keyed: [2540, 110] },
-  { title: "A parish worker — a different scale, and nobody has said what it is",
+  { title: "A parish worker — the same bands at RM60 / RM70 / RM80",
     commenced: "2019-03-01", category: "PARISH_WORKER", asOf: [2027, 1], keyed: [120, 35] },
+  { title: "HQ staff — no scale stated yet",
+    commenced: "2019-03-01", category: "HQ_STAFF", asOf: [2027, 1], keyed: [240, 80] },
   { title: "A pastor with no commencement date on the record",
     commenced: null, category: "PASTOR", asOf: [2027, 1], keyed: [0, 0] },
 ];

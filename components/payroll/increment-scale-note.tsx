@@ -39,8 +39,8 @@ export function IncrementScaleNote({
       <p className="sm:col-span-3 -mt-1 text-[11px] leading-relaxed text-stone-500">
         <span className="font-semibold text-stone-600">Scale</span> &mdash; none recorded
         for {CATEGORY_LABEL[category] ?? category.toLowerCase().replace(/_/g, " ")}.
-        The pastors&rsquo; scale is not applied to anybody else, so key these from the
-        paper record.
+        One category&rsquo;s scale is never shown against another&rsquo;s, so key these
+        from the paper record.
       </p>
     );
   }

@@ -147,8 +147,36 @@ test("every scale is stated once and its bands do not overlap", () => {
 // workers and ten HQ staff are on this payroll, and their keyed increments
 // — 15, 20, 25, 27, 35, 60 — look nothing like 90, 100, 110.
 
+test("the parish workers' scale runs on the same bands at its own figures", () => {
+  const PW = INCREMENT_SCALES.PARISH_WORKER;
+  assert.equal(incrementForYear(1, PW), 60);
+  assert.equal(incrementForYear(7, PW), 60);
+  assert.equal(incrementForYear(8, PW), 70);
+  assert.equal(incrementForYear(14, PW), 70);
+  assert.equal(incrementForYear(15, PW), 80);
+
+  // Commenced March 2019, so by January 2027 there are eight awards: seven
+  // at 60 and the eighth at 70.
+  const s = incrementSchedule("2019-03-01", { year: 2027, month: 1 },
+    { category: "PARISH_WORKER" })!;
+  assert.equal(s.awards.length, 8);
+  assert.equal(s.carried, 7 * 60);
+  assert.equal(s.current, 70, "the eighth year opens the second band");
+});
+
+test("the bands are shared and the money is not", () => {
+  // The two scales step at the same years. Worth pinning: it is the thing
+  // that makes one `incrementForYear` serve both, and the thing that would
+  // quietly stop being true if a third scale stepped somewhere else.
+  for (const year of [1, 7, 8, 14, 15, 30]) {
+    const pastor = incrementForYear(year, INCREMENT_SCALES.PASTOR);
+    const parish = incrementForYear(year, INCREMENT_SCALES.PARISH_WORKER);
+    assert.equal(pastor - parish, 30, `year ${year}: thirty ringgit apart in every band`);
+  }
+});
+
 test("a category with no scale recorded gets no figures", () => {
-  for (const category of ["PARISH_WORKER", "HQ_STAFF", "VOLUNTEER", "SOMETHING_NEW"]) {
+  for (const category of ["HQ_STAFF", "VOLUNTEER", "SOMETHING_NEW"]) {
     assert.equal(scaleFor(category), null, `${category} has no scale`);
     assert.equal(
       incrementSchedule("2018-01-01", { year: 2027, month: 1 }, { category }), null,
@@ -161,6 +189,12 @@ test("no category at all is the same silence", () => {
   assert.equal(scaleFor(undefined), null);
   assert.equal(incrementSchedule("2018-01-01", { year: 2027, month: 1 },
     { category: null }), null);
+});
+
+test("HQ staff are still waiting on a scale, and are told so", () => {
+  // Ten of them on the live payroll. Until the figures are stated the form
+  // says none is recorded rather than quoting a scale that is not theirs.
+  assert.equal(scaleFor("HQ_STAFF"), null);
 });
 
 test("the pastors' scale is reached by its category and no other way", () => {
