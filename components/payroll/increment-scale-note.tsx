@@ -31,30 +31,38 @@ export function IncrementScaleNote({
   keyedCarried: number;
   keyedCurrent: number;
 }) {
-  // No scale for this category. Say so, rather than nothing: a blank space
-  // where the pastors see figures reads as "nothing is due", and what it
-  // means is that nobody has told the app what this person's scale is.
-  if (!schedule && category && !scaleFor(category)) {
+  // Every way of having nothing to say, each said out loud.
+  //
+  // Returning null for any of them leaves a blank where every other record
+  // shows figures, and a blank reads as "nothing is due" when what it means
+  // is that nobody has told the app enough to work it out. The categories on
+  // the payroll all have a scale now, so the quiet failure left is a record
+  // whose directory link is missing — which is precisely the one that would
+  // otherwise say nothing at all.
+  if (!schedule) {
+    const why =
+      !category
+        ? <>no directory category on this record. The scale turns on it &mdash; a
+            pastor, a parish worker and HQ staff are on three different ones &mdash;
+            so there is nothing to read until the payroll record is linked to
+            the directory.</>
+      : !scaleFor(category)
+        ? <>none recorded for {CATEGORY_LABEL[category] ?? category.toLowerCase().replace(/_/g, " ")}.
+            One category&rsquo;s scale is never shown against another&rsquo;s, so key these
+            from the paper record.</>
+      : !hasCommencementDate
+        ? <>no commencement date on this record, so the cycle and the award
+            cannot be worked out.</>
+        : null;
+    if (!why) return null;
     return (
-      <p className="sm:col-span-3 -mt-1 text-[11px] leading-relaxed text-stone-500">
-        <span className="font-semibold text-stone-600">Scale</span> &mdash; none recorded
-        for {CATEGORY_LABEL[category] ?? category.toLowerCase().replace(/_/g, " ")}.
-        One category&rsquo;s scale is never shown against another&rsquo;s, so key these
-        from the paper record.
+      <p className={`sm:col-span-3 -mt-1 text-[11px] leading-relaxed ${
+        hasCommencementDate && category && scaleFor(category) ? "text-stone-500" : "text-amber-700"}`}>
+        <span className="font-semibold">Scale</span> &mdash; {why}
       </p>
     );
   }
-  if (!schedule) {
-    if (!hasCommencementDate && category) {
-      return (
-        <p className="sm:col-span-3 -mt-1 text-[11px] leading-relaxed text-amber-700">
-          <span className="font-semibold">Scale</span> &mdash; no commencement date on this
-          record, so the cycle and the award cannot be worked out.
-        </p>
-      );
-    }
-    return null;
-  }
+
   const { awards, carried, current, next } = schedule;
   const matches = keyedCarried === carried && keyedCurrent === current;
 

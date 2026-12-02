@@ -6,19 +6,19 @@
 // it is written down once here and read from wherever somebody needs to be
 // told what a person is entitled to.
 //
-// The scales, as the church states them. Same bands either side; different
-// money.
+// The scales, as the church states them. Same bands throughout; different
+// money in each.
 //
-//                      pastor    parish worker
-//     years 1 to 7     RM  90    RM 60
-//     years 8 to 14    RM 100    RM 70
-//     year 15 onwards  RM 110    RM 80
+//                      pastor   HQ staff   parish worker
+//     years 1 to 7     RM  90   RM  80     RM 60
+//     years 8 to 14    RM 100   RM  90     RM 70
+//     year 15 onwards  RM 110   RM 100     RM 80
 //
-// HQ staff are on a third and it has not been stated, so it is not here and
-// this file answers for them with silence rather than with somebody else's
-// figures. That is the whole reason the scale is keyed by category: a single
-// scale applied to everybody would have been quietly wrong for twenty-five
-// people on the live payroll.
+// Every category on the payroll now has one. A category that does not — a
+// new one, or a record whose directory link is missing — is answered with
+// silence rather than with somebody else's figures, which is the whole
+// reason the scale is keyed by category at all: one scale applied to
+// everybody would have been quietly wrong for twenty-five people.
 //
 // WHERE THE COUNT STARTS. From the commencement date, except where the
 // record carries `increment_count_from`, which it does for somebody who has
@@ -74,6 +74,11 @@ export const INCREMENT_SCALES: Readonly<Record<string, readonly IncrementBand[]>
     { throughYear: 7, amount: 60 },
     { throughYear: 14, amount: 70 },
     { throughYear: Number.POSITIVE_INFINITY, amount: 80 },
+  ],
+  HQ_STAFF: [
+    { throughYear: 7, amount: 80 },
+    { throughYear: 14, amount: 90 },
+    { throughYear: Number.POSITIVE_INFINITY, amount: 100 },
   ],
 };
 

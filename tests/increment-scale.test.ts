@@ -165,18 +165,40 @@ test("the parish workers' scale runs on the same bands at its own figures", () =
 });
 
 test("the bands are shared and the money is not", () => {
-  // The two scales step at the same years. Worth pinning: it is the thing
-  // that makes one `incrementForYear` serve both, and the thing that would
-  // quietly stop being true if a third scale stepped somewhere else.
+  // All three scales step at the same years, and the three of them keep the
+  // same distance apart in every band. Worth pinning: the shared boundaries
+  // are what let one `incrementForYear` serve every scale, and both facts
+  // would stop being true unannounced if a fourth stepped somewhere else.
   for (const year of [1, 7, 8, 14, 15, 30]) {
     const pastor = incrementForYear(year, INCREMENT_SCALES.PASTOR);
+    const hq = incrementForYear(year, INCREMENT_SCALES.HQ_STAFF);
     const parish = incrementForYear(year, INCREMENT_SCALES.PARISH_WORKER);
-    assert.equal(pastor - parish, 30, `year ${year}: thirty ringgit apart in every band`);
+    assert.equal(pastor - hq, 10, `year ${year}: a pastor is ten above HQ staff`);
+    assert.equal(hq - parish, 20, `year ${year}: HQ staff twenty above a parish worker`);
   }
 });
 
+test("every category on the payroll has a scale", () => {
+  // The three the directory holds for people who are paid. A record whose
+  // directory link is missing falls through to silence, which is the point
+  // of the next test rather than a gap in this one.
+  for (const category of ["PASTOR", "PARISH_WORKER", "HQ_STAFF"]) {
+    assert.ok(scaleFor(category), `${category} has a scale`);
+  }
+});
+
+test("HQ staff sit between the two, on the same bands", () => {
+  const HQ = INCREMENT_SCALES.HQ_STAFF;
+  assert.deepEqual([1, 7, 8, 14, 15].map(y => incrementForYear(y, HQ)), [80, 80, 90, 90, 100]);
+  const s = incrementSchedule("2019-03-01", { year: 2027, month: 1 },
+    { category: "HQ_STAFF" })!;
+  assert.equal(s.awards.length, 8);
+  assert.equal(s.carried, 7 * 80);
+  assert.equal(s.current, 90);
+});
+
 test("a category with no scale recorded gets no figures", () => {
-  for (const category of ["HQ_STAFF", "VOLUNTEER", "SOMETHING_NEW"]) {
+  for (const category of ["VOLUNTEER", "SOMETHING_NEW"]) {
     assert.equal(scaleFor(category), null, `${category} has no scale`);
     assert.equal(
       incrementSchedule("2018-01-01", { year: 2027, month: 1 }, { category }), null,
@@ -191,10 +213,8 @@ test("no category at all is the same silence", () => {
     { category: null }), null);
 });
 
-test("HQ staff are still waiting on a scale, and are told so", () => {
-  // Ten of them on the live payroll. Until the figures are stated the form
-  // says none is recorded rather than quoting a scale that is not theirs.
-  assert.equal(scaleFor("HQ_STAFF"), null);
+test("a volunteer has no scale, because a volunteer is not paid", () => {
+  assert.equal(scaleFor("VOLUNTEER"), null);
 });
 
 test("the pastors' scale is reached by its category and no other way", () => {
