@@ -1252,14 +1252,16 @@ test("and an ordinary month's earnings still include it", async () => {
 // would have been the first time one was.
 
 const MAY_JOINER = {
-  is_pastor: false, is_orang_asli: false,
+  payrollCategory: "HQ_STAFF", is_orang_asli: false,
   date_commenced: "2026-05-01", resigned_date: null,
 };
+/** One salary, unchanged, so the averaging is a no-op and the fraction is on trial. */
+const SAL_ROWS = [{ ...WITH_STM, effective_from: "2020-01-01" }];
 
 test("a part-year bonus payslip's earnings add up to the bonus", async () => {
   const { grossComponentsForMonth, grossForMonth } = await import("@/lib/payroll/calc");
   const { thirteenthMonthFor } = await import("@/lib/payroll/thirteenth-month");
-  const due = thirteenthMonthFor(MAY_JOINER, 2026);
+  const due = thirteenthMonthFor(MAY_JOINER, 2026, SAL_ROWS);
   assert.equal(due.monthsInYear, 8, "May to December");
 
   const parts = grossComponentsForMonth(
@@ -1281,7 +1283,7 @@ test("and it says why, rather than shrinking every line", async () => {
   const { thirteenthMonthFor } = await import("@/lib/payroll/thirteenth-month");
   const parts = grossComponentsForMonth(
     WITH_STM, MAY_JOINER.date_commenced, 13, true, null, null, null,
-    thirteenthMonthFor(MAY_JOINER, 2026));
+    thirteenthMonthFor(MAY_JOINER, 2026, SAL_ROWS));
 
   assert.equal(parts[0].label, "Basic Salary");
   assert.equal(parts[0].amount, WITH_STM.base_salary, "the agreed figure, unscaled");
@@ -1296,7 +1298,7 @@ test("a whole year's bonus gains no such line", async () => {
   const { grossComponentsForMonth, thirteenthMonthBase } = await import("@/lib/payroll/calc");
   const { thirteenthMonthFor } = await import("@/lib/payroll/thirteenth-month");
   const whole = { ...MAY_JOINER, date_commenced: "2020-01-01" };
-  const due = thirteenthMonthFor(whole, 2026);
+  const due = thirteenthMonthFor(whole, 2026, SAL_ROWS);
   assert.equal(due.fraction, 1);
   const parts = grossComponentsForMonth(WITH_STM, whole.date_commenced, 13, true,
     null, null, null, due);
@@ -1314,17 +1316,43 @@ test("a caller that passes no entitlement is left as it was", async () => {
   assert.equal(round2(parts.reduce((t, p) => t + p.amount, 0)), thirteenthMonthBase(WITH_STM));
 });
 
-test("a pastor is never pro-rated, so never carries the line", async () => {
-  // All or nothing on twelve months of service — there is no half a 13th
-  // month for a pastor. See lib/payroll/thirteenth-month.
+test("a pastor carries the line too, now that ministry is pro-rated", async () => {
+  // It used to be all or nothing on twelve months of service, so a pastor
+  // short of the year was paid nothing and had no line to explain. Ministry
+  // clears at three months and is pro-rated from there, so the same eight
+  // months that pay a member of staff two thirds pay a pastor two thirds.
   const { grossComponentsForMonth } = await import("@/lib/payroll/calc");
   const { thirteenthMonthFor } = await import("@/lib/payroll/thirteenth-month");
-  const pastor = { ...MAY_JOINER, is_pastor: true };
-  const due = thirteenthMonthFor(pastor, 2026);
-  assert.equal(due.entitled, false, "eight months is short of twelve");
+  const pastor = { ...MAY_JOINER, payrollCategory: "PASTOR" };
+  const due = thirteenthMonthFor(pastor, 2026, SAL_ROWS);
+  assert.equal(due.entitled, true, "eight months clears the floor of three");
+  assert.equal(due.fraction, 8 / 12);
   const parts = grossComponentsForMonth(WITH_STM, pastor.date_commenced, 13, true,
-    null, null, null, due.entitled ? due : null);
-  assert.ok(!parts.some(p => p.bucket === "incomplete"));
+    null, null, null, due);
+  const prorata = parts[parts.length - 1];
+  assert.equal(prorata.label, "13th month pro-rated (8 of 12 months on the payroll)");
+});
+
+test("a salary that moved during the year gets its own line", async () => {
+  // The averaging is said out loud, like the pro-rating, rather than by
+  // shrinking every figure above it. Both lines can appear together.
+  const { grossComponentsForMonth, thirteenthMonthBase } = await import("@/lib/payroll/calc");
+  const { thirteenthMonthFor } = await import("@/lib/payroll/thirteenth-month");
+  const rows = [
+    { ...WITH_STM, base_salary: 1980, effective_from: "2026-01-01" },
+    { ...WITH_STM, effective_from: "2026-11-01" },
+  ];
+  const whole = { ...MAY_JOINER, payrollCategory: "PASTOR", date_commenced: "2020-01-01" };
+  const due = thirteenthMonthFor(whole, 2026, rows);
+  assert.equal(due.fraction, 1, "a full year, so only the averaging is at issue");
+  assert.ok(due.base < thirteenthMonthBase(WITH_STM), "ten months at the lower salary pull it down");
+
+  const parts = grossComponentsForMonth(WITH_STM, whole.date_commenced, 13, true,
+    null, null, null, due);
+  const averaged = parts[parts.length - 1];
+  assert.match(averaged.label, /^Averaged over the 12 months served/);
+  assert.equal(round2(parts.reduce((t, p) => t + p.amount, 0)), due.base,
+    "and the earnings add up to what is paid");
 });
 
 // ── Which custom items earn a thirteenth payment ───────────────────────

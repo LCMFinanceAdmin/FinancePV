@@ -11,7 +11,7 @@ import { generateStatutorySummary } from "@/components/payroll/statutory-summary
 import { buildRunReview, type RunReviewInput } from "@/lib/payroll/run-review";
 import { calcLine, ageAt, grossForMonth, monthDays, owedForRunMonth, thirteenthMonthItems, type CalcLine, type RateConfig, type ContributionBand } from "@/lib/payroll/calc";
 import { itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
-import { thirteenthMonthFor } from "@/lib/payroll/thirteenth-month";
+import { thirteenthMonthFor, type ThirteenthEntitlement } from "@/lib/payroll/thirteenth-month";
 import { logPayrollAudit } from "@/lib/payroll/audit";
 import { dueFromBalance } from "@/lib/payroll/loan";
 import { ptptnDue, type PtptnDirection, type PtptnDeduction } from "@/lib/payroll/ptptn";
@@ -64,6 +64,13 @@ export default function PayrollRunDetailPage() {
   /** person_id to directory category, which sets the EPF retirement age. */
   const [categoryByPerson, setCategoryByPerson] = useState<Record<string, string | null>>({});
   const [salByEmp, setSalByEmp] = useState<Record<string, PayrollSalary>>({});
+  /**
+   * Every salary row, not only the one in force for the run's month.
+   *
+   * A 13th month is paid on one month's pay averaged over the year, so it
+   * needs the rows either side of a mid-year rise as well as December's.
+   */
+  const [salaryRows, setSalaryRows] = useState<PayrollSalary[]>([]);
   const [loansByEmp, setLoansByEmp] = useState<Record<string, EmployeeLoan[]>>({});
   // PTPTN directions and what has been deducted against them. LCM is not
   // the lender, so the amount comes from what PTPTN advised and what has
@@ -155,6 +162,7 @@ export default function PayrollRunDetailPage() {
     // The salary in force for the month being paid, not simply the newest on
     // record. A rise agreed in advance belongs to the month it is dated from:
     // taking the newest row regardless would pay January's figure in December.
+    setSalaryRows((sals as PayrollSalary[]) ?? []);
     setSalByEmp(inForceByPerson(
       (sals as PayrollSalary[]) ?? [], s => s.employee_id, runRow.year, runRow.month));
 
@@ -286,6 +294,21 @@ export default function PayrollRunDetailPage() {
   if (loading) return <div className="max-w-5xl mx-auto px-4 py-16 text-center text-stone-400 text-sm">Loading…</div>;
   if (!run) return <div className="max-w-5xl mx-auto px-4 py-16 text-center text-stone-400 text-sm">Run not found.</div>;
 
+  /**
+   * What the 13th-month rule needs to know about somebody: the directory
+   * category sets the floor, and the dates set the months served.
+   */
+  const thirteenthDueFor = (e: PayrollEmployee) => thirteenthMonthFor(
+    {
+      payrollCategory: e.person_id ? categoryByPerson[e.person_id] ?? null : null,
+      is_orang_asli: e.is_orang_asli,
+      date_commenced: e.date_commenced,
+      resigned_date: e.resigned_date,
+    },
+    run.year,
+    salaryRows.filter(r => r.employee_id === e.id),
+  );
+
   const is13th = run.month === 13;
   const ageMonth = is13th ? 12 : run.month;
   const isDraft = run.status === "DRAFT";
@@ -299,11 +322,11 @@ export default function PayrollRunDetailPage() {
     // part of their last month they worked, and filtering on ACTIVE dropped
     // them out of the run before anybody could notice the wage was missing.
     .filter(e => owedForRunMonth(e, run.year, run.month))
-    // Who is owed a 13th month at all. Orang Asli are not in the scheme, a
-    // pastor needs twelve months of service, and everyone else needs six
-    // before it is pro-rated — see lib/payroll/thirteenth-month.ts, which the
-    // yearly sheet reads too so the two cannot disagree about the same bonus.
-    .filter(e => !is13th || thirteenthMonthFor(e, run.year).entitled)
+    // Who is owed a 13th month at all. Orang Asli are not in the scheme,
+    // ministry needs three months of service and HQ staff six before it is
+    // pro-rated — see lib/payroll/thirteenth-month.ts, which the yearly sheet
+    // reads too so the two cannot disagree about the same bonus.
+    .filter(e => !is13th || thirteenthDueFor(e).entitled)
     .map(e => {
       const sal = salByEmp[e.id];
       if (!sal) return null;
@@ -313,10 +336,15 @@ export default function PayrollRunDetailPage() {
       // A part-year joiner's 13th month is a fraction of a month's salary. The
       // fraction is whole months on the payroll over twelve, not days: the
       // bonus is counted in months and the rest of this page is not.
-      const thirteenth = is13th ? thirteenthMonthFor(e, run.year).fraction : 1;
-      const gross = round2(
-        grossForMonth(sal, e.date_commenced, ageMonth, is13th, e.increment_month_override, days,
-          { year: run.year, effectiveFrom: sal.effective_from })
+      const thirteenth = is13th ? thirteenthDueFor(e).fraction : 1;
+      // One month's pay averaged over the months served, not December's. The
+      // two are the same figure for anybody whose salary did not move during
+      // the year, and only that averaging keeps a November rise from being
+      // paid thirteen times over.
+      const gross = round2((is13th
+        ? thirteenthDueFor(e).base
+        : grossForMonth(sal, e.date_commenced, ageMonth, is13th, e.increment_month_override, days,
+            { year: run.year, effectiveFrom: sal.effective_from }))
         * thirteenth);
       const epl = is13th ? 0 : (loansByEmp[e.id] ?? []).reduce((s, ln) =>
         s + dueFromBalance(ln, repayments, run.year, run.month, run.id).amount, 0);
@@ -388,6 +416,7 @@ export default function PayrollRunDetailPage() {
   const payslipRows = isDraft
     ? computed.map(({ emp, line }) => ({
         emp, salary: salByEmp[emp.id] ?? null,
+        thirteenth: is13th ? thirteenthDueFor(emp) : null,
         gross: line.gross, pcbVal: pcb[emp.id] || 0,
         epfEe: line.epf.ee, epfEr: line.epf.er,
         socsoEe: line.socso.ee, socsoEr: line.socso.er,
@@ -402,6 +431,7 @@ export default function PayrollRunDetailPage() {
         if (!emp) return null;
         return {
           emp, salary: salByEmp[emp.id] ?? null,
+          thirteenth: is13th ? thirteenthDueFor(emp) : null,
           gross: Number(l.gross), pcbVal: Number(l.pcb),
           epfEe: Number(l.epf_ee), epfEr: Number(l.epf_er),
           socsoEe: Number(l.socso_ee), socsoEr: Number(l.socso_er),
@@ -446,13 +476,13 @@ export default function PayrollRunDetailPage() {
   const notPaid13th = is13th
     ? employees
         .filter(e => owedForRunMonth(e, run.year, run.month))
-        .map(e => ({ emp: e, due: thirteenthMonthFor(e, run.year) }))
+        .map(e => ({ emp: e, due: thirteenthDueFor(e) }))
         .filter(({ due }) => !due.entitled)
     : [];
   /** Those paid part of one — worth seeing before the run is finalized. */
   const partial13th = is13th
     ? computed
-        .map(({ emp }) => ({ emp, due: thirteenthMonthFor(emp, run.year) }))
+        .map(({ emp }) => ({ emp, due: thirteenthDueFor(emp) }))
         .filter(({ due }) => due.fraction > 0 && due.fraction < 1)
     : [];
 
@@ -704,7 +734,8 @@ export default function PayrollRunDetailPage() {
         const blob = await pdf(
           <PayslipPDF
             emp={row.emp} monthLabel={MONTH_LABELS[run.month]} year={run.year}
-            salary={row.salary} gross={row.gross} pcbVal={row.pcbVal}
+            salary={row.salary} thirteenth={is13th ? thirteenthDueFor(row.emp) : null}
+            gross={row.gross} pcbVal={row.pcbVal}
             epfEe={row.epfEe} epfEr={row.epfEr}
             socsoEe={row.socsoEe} socsoEr={row.socsoEr} skbbk={row.skbbk} adjustments={row.adjustments}
             month={run.month} is13thMonth={run.month === 13}
@@ -1424,6 +1455,8 @@ interface PayslipRow {
   net: number;
   customItems: CustomPayrollItem[];
   adjustments?: PayrollAdjustmentSnapshot[];
+  /** The bonus decision for a 13th-month run, or null for any other month. */
+  thirteenth: ThirteenthEntitlement | null;
 }
 
 type SendMethod = "email" | "whatsapp" | "both";
@@ -1473,7 +1506,8 @@ function SendPayslipModal({ run, rows, onClose }: {
       const blob = await pdf(
         <PayslipPDF
           emp={row.emp} monthLabel={monthLabel} year={run.year}
-          salary={row.salary} gross={row.gross} pcbVal={row.pcbVal}
+          salary={row.salary} thirteenth={row.thirteenth}
+          gross={row.gross} pcbVal={row.pcbVal}
           epfEe={row.epfEe} epfEr={row.epfEr}
           socsoEe={row.socsoEe} socsoEr={row.socsoEr} skbbk={row.skbbk} adjustments={row.adjustments}
             month={run.month} is13thMonth={run.month === 13}
@@ -1548,7 +1582,8 @@ function SendPayslipModal({ run, rows, onClose }: {
       try {
         const blob = await pdf(
           <PayslipPDF emp={row.emp} monthLabel={monthLabel} year={run.year}
-            salary={row.salary} gross={row.gross} pcbVal={row.pcbVal}
+            salary={row.salary} thirteenth={row.thirteenth}
+            gross={row.gross} pcbVal={row.pcbVal}
             epfEe={row.epfEe} epfEr={row.epfEr} socsoEe={row.socsoEe} socsoEr={row.socsoEr} skbbk={row.skbbk} adjustments={row.adjustments}
             month={run.month} is13thMonth={run.month === 13}
             eisEe={row.eisEe} eisEr={row.eisEr} eplDeduction={row.eplDeduction}

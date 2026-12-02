@@ -187,17 +187,30 @@ const skipped: string[] = [];
 const categoryByPerson: Record<string, string | null> =
   Object.fromEntries((d.people ?? []).map(r => [r.id, r.category]));
 
+const thirteenthDueFor = (e: PayrollEmployee) => thirteenthMonthFor(
+  {
+    payrollCategory: categoryByPerson[e.person_id ?? ""] ?? null,
+    is_orang_asli: e.is_orang_asli,
+    date_commenced: e.date_commenced,
+    resigned_date: e.resigned_date,
+  },
+  run.year,
+  d.salaries.filter(s => s.employee_id === e.id),
+);
+
 const computed: { emp: PayrollEmployee; line: CalcLine }[] = d.employees
   .filter(e => owedForRunMonth(e, run.year, run.month))
-  .filter(e => !is13th || thirteenthMonthFor(e, run.year).entitled)
+  .filter(e => !is13th || thirteenthDueFor(e).entitled)
   .map(e => {
     const sal = salByEmp[e.id];
     if (!sal) { skipped.push(`${e.emp_no} ${e.full_name} — no salary in force`); return null; }
     const days = is13th ? null : monthDays(e.date_commenced, e.resigned_date, run.year, run.month);
-    const thirteenth = is13th ? thirteenthMonthFor(e, run.year).fraction : 1;
-    const gross = round2(
-      grossForMonth(sal, e.date_commenced, ageMonth, is13th, e.increment_month_override, days,
-        { year: run.year, effectiveFrom: sal.effective_from })
+    const thirteenth = is13th ? thirteenthDueFor(e).fraction : 1;
+    // One month's pay averaged over the months served, not December's alone.
+    const gross = round2((is13th
+      ? thirteenthDueFor(e).base
+      : grossForMonth(sal, e.date_commenced, ageMonth, is13th, e.increment_month_override, days,
+          { year: run.year, effectiveFrom: sal.effective_from }))
       * thirteenth);
     const epl = is13th ? 0 : (loansByEmp[e.id] ?? []).reduce((s, ln) =>
       s + dueFromBalance(ln, d.repayments, run.year, run.month, run.id).amount, 0);

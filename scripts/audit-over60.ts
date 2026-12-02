@@ -27,8 +27,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import ExcelJS from "exceljs";
 import {
-  calcLine, ageAt, grossForMonth, monthDays, fullGross,
-  DEFAULT_RATES, type RateConfig, type ContributionBand, type CalcAdjustment,
+  calcLine, ageAt, grossForMonth, monthDays, DEFAULT_RATES, type RateConfig, type ContributionBand, type CalcAdjustment,
 } from "../lib/payroll/calc.ts";
 import { inForceOrEarliest } from "../lib/payroll/salary-in-force.ts";
 import { thirteenthMonthFor } from "../lib/payroll/thirteenth-month.ts";
@@ -161,8 +160,15 @@ function audit(p: Payload): Finding[] {
     const is13th = month === 13;
     // The 13th month is paid on December's salary and is pro-rated by
     // entitlement, not by days — the same rule the sheet applies.
+    const due13 = thirteenthMonthFor(
+      {
+        payrollCategory: categoryByPerson[emp.person_id ?? ""] ?? null,
+        is_orang_asli: emp.is_orang_asli,
+        date_commenced: emp.date_commenced, resigned_date: emp.resigned_date,
+      },
+      year, salariesOf.get(emp.id) ?? []);
     const gross = is13th
-      ? round2(fullGross(components) * thirteenthMonthFor(emp, year).fraction)
+      ? round2(due13.base * due13.fraction)
       : grossForMonth(components, emp.date_commenced, month, false,
           emp.increment_month_override,
           monthDays(emp.date_commenced, emp.resigned_date, year, month));

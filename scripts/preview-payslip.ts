@@ -110,7 +110,12 @@ const items: PayrollEmployeeCustomItem[] = [
 ];
 
 // ── The line, built the way the run builds it ────────────────────────────
-const due = thirteenthMonthFor(emp, YEAR);
+const due = thirteenthMonthFor(
+  {
+    payrollCategory: "HQ_STAFF", is_orang_asli: emp.is_orang_asli,
+    date_commenced: emp.date_commenced, resigned_date: null,
+  },
+  YEAR, [{ ...salary, effective_from: salary.effective_from }]);
 const fraction = is13th ? due.fraction : 1;
 const days = is13th ? null : monthDays(emp.date_commenced, null, YEAR, month);
 const customItems = is13th
@@ -171,6 +176,7 @@ const out = join(dir,
 await renderToFile(
   createElement(PayslipPDF, {
     emp, monthLabel: MONTH_LABELS[month - 1], year: YEAR, salary,
+    thirteenth: is13th ? due : null,
     gross: line.gross, pcbVal: line.pcb,
     epfEe: line.epf.ee, epfEr: line.epf.er,
     socsoEe: line.socso.ee, socsoEr: line.socso.er,

@@ -2,7 +2,7 @@
 import { Document, Font, Page, Text, View, StyleSheet } from "@react-pdf/renderer";
 import type { PayrollEmployee, PayrollSalary } from "@/lib/types";
 import { grossComponentsForMonth, type EarningComponent } from "@/lib/payroll/calc";
-import { thirteenthMonthFor } from "@/lib/payroll/thirteenth-month";
+import type { ThirteenthEntitlement } from "@/lib/payroll/thirteenth-month";
 
 // Noto Sans SC supports Simplified Chinese (马来西亚基督教信义会 etc.)
 Font.register({
@@ -114,6 +114,17 @@ const ADJ_LABEL: Record<string, string> = {
 
 export interface PayslipPDFProps {
   emp: PayrollEmployee;
+  /**
+   * The 13th-month entitlement, worked out by whoever is paying it, or null
+   * for an ordinary month.
+   *
+   * Passed in rather than derived here. A payslip prints what was decided; a
+   * payslip that re-derives it is a second opinion, and the two can differ —
+   * this one would have had to know the directory category to get the floor
+   * right and every salary row of the year to get the averaging right, and
+   * with neither it quietly printed December's figures.
+   */
+  thirteenth: ThirteenthEntitlement | null;
   monthLabel: string;
   year: number;
   salary: PayrollSalary | null;
@@ -160,7 +171,7 @@ export interface PayslipPDFProps {
 }
 
 export function PayslipPDF({
-  emp, monthLabel, year, salary,
+  emp, monthLabel, year, salary, thirteenth,
   gross, pcbVal, epfEe, epfEr, socsoEe, socsoEr, eisEe, eisEr, skbbk = 0,
   eplDeduction, ptptnDeduction = 0, unpaidLeave, net, customItems, adjustments = [], month, is13thMonth = false,
 }: PayslipPDFProps) {
@@ -176,13 +187,10 @@ export function PayslipPDF({
     // current year's increment yet.
     // The entitlement is worked out here rather than passed in, so that every
     // caller gets it — the run's Send Payslip list, a reprint from a finalised
-    // run, and the employee's own copy under My Salary. It depends only on
-    // whether they are a pastor or Orang Asli and the months of THIS year they
-    // were on the payroll, so a later resignation cannot change a bonus
-    // already paid.
+    // run, and the employee's own copy under My Salary.
     earns.push(...grossComponentsForMonth(salary, emp.date_commenced, month, is13thMonth,
       emp.increment_month_override, null, { year, effectiveFrom: salary.effective_from },
-      is13thMonth ? thirteenthMonthFor(emp, year) : null));
+      is13thMonth ? thirteenth : null));
     // Gross corrections belong on the earnings side, or the items listed there
     // stop adding up to the GROSS PAY figure printed below them.
     for (const a of adjustments.filter(a => a.category === "GROSS")) {

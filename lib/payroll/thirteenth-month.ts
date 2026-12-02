@@ -4,11 +4,14 @@
 // decide it, and they are not the same rule:
 //
 //   Orang Asli      — no 13th month at all.
-//   Pastors         — only on completion of twelve months of service, and then
-//                     in full. There is no half a 13th month for a pastor.
-//   Everyone else   — parish workers and staff, pro-rated by the months they
-//                     were on the payroll, with six months the floor. Below
-//                     that, nothing.
+//   Ministry        — pastors and parish workers, pro-rated by the months they
+//                     were on the payroll, with THREE months the floor.
+//   HQ staff        — the same, with SIX months the floor.
+//
+// Below the floor nothing is paid, and the floor is counted on the engagement
+// somebody is on now. A pastor who resigned and was later offered a fresh
+// assignment starts the count again: three months of the new engagement, not
+// three months of having once been a pastor.
 //
 // SERVICE IS COUNTED IN CALENDAR MONTHS OF THE PAYROLL YEAR, a month counting
 // when somebody was employed for any part of it. So joining on 1 January and
@@ -21,20 +24,44 @@
 // pastor who joined in September 2026 has four of each. The year is the window
 // because the bonus belongs to the year, so nothing needs to reach back past it.
 //
-// The amount is a fraction of December's gross, and the fraction is the only
-// thing this file produces. What that gross is, and what EPF and PCB come off
-// it, belongs to `calc.ts` — see the `is13thMonth` guard there, which is why
-// SOCSO and EIS are not contributed on the bonus.
+// THE AMOUNT IS ONE MONTH'S PAY AVERAGED OVER THE MONTHS SERVED, times that
+// fraction. It used to be December's salary, which is the same figure for
+// anybody whose pay did not move — and the wrong one for anybody whose did.
+// A pastor reassigned in November at a higher salary would have taken the
+// whole bonus at the new rate on the strength of two months at it. See
+// `thirteenthMonthBaseForYear` below.
+//
+// What that monthly figure is, and what EPF and PCB come off the bonus,
+// belongs to `calc.ts` — see `thirteenthMonthBase`, which leaves the STM
+// secondment allowance out, and the `is13thMonth` guard, which is why SOCSO
+// and EIS are not contributed on the bonus.
 
-export type ThirteenthBasis = "ORANG_ASLI" | "PASTOR" | "STAFF";
+import { thirteenthMonthBase, MINISTRY_CATEGORIES, type SalaryComponents } from "@/lib/payroll/calc";
+import { inForceOrEarliest } from "@/lib/payroll/salary-in-force";
 
-/** The floor for a pro-rated 13th month; below it nothing is paid. */
-export const MIN_MONTHS_FOR_PRORATION = 6;
-/** What a pastor must complete to be entitled at all. */
-export const MONTHS_FOR_PASTOR = 12;
+export type ThirteenthBasis = "ORANG_ASLI" | "MINISTRY" | "STAFF";
+
+/** The floor for a pastor or a parish worker; below it nothing is paid. */
+export const MIN_MONTHS_MINISTRY = 3;
+/** The floor for HQ staff. */
+export const MIN_MONTHS_STAFF = 6;
+
+/**
+ * The floor somebody has to clear, by directory category.
+ *
+ * The same grouping the EPF retirement age uses, and deliberately the same
+ * set rather than a second copy of it: "ministry" means a pastor or a parish
+ * worker in both policies. Should the two ever part company, split the set
+ * and say in the comment which policy kept which half.
+ */
+export function minMonthsFor(payrollCategory: string | null): number {
+  return MINISTRY_CATEGORIES.has(payrollCategory ?? "")
+    ? MIN_MONTHS_MINISTRY : MIN_MONTHS_STAFF;
+}
 
 export interface ThirteenthInput {
-  is_pastor: boolean;
+  /** `people.category`. Sets the floor; see `minMonthsFor`. */
+  payrollCategory: string | null;
   is_orang_asli: boolean;
   date_commenced: string | null;
   /** Null while they are still employed. */
@@ -47,6 +74,11 @@ export interface ThirteenthEntitlement {
   fraction: number;
   /** Calendar months of the year they were on the payroll, 0-12. */
   monthsInYear: number;
+  /**
+   * One month's pay averaged over the months served — what the fraction is
+   * taken of. See `thirteenthMonthBaseForYear`.
+   */
+  base: number;
   basis: ThirteenthBasis;
   /**
    * Why, in one sentence, for the sheet and the run to print.
@@ -76,18 +108,61 @@ function monthIndex(iso: string | null | undefined, year: number): number | null
  * employee on the payroll has one — see the check in the run, which says so
  * out loud rather than guessing.
  */
+export function servedMonths(
+  input: Pick<ThirteenthInput, "date_commenced" | "resigned_date">,
+  year: number,
+): number[] {
+  const start = monthIndex(input.date_commenced, year);
+  const end = monthIndex(input.resigned_date ?? null, year);
+  // Joined after the year ended, or left before it began: none of it.
+  if (start !== null && start > 11) return [];
+  if (end !== null && end < 0) return [];
+  const first = Math.max(0, start ?? 0);
+  const last = Math.min(11, end ?? 11);
+  const out: number[] = [];
+  for (let m = first; m <= last; m++) out.push(m + 1);   // 1-based months
+  return out;
+}
+
 export function monthsOnPayroll(
   input: Pick<ThirteenthInput, "date_commenced" | "resigned_date">,
   year: number,
 ): number {
-  const start = monthIndex(input.date_commenced, year);
-  const end = monthIndex(input.resigned_date ?? null, year);
-  // Joined after the year ended, or left before it began: none of it.
-  if (start !== null && start > 11) return 0;
-  if (end !== null && end < 0) return 0;
-  const first = Math.max(0, start ?? 0);
-  const last = Math.min(11, end ?? 11);
-  return Math.max(0, last - first + 1);
+  return servedMonths(input, year).length;
+}
+
+/**
+ * One month's pay, averaged over the months actually served in the year.
+ *
+ * The figure the bonus is paid on. For almost everybody it is simply their
+ * salary: one salary row, the same base every month, and the mean of twelve
+ * equal numbers is that number. It differs only where the pay moved during
+ * the year, and there it is the point — a bonus is a payment for the year
+ * that was worked, so a rise in November earns two months of itself and not
+ * twelve.
+ *
+ * Averaged over the months SERVED rather than over twelve, because the
+ * part-year fraction is applied separately and averaging over twelve would
+ * charge a joiner for their absence twice.
+ *
+ * Returns 0 where there is no salary on record for any month served, which
+ * is a statement the caller can act on rather than a crash.
+ */
+export function thirteenthMonthBaseForYear<
+  T extends SalaryComponents & { effective_from: string },
+>(
+  rows: readonly T[],
+  input: Pick<ThirteenthInput, "date_commenced" | "resigned_date">,
+  year: number,
+): number {
+  const bases: number[] = [];
+  for (const month of servedMonths(input, year)) {
+    const row = inForceOrEarliest(rows, year, month);
+    if (row) bases.push(thirteenthMonthBase(row));
+  }
+  if (bases.length === 0) return 0;
+  const mean = bases.reduce((t, v) => t + v, 0) / bases.length;
+  return Math.round((mean + Number.EPSILON) * 100) / 100;
 }
 
 /**
@@ -98,47 +173,51 @@ export function monthsOnPayroll(
  * row to fill either way, and "no 13th month, Orang Asli" is a different thing
  * to show than an empty cell.
  */
-export function thirteenthMonthFor(
+export function thirteenthMonthFor<
+  T extends SalaryComponents & { effective_from: string },
+>(
   emp: ThirteenthInput,
   year: number,
+  /**
+   * Every salary row on record for this person, not only December's.
+   *
+   * Required rather than optional: left to default, a caller that forgot
+   * would pay a November rise thirteen times over and nothing would say so.
+   * An empty list gives a base of nought, which the reason line reports.
+   */
+  salaryRows: readonly T[],
 ): ThirteenthEntitlement {
   const monthsInYear = monthsOnPayroll(emp, year);
+  const base = thirteenthMonthBaseForYear(salaryRows, emp, year);
   const months = (n: number) => `${n} month${n === 1 ? "" : "s"}`;
 
   if (emp.is_orang_asli) {
     return {
-      entitled: false, fraction: 0, monthsInYear, basis: "ORANG_ASLI",
+      entitled: false, fraction: 0, monthsInYear, base, basis: "ORANG_ASLI",
       reason: "No 13th month — Orang Asli are not in the scheme.",
     };
   }
 
-  if (emp.is_pastor) {
-    const entitled = monthsInYear >= MONTHS_FOR_PASTOR;
-    return {
-      entitled, fraction: entitled ? 1 : 0, monthsInYear, basis: "PASTOR",
-      reason: entitled
-        ? `Full 13th month — twelve months of service completed in ${year}.`
-        : `No 13th month — ${months(monthsInYear)} of service in ${year}, and a pastor's`
-          + ` 13th month needs twelve. It is not pro-rated.`,
-    };
-  }
+  const basis: ThirteenthBasis =
+    MINISTRY_CATEGORIES.has(emp.payrollCategory ?? "") ? "MINISTRY" : "STAFF";
+  const floor = minMonthsFor(emp.payrollCategory);
 
   if (monthsInYear >= 12) {
     return {
-      entitled: true, fraction: 1, monthsInYear, basis: "STAFF",
+      entitled: true, fraction: 1, monthsInYear, base, basis,
       reason: `Full 13th month — on the payroll for all of ${year}.`,
     };
   }
-  if (monthsInYear >= MIN_MONTHS_FOR_PRORATION) {
+  if (monthsInYear >= floor) {
     return {
-      entitled: true, fraction: monthsInYear / 12, monthsInYear, basis: "STAFF",
+      entitled: true, fraction: monthsInYear / 12, monthsInYear, base, basis,
       reason: `Pro-rated 13th month — ${months(monthsInYear)} of ${year} on the payroll,`
         + ` so ${monthsInYear}/12 of a month's salary.`,
     };
   }
   return {
-    entitled: false, fraction: 0, monthsInYear, basis: "STAFF",
+    entitled: false, fraction: 0, monthsInYear, base, basis,
     reason: `No 13th month — ${months(monthsInYear)} of service in ${year}, and`
-      + ` ${MIN_MONTHS_FOR_PRORATION} are needed before it is pro-rated.`,
+      + ` ${floor} are needed before it is pro-rated.`,
   };
 }

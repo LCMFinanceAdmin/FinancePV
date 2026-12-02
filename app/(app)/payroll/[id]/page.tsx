@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, Wallet, TrendingUp, TrendingDown, Minus, Clock, Table2, Download, Printer, Plus, X, Share2, ListPlus, Trash2, HandCoins, FolderOpen, User, Receipt, ExternalLink, Scale, Pencil, Repeat, ChevronDown, Church, GraduationCap, AlertTriangle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
-import { calcLine, ageAt, incrementEffectiveMonth, incrementAwardYear, grossForMonth, monthDays, grossBreakdownForMonth, grossPartsAsAt, thirteenthMonthBase, thirteenthMonthItems, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type GrossPartKey, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
+import { calcLine, ageAt, incrementEffectiveMonth, incrementAwardYear, grossForMonth, monthDays, grossBreakdownForMonth, grossPartsAsAt, thirteenthMonthItems, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type GrossPartKey, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
 import { installmentForMonth, outstandingAfter } from "@/lib/payroll/loan";
 import { groupAdjustments, compressMonths } from "@/lib/payroll/adjustment-range";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
@@ -937,7 +937,12 @@ export default function PayrollEmployeePage() {
    * employee, not on which month is being drawn, and the sheet shows the reason
    * beside the row whether or not anything is paid.
    */
-  const thirteenthDue = thirteenthMonthFor(emp, year);
+  const thirteenthDue = thirteenthMonthFor(
+    {
+      payrollCategory, is_orang_asli: emp.is_orang_asli,
+      date_commenced: emp.date_commenced, resigned_date: emp.resigned_date,
+    },
+    year, salaries);
 
   /**
    * One month's arithmetic. Taken out of the sheet so it can be asked a second
@@ -961,7 +966,11 @@ export default function PayrollEmployeePage() {
         // earned, which is 1 for everybody who was here the whole year.
         // Without the STM allowance: a 13th month is a thirteenth of the
         // wage, and a secondment allowance is not wage.
-        gross: round2(thirteenthMonthBase(salaryForMonth(12) ?? sal) * thirteenthDue.fraction),
+        // One month's pay averaged over the months served, not December's
+        // alone. The same figure for anybody whose salary held still; for
+        // anybody whose moved, the difference between a bonus earned over a
+        // year and one paid at whatever rate December happened to be on.
+        gross: round2(thirteenthDue.base * thirteenthDue.fraction),
         // The standing items that earn a thirteenth payment, at the fraction
         // being paid. December's, because the bonus is paid on December's
         // salary, plus anything keyed to the 13th month itself. Only items

@@ -26,6 +26,7 @@ import { Wallet, Download, Loader2, TrendingUp, Landmark, HandCoins, Info, Recei
 import { buildYearSheet, yearsWithStatement } from "@/lib/payroll/sheet-from-lines";
 import { salaryProgression, progressionSummary } from "@/lib/payroll/salary-progression";
 import { SalaryHistory } from "@/components/payroll/salary-history";
+import { thirteenthMonthFor } from "@/lib/payroll/thirteenth-month";
 import Link from "next/link";
 import type { PayrollEmployee, PayrollSalary } from "@/lib/types";
 
@@ -73,6 +74,8 @@ function MySalaryInner() {
   const [loading, setLoading] = useState(true);
   const [emp, setEmp] = useState<PayrollEmployee | null>(null);
   const [salaries, setSalaries] = useState<PayrollSalary[]>([]);
+  /** `people.category` — sets the 13th-month floor. */
+  const [payrollCategory, setPayrollCategory] = useState<string | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
   const [lines, setLines] = useState<Line[]>([]);
   const [downloading, setDownloading] = useState<string | null>(null);
@@ -107,6 +110,15 @@ function MySalaryInner() {
         supabase.from("payroll_lines").select("*").eq("employee_id", me.id),
       ]);
       setSalaries((sal ?? []) as PayrollSalary[]);
+      // The directory category, which sets the 13th-month floor. Read rather
+      // than assumed: a payslip that guessed it would print a different
+      // itemisation from the run that paid the bonus.
+      const personId = (me as PayrollEmployee).person_id;
+      if (personId) {
+        const { data: person } = await supabase
+          .from("people").select("category").eq("id", personId).maybeSingle();
+        setPayrollCategory((person as { category: string | null } | null)?.category ?? null);
+      }
       setLines((ln ?? []) as Line[]);
 
       const { data: ents } = await supabase.rpc("my_claim_entitlements");
@@ -148,6 +160,10 @@ function MySalaryInner() {
           monthLabel={monthLabel(run.month)}
           year={run.year}
           salary={salaryFor(run)}
+          thirteenth={run.month === 13 ? thirteenthMonthFor(
+            { payrollCategory, is_orang_asli: emp.is_orang_asli,
+              date_commenced: emp.date_commenced, resigned_date: emp.resigned_date },
+            run.year, salaries) : null}
           gross={Number(line.gross)}
           pcbVal={Number(line.pcb)}
           epfEe={Number(line.epf_ee)} epfEr={Number(line.epf_er)}

@@ -824,7 +824,7 @@ export function grossComponentsForMonth(
    * bonus payslip add up to a full month's wage while the GROSS PAY printed
    * under them is eight twelfths of it.
    */
-  thirteenth?: { fraction: number; monthsInYear: number } | null,
+  thirteenth?: { fraction: number; monthsInYear: number; base?: number } | null,
 ): EarningComponent[] {
   const eff = incrementEffectiveMonth(dateCommenced, incrementMonthOverride);
   const paidFrom = period
@@ -894,8 +894,31 @@ export function grossComponentsForMonth(
     });
   }
 
+  // A salary that moved during the year, said the same way. The bonus is one
+  // month's pay averaged over the months served, so a rise in November earns
+  // two months of itself rather than twelve — and the person reading the
+  // payslip still recognises the figures above, which are what they are paid
+  // now. One named line carries the difference.
+  //
+  // Nothing is added where the salary held still: the average of twelve equal
+  // numbers is that number, and a line reading "averaged: nil" would be noise
+  // on eighty of the eighty-four payslips.
+  if (is13th && thirteenth && thirteenth.base != null) {
+    const full = round2(out.reduce((t, c) => t + c.amount, 0));
+    const averaged = round2(thirteenth.base);
+    if (averaged !== full) {
+      const m = thirteenth.monthsInYear;
+      out.push({
+        label: `Averaged over the ${m} month${m === 1 ? "" : "s"} served`
+             + ` — the salary moved during the year`,
+        amount: round2(averaged - full),
+        bucket: "incomplete",
+      });
+    }
+  }
+
   // A part-year 13th month, said the same way and for the same reason. The
-  // bonus is a fraction of December's wage for somebody who was on the
+  // bonus is a fraction of a month's wage for somebody who was on the
   // payroll for part of the year — six months is the floor, see
   // lib/payroll/thirteenth-month — and the person reading the payslip
   // recognises their monthly salary, not eight twelfths of each line of it.
