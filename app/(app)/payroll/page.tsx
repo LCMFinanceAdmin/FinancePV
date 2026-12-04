@@ -7,6 +7,9 @@ import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
 import { logPayrollAudit } from "@/lib/payroll/audit";
 import type { UserProfile, PayrollEmployee } from "@/lib/types";
+import { buildEaForm, type EaEmployer, type EaEmployee } from "@/lib/payroll/ea-form";
+import type { StoredLine } from "@/lib/payroll/sheet-from-lines";
+import { openEaForms } from "@/components/payroll/ea-form-html";
 
 // LCM and the Trustees of the Lutheran Church in Malaysia Registered (194).
 // Separate employers, separate EPF/SOCSO/LHDN registrations, separate runs.
@@ -83,6 +86,9 @@ export default function PayrollPage() {
   const [modalEmp, setModalEmp] = useState<PayrollEmployee | null>(null);
   const [showModal, setShowModal] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null); // row being confirmed for delete
+  /** The year Form EA is being built for, while it is being built. */
+  const [eaYear, setEaYear] = useState<number | null>(null);
+  const [eaNote, setEaNote] = useState("");
 
   async function loadUser() {
     const { data: { session } } = await supabase.auth.getSession();
@@ -225,10 +231,77 @@ export default function PayrollPage() {
   const currentDone = !!currentRun && ["FINALIZED", "PAID"].includes(currentRun.status);
   const nextYear = curMonth === 12 ? curYear + 1 : curYear;
   const nextMonth = curMonth === 12 ? 1 : curMonth + 1;
+  /**
+   * Form EA for everybody, in one document.
+   *
+   * One form to a page, printed in a single pass and handed out -- which is
+   * how the church issues them, and faster than opening eighty-four windows.
+   * Each employee can also open their own from My Salary; both call the same
+   * builder on the same finalised lines, so the copy the church files and the
+   * copy the employee keeps are the same document.
+   *
+   * Built from finalised runs only. A year still in draft produces nothing,
+   * because a Form EA reports what was paid and remitted.
+   */
+  async function generateEaForms(year: number) {
+    setEaYear(year); setEaNote("");
+    try {
+      const { data: runRows } = await supabase
+        .from("payroll_runs").select("id,year,month,status")
+        .eq("year", year).eq("status", "FINALIZED");
+      const finalised = (runRows ?? []) as { id: string; year: number; month: number; status: string }[];
+      if (!finalised.length) {
+        setEaNote(`No payroll run for ${year} has been finalised, so there is nothing to report.`);
+        return;
+      }
+      const { data: lineRows } = await supabase
+        .from("payroll_lines").select("*")
+        .in("run_id", finalised.map(r => r.id));
+      const all = (lineRows ?? []) as unknown as (StoredLine & { employee_id: string })[];
+
+      const forms = [];
+      for (const e of employees) {
+        const mine = all.filter(l => l.employee_id === e.id);
+        if (!mine.length) continue;
+        const er = employers.find(x => x.id === e.employer_id);
+        const form = buildEaForm({
+          year,
+          employer: (er ?? { name: "" }) as unknown as EaEmployer,
+          employee: e as unknown as EaEmployee,
+          lines: mine, runs: finalised,
+        });
+        if (form) forms.push(form);
+      }
+      if (!forms.length) {
+        setEaNote(`No employee has a finalised line in ${year}.`);
+        return;
+      }
+      // Alphabetical, because that is how they are handed out.
+      forms.sort((a, b) => a.employee.full_name.localeCompare(b.employee.full_name));
+      openEaForms(forms);
+      const short = forms.filter(f => f.missing.length).length;
+      setEaNote(`${forms.length} form${forms.length === 1 ? "" : "s"} for ${year}`
+        + (short ? ` \u2014 ${short} with a field not on record` : ""));
+    } finally {
+      setEaYear(null);
+    }
+  }
+
+  /** The most recent year with a finalised run, which is the one to issue. */
+  const eaFormYear = runs
+    .filter(r => r.status === "FINALIZED")
+    .map(r => r.year)
+    .sort((a, b) => b - a)[0] ?? new Date().getFullYear() - 1;
+
   const allGood = currentDone && missingList.length === 0;
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-6 space-y-5">
+      {eaNote && (
+        <div className="mb-3 rounded-xl border border-[#dbe6f5] bg-[#f4f8fd] px-4 py-2 text-sm text-stone-600">
+          {eaNote}
+        </div>
+      )}
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-stone-800 flex items-center gap-2"><Wallet size={22} className="text-[#4a6da7]" /> Payroll & People</h1>
@@ -249,6 +322,13 @@ export default function PayrollPage() {
             <GraduationCap size={15} /> PTPTN
           </Link>
           {/* The statutory rates are the government's; the scale is LCM's. */}
+          <button
+            onClick={() => generateEaForms(eaFormYear)}
+            disabled={eaYear !== null}
+            title={`Form EA for every employee, year ended 31 December ${eaFormYear}`}
+            className="flex items-center gap-1.5 border border-stone-200 text-stone-600 px-3 py-2 rounded-xl text-sm font-semibold hover:bg-blue-50/50 hover:border-[#4a6da7]/40 hover:text-[#4a6da7] transition-colors disabled:opacity-40">
+            <FileText size={15} /> Form EA {eaFormYear}
+          </button>
           <Link href="/payroll/scale" className="flex items-center gap-1.5 border border-stone-200 text-stone-600 px-3 py-2 rounded-xl text-sm font-semibold hover:bg-blue-50/50 hover:border-[#4a6da7]/40 hover:text-[#4a6da7] transition-colors">
             <GraduationCap size={15} /> Salary scale
           </Link>
