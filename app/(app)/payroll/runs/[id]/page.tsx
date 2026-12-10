@@ -12,6 +12,8 @@ import { buildRunReview, type RunReviewInput } from "@/lib/payroll/run-review";
 import { calcLine, ageAt, grossForMonth, monthDays, owedForRunMonth, thirteenthMonthItems, type CalcLine, type RateConfig, type ContributionBand } from "@/lib/payroll/calc";
 import { itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
 import { thirteenthMonthFor, type ThirteenthEntitlement } from "@/lib/payroll/thirteenth-month";
+import { bonusPcbForYear } from "@/lib/payroll/bonus-tax";
+import type { PcbBand, PcbReliefs } from "@/lib/payroll/pcb-suggest";
 import { logPayrollAudit } from "@/lib/payroll/audit";
 import { dueFromBalance } from "@/lib/payroll/loan";
 import { ptptnDue, type PtptnDirection, type PtptnDeduction } from "@/lib/payroll/ptptn";
@@ -85,6 +87,15 @@ export default function PayrollRunDetailPage() {
   /** PCB keyed on the yearly sheet for this month, per employee — migration 283. */
   const [keyedPcb, setKeyedPcb] = useState<Record<string, number>>({});
   const [empCustomItems, setEmpCustomItems] = useState<Record<string, CustomPayrollItem[]>>({});
+  /**
+   * The same items, unfiltered and with their period columns.
+   *
+   * empCustomItems above is already narrowed to the month this run pays and
+   * has the period columns stripped, which is right for the line and useless
+   * for a year's tax base. The tax on a bonus needs all twelve months, so it
+   * reads these.
+   */
+  const [rawCustomItems, setRawCustomItems] = useState<PayrollEmployeeCustomItem[]>([]);
   // Corrections landing in this run's month, per employee.
   const [empAdjustments, setEmpAdjustments] = useState<Record<string, PayrollAdjustmentSnapshot[]>>({});
   // Days of unpaid leave for this run's month — see migration 258. Read as
@@ -92,6 +103,10 @@ export default function PayrollRunDetailPage() {
   // sheet does; the two must not disagree about the same month.
   const [unpaidDaysByEmp, setUnpaidDaysByEmp] = useState<Record<string, number>>({});
   const [bands, setBands] = useState<ContributionBand[]>([]);
+  // The MTD tables, for the tax a 13th month carries. Absent means the
+  // box is left empty rather than seeded from a schedule nobody keyed.
+  const [pcbBands, setPcbBands] = useState<PcbBand[]>([]);
+  const [pcbReliefs, setPcbReliefs] = useState<PcbReliefs | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState("");
@@ -127,7 +142,8 @@ export default function PayrollRunDetailPage() {
     if (!runRow) { setLoading(false); return; }
 
     const [{ data: rateRow }, { data: bandRows }, { data: emps }, { data: sals }, { data: lns }, { data: reps },
-           { data: ptptnRows }, { data: ptptnDeds }, { data: persons }] = await Promise.all([
+           { data: ptptnRows }, { data: ptptnDeds }, { data: persons },
+           { data: pcbBandRows }, { data: pcbReliefRow }] = await Promise.all([
       supabase.from("payroll_statutory_rates").select("*").eq("year", runRow.year).maybeSingle(),
       // PERKESO's schedule for the year. calcLine uses it where it covers the
       // wage and falls back to the percentage where it does not.
@@ -151,9 +167,24 @@ export default function PayrollRunDetailPage() {
       // than embedded, so that an empty result is an empty list and not a
       // column of silent nulls that would retire fourteen people early.
       supabase.from("people").select("id,category"),
+      supabase.from("payroll_pcb_bands").select("*").eq("year", runRow.year).order("from_amount"),
+      supabase.from("payroll_pcb_reliefs").select("*").eq("year", runRow.year).maybeSingle(),
     ]);
     setRates((rateRow as RateConfig) ?? undefined);
     setBands((bandRows as ContributionBand[]) ?? []);
+    setPcbBands(((pcbBandRows ?? []) as Record<string, unknown>[]).map(b => ({
+      from: Number(b.from_amount), to: b.to_amount === null ? null : Number(b.to_amount),
+      m: Number(b.m), ratePct: Number(b.rate_pct),
+      bCat13: Number(b.b_cat_1_3), bCat2: Number(b.b_cat_2),
+    })));
+    setPcbReliefs(pcbReliefRow ? {
+      individual: Number((pcbReliefRow as Record<string, unknown>).individual),
+      spouse: Number((pcbReliefRow as Record<string, unknown>).spouse),
+      perChild: Number((pcbReliefRow as Record<string, unknown>).per_child),
+      perChildInCollege: Number((pcbReliefRow as Record<string, unknown>).per_child_college),
+      epfCap: Number((pcbReliefRow as Record<string, unknown>).epf_cap),
+      minimumWithheld: Number((pcbReliefRow as Record<string, unknown>).minimum_withheld),
+    } : null);
     setEmployees((emps as PayrollEmployee[]) ?? []);
     setCategoryByPerson(Object.fromEntries(
       ((persons as { id: string; category: string | null }[]) ?? [])
@@ -207,6 +238,7 @@ export default function PayrollRunDetailPage() {
       });
     }
     setEmpCustomItems(customByEmp);
+    setRawCustomItems((cItems as PayrollEmployeeCustomItem[]) ?? []);
 
     // Adjustments for exactly this period. Unlike custom items these never
     // recur — a correction belongs to the month it was decided for, and one
@@ -261,6 +293,52 @@ export default function PayrollRunDetailPage() {
   useEffect(() => { loadUser(); load(); }, [load]);
 
   /**
+   * What the 13th-month rule needs to know about somebody: the directory
+   * category sets the floor, and the dates set the months served.
+   *
+   * Takes the year rather than closing over `run`, because the PCB seeding
+   * effect below has to call it and effects run even on a render that
+   * returned early -- a const declared after those returns would not exist
+   * yet, and the page would die reaching for it.
+   */
+  const thirteenthDueForYear = useCallback(
+    (e: PayrollEmployee, runYear: number) => thirteenthMonthFor(
+      {
+        payrollCategory: e.person_id ? categoryByPerson[e.person_id] ?? null : null,
+        is_orang_asli: e.is_orang_asli,
+        date_commenced: e.date_commenced,
+        resigned_date: e.resigned_date,
+      },
+      runYear,
+      salaryRows.filter(r => r.employee_id === e.id),
+    ), [categoryByPerson, salaryRows]);
+
+  /**
+   * The tax a bonus carries, by the same function the yearly sheet asks.
+   *
+   * A bonus is additional remuneration: the year worked out without it,
+   * worked out again with it, and the difference withheld here. The sheet
+   * showed that figure and the run seeded nothing, which is the same class
+   * of disagreement the standing monthly figure once caused -- and the run
+   * is the one that withholds.
+   */
+  const bonusPcbSeed = useCallback((e: PayrollEmployee, runYear: number): number => {
+    const due = thirteenthDueForYear(e, runYear);
+    if (!due.entitled) return 0;
+    return bonusPcbForYear({
+      emp: e,
+      payrollCategory: e.person_id ? categoryByPerson[e.person_id] ?? null : null,
+      salaryRows: salaryRows.filter(r => r.employee_id === e.id),
+      year: runYear,
+      bonusGross: Math.round(due.base * due.fraction * 100) / 100,
+      bonusFraction: due.fraction,
+      customItems: rawCustomItems.filter(i => i.employee_id === e.id),
+      rates, bands, pcbBands, pcbReliefs,
+    });
+  }, [thirteenthDueForYear, categoryByPerson, salaryRows, rawCustomItems,
+      rates, bands, pcbBands, pcbReliefs]);
+
+  /**
    * Start each PCB box where the yearly sheet says this month stands.
    *
    * pcbForMonth is the shared rule: a figure keyed for the month wins over
@@ -283,31 +361,21 @@ export default function PayrollRunDetailPage() {
       let changed = false;
       for (const e of employees) {
         if (next[e.id] !== undefined) continue;
-        const seed = pcbForMonth(run.month, null, keyedPcb[e.id], e.fixed_pcb).amount;
+        const seed = pcbForMonth(
+          run.month, null, keyedPcb[e.id], e.fixed_pcb, null,
+          run.month === 13 ? bonusPcbSeed(e, run.year) : null,
+        ).amount;
         if (seed > 0) { next[e.id] = seed; changed = true; }
       }
       return changed ? next : prev;
     });
-  }, [employees, keyedPcb, run]);
+  }, [employees, keyedPcb, run, bonusPcbSeed]);
 
 
   if (loading) return <div className="max-w-5xl mx-auto px-4 py-16 text-center text-stone-400 text-sm">Loading…</div>;
   if (!run) return <div className="max-w-5xl mx-auto px-4 py-16 text-center text-stone-400 text-sm">Run not found.</div>;
 
-  /**
-   * What the 13th-month rule needs to know about somebody: the directory
-   * category sets the floor, and the dates set the months served.
-   */
-  const thirteenthDueFor = (e: PayrollEmployee) => thirteenthMonthFor(
-    {
-      payrollCategory: e.person_id ? categoryByPerson[e.person_id] ?? null : null,
-      is_orang_asli: e.is_orang_asli,
-      date_commenced: e.date_commenced,
-      resigned_date: e.resigned_date,
-    },
-    run.year,
-    salaryRows.filter(r => r.employee_id === e.id),
-  );
+  const thirteenthDueFor = (e: PayrollEmployee) => thirteenthDueForYear(e, run.year);
 
   const is13th = run.month === 13;
   const ageMonth = is13th ? 12 : run.month;

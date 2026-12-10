@@ -13,7 +13,8 @@ import { thirteenthMonthFor } from "@/lib/payroll/thirteenth-month";
 import { postingHistory, lcmService, involvementFrom, inYears, type PostingRow } from "@/lib/church/postings";
 import { itemAppliesToMonth, itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
 import { pcbForMonth } from "@/lib/payroll/pcb";
-import { suggestPcb, bonusPcb, categoryFor, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
+import { suggestPcb, categoryFor, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
+import { bonusPcbForYear } from "@/lib/payroll/bonus-tax";
 import { ptptnForYear, recordedBalance, needsAttention, type PtptnRecord, type PtptnDeduction } from "@/lib/payroll/ptptn";
 import { PcbCell } from "@/components/payroll/pcb-cell";
 import { useToast, Toast } from "@/components/ui/toast";
@@ -1154,28 +1155,13 @@ export default function PayrollEmployeePage() {
    * and the twelve are drawn before it.
    */
   const bonusPcbAmount = ((): number => {
-    if (!emp || !pcbReliefs || pcbBands.length === 0) return 0;
-    if (!thirteenthDue.entitled || monthLines.length === 0) return 0;
-    const bonusGross = round2(thirteenthDue.base * thirteenthDue.fraction);
-    if (bonusGross <= 0) return 0;
-    // The bonus line with no tax on it, only to read the EPF it attracts.
-    const epfOnBonus = calcLine({
-      gross: bonusGross, age: ageAt(emp.dob, year, 12),
-      payrollCategory, isOrangAsli: emp.is_orang_asli,
-      voluntaryEpf: 0, manualPcb: 0, eplDeduction: 0, is13thMonth: true,
-      skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner,
-      epfForeignerElected: emp.epf_foreigner_elected,
-      epfOver60Contributing: emp.epf_over60_contributing,
-      rates, bands,
-    }).epf.ee;
-    return bonusPcb({
-      category: categoryFor(emp.marital_status, emp.spouse_working),
-      childrenUnder18: Number(emp.children_under_18) || 0,
-      childrenInCollege: Number(emp.children_in_college) || 0,
-      annualGross: round2(monthLines.reduce((t, l) => t + l.gross, 0)),
-      annualEpf: round2(monthLines.reduce((t, l) => t + l.epf.ee, 0)),
-      bonusGross, bonusEpf: epfOnBonus,
-    }, pcbBands, pcbReliefs).amount;
+    if (!emp || !thirteenthDue.entitled) return 0;
+    return bonusPcbForYear({
+      emp, payrollCategory, salaryRows: salariesForThirteenth, year,
+      bonusGross: round2(thirteenthDue.base * thirteenthDue.fraction),
+      bonusFraction: thirteenthDue.fraction, customItems,
+      rates, bands, pcbBands, pcbReliefs,
+    });
   })();
 
   /**
