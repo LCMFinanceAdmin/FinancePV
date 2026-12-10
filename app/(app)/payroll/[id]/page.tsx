@@ -9,7 +9,7 @@ import { calcLine, ageAt, incrementEffectiveMonth, incrementAwardYear, grossForM
 import { installmentForMonth, outstandingAfter } from "@/lib/payroll/loan";
 import { groupAdjustments, compressMonths } from "@/lib/payroll/adjustment-range";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
-import { thirteenthMonthFor } from "@/lib/payroll/thirteenth-month";
+import { thirteenthMonthFor, THIRTEENTH_RULES_FROM_YEAR } from "@/lib/payroll/thirteenth-month";
 import { postingHistory, lcmService, involvementFrom, inYears, type PostingRow } from "@/lib/church/postings";
 import { itemAppliesToMonth, itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
 import { pcbForMonth } from "@/lib/payroll/pcb";
@@ -977,8 +977,14 @@ export default function PayrollEmployeePage() {
    * with no revision of its own the twelve lines carried the projection and
    * the bonus did not -- a thirteenth month quietly short by the increment.
    * Handing it the projected December puts the two back in step.
+   *
+   * From 2027 only. This is the correction that actually moves the figure --
+   * the base rule alone changes nothing for anybody whose stored salary held
+   * still all year, which is most people -- so it is held at the same
+   * boundary as the rest. A 2026 sheet shows the bonus 2026 was paid.
    */
   const salariesForThirteenth = (() => {
+    if (year < THIRTEENTH_RULES_FROM_YEAR) return salaries;
     const december = salaryForMonth(12);
     return december && projectedIncrement > 0 ? [...salaries, december] : salaries;
   })();

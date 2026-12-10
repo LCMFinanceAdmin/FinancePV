@@ -38,7 +38,7 @@
 // secondment allowance out, and the `is13thMonth` guard, which is why SOCSO
 // and EIS are not contributed on the bonus.
 
-import { thirteenthMonthBase, MINISTRY_CATEGORIES, type SalaryComponents } from "@/lib/payroll/calc";
+import { thirteenthMonthBase, MINISTRY_CATEGORIES, type SalaryComponents, THIRTEENTH_RULES_FROM_YEAR } from "@/lib/payroll/calc";
 import { inForceOrEarliest } from "@/lib/payroll/salary-in-force";
 
 export type ThirteenthBasis = "ORANG_ASLI" | "MINISTRY" | "STAFF";
@@ -161,9 +161,26 @@ export function thirteenthMonthBaseForYear<
 ): number {
   const months = servedMonths(input, year);
   if (months.length === 0) return 0;
-  const row = inForceOrEarliest(rows, year, months[months.length - 1]);
-  return row ? thirteenthMonthBase(row) : 0;
+
+  if (year >= THIRTEENTH_RULES_FROM_YEAR) {
+    const row = inForceOrEarliest(rows, year, months[months.length - 1]);
+    return row ? thirteenthMonthBase(row) : 0;
+  }
+
+  // The old rule, kept for the years it was paid under. See
+  // THIRTEENTH_RULES_FROM_YEAR.
+  const bases: number[] = [];
+  for (const month of months) {
+    const row = inForceOrEarliest(rows, year, month);
+    if (row) bases.push(thirteenthMonthBase(row));
+  }
+  if (bases.length === 0) return 0;
+  const mean = bases.reduce((t, v) => t + v, 0) / bases.length;
+  return Math.round((mean + Number.EPSILON) * 100) / 100;
 }
+
+/** Defined in calc, which is below this file; re-exported for its readers. */
+export { THIRTEENTH_RULES_FROM_YEAR };
 
 /**
  * The 13th month somebody is entitled to for a year.
