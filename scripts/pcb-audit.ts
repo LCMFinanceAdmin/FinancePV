@@ -21,6 +21,17 @@
 // year and short for the other half. Every month is computed separately and
 // then added up, which is the only way that shows.
 //
+// Standing items count. An item marked in_gross IS wage -- back pay, a salary
+// difference, an arrears payment -- and this script used to leave them out of
+// the year entirely, so anybody carrying one had their liability understated.
+// The live code had the same gap and it cost RM 316 on one bonus before the
+// hand-keyed figure caught it. calcLine is what folds in_gross into the gross
+// before the statutory formulas, so the items go through it and the line's own
+// gross is what gets added up, not the salary figure handed in.
+//
+// An item outside the gross stays outside: a cost-of-living allowance is paid
+// alongside the wage and deliberately carries no EPF, SOCSO or PCB.
+//
 // Erring high, on purpose. Where the record is thin the calculation is left to
 // overstate rather than understate the liability, because the shortfall is the
 // expensive direction: LHDN charges for it, and the employee gets a refund for
@@ -37,6 +48,7 @@ import {
   type ContributionBand, type RateConfig,
 } from "@/lib/payroll/calc";
 import { bandFor, categoryFor, roundPcb, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
+import { itemsForRun, toCalcItem, type ItemPeriod } from "@/lib/payroll/custom-items";
 import type { EmploymentType } from "@/lib/types";
 
 const n = (v: unknown) => Number(v ?? 0) || 0;
@@ -54,6 +66,15 @@ interface Emp {
   is_foreigner: boolean; epf_foreigner_elected: boolean;
   is_pastor: boolean; is_staff: boolean; designation: string | null;
 }
+/** A standing allowance or deduction, as the table keys it. */
+interface Item extends ItemPeriod {
+  employee_id: string;
+  label: string;
+  type: "allowance" | "deduction";
+  amount: string | number;
+  in_gross: boolean;
+  in_thirteenth: boolean;
+}
 interface Sal {
   employee_id: string; effective_from: string;
   base_salary: string; increment_carried: string; increment_current: string;
@@ -62,6 +83,22 @@ interface Sal {
 
 const load = <T,>(dir: string, f: string): T[] =>
   JSON.parse(readFileSync(join(dir, f), "utf8")) as T[];
+
+/**
+ * The same, for a file a dump taken before this existed will not have.
+ *
+ * Returns null for absent rather than an empty list, because the two mean
+ * different things here: no items is a fact about the payroll, and no file is
+ * a hole in the audit that leans every figure low. The caller reports which.
+ */
+const loadOptional = <T,>(dir: string, f: string): T[] | null => {
+  try {
+    return JSON.parse(readFileSync(join(dir, f), "utf8")) as T[];
+  } catch (e) {
+    if ((e as { code?: string }).code === "ENOENT") return null;
+    throw e;
+  }
+};
 
 async function main() {
   const dir = process.argv[2];
@@ -75,6 +112,12 @@ async function main() {
   const pcbBandRows = load<Record<string, unknown>>(dir, "pcb-bands.json");
   const reliefRows = load<Record<string, unknown>>(dir, "pcb-reliefs.json");
   const sheetPcb = load<{ employee_id: string; year: number; month: number; amount: string }>(dir, "sheet-pcb.json");
+  const customItemRows = loadOptional<Item>(dir, "custom-items.json");
+  const customItems = customItemRows ?? [];
+  if (customItemRows === null) {
+    console.warn("!! custom-items.json is not in the dump, so standing items in the"
+      + " gross are not counted. Any figure for somebody carrying one is LOW.");
+  }
 
   // Statutory rates are keyed by year and the latest keyed year stands in for
   // one not yet published -- which is what the app does, so the sheet and this
@@ -124,6 +167,8 @@ async function main() {
     standing: number; annualWithheld: number; gap: number;
     projected: number; projectedFrom: number; category: 1 | 2 | 3;
     verdict: string; thinRecord: boolean;
+    /** How much of annualGross came from standing items, not the salary row. */
+    itemsInGross: number;
   }
   const findings: Finding[] = [];
 
@@ -165,7 +210,9 @@ async function main() {
     const startMonth = emp.date_commenced && emp.date_commenced.slice(0, 4) === String(YEAR)
       ? Number(emp.date_commenced.slice(5, 7)) : 1;
 
-    let annualGross = 0, annualEpf = 0, months = 0;
+    const myItems = customItems.filter(i => i.employee_id === emp.id);
+
+    let annualGross = 0, annualEpf = 0, months = 0, itemsInGross = 0;
     for (let m = startMonth; m <= 12; m++) {
       const gross = grossForMonth(
         salRow, emp.date_commenced, m, false, emp.increment_month_override, null,
@@ -178,10 +225,14 @@ async function main() {
         skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner,
         epfForeignerElected: emp.epf_foreigner_elected,
         epfOver60Contributing: emp.epf_over60_contributing,
+        customItems: itemsForRun(myItems, YEAR, m).map(toCalcItem),
         rates, bands,
       });
-      annualGross = round2(annualGross + gross);
+      // The line's gross, not the salary figure: calcLine has folded the
+      // in_gross items into it, and that is the figure LHDN taxes.
+      annualGross = round2(annualGross + line.gross);
       annualEpf = round2(annualEpf + line.epf.ee);
+      itemsInGross = round2(itemsInGross + (line.gross - gross));
       months++;
     }
 
@@ -223,7 +274,7 @@ async function main() {
     findings.push({
       emp, months, annualGross, annualEpf, chargeable, annualTax, monthlyDue,
       standing, annualWithheld, gap, projected, projectedFrom: incMonth,
-      category, verdict, thinRecord,
+      category, verdict, thinRecord, itemsInGross,
     });
   }
 
@@ -299,6 +350,9 @@ async function main() {
     "Statutory rates are keyed for " + rateYear + " and stand in for " + YEAR + "; the app does the same, so these match the sheet.",
     "PCB bands and reliefs for " + YEAR + ": " + String(rl.note ?? ""),
     "Where the record is thin the calculation leans towards overstating the liability. Every lean is listed, never hidden.",
+    customItemRows === null
+      ? "NOT COUNTED: standing items in the gross -- custom-items.json was missing from the dump, so any figure for somebody carrying one is LOW."
+      : "Standing items marked as part of the gross are counted as wage for the year. Items outside the gross (a cost-of-living allowance) carry no PCB and are not.",
   ]) ws.addRow({ verdict: t }).font = { italic: true };
 
   const outDir = process.env.OUT_DIR
@@ -318,6 +372,15 @@ async function main() {
 
   console.log("\n" + out + "\n");
   console.log("PCB for " + YEAR + " -- " + findings.length + " active employees\n");
+
+  const withItems = findings.filter(f => f.itemsInGross !== 0);
+  if (withItems.length) {
+    console.log("taxed on more than their salary row -- standing items in the gross:");
+    for (const f of withItems)
+      console.log("  " + f.emp.emp_no.padEnd(9) + f.emp.full_name.slice(0, 26).padEnd(27)
+        + "+RM " + rm(f.itemsInGross) + " over the year");
+    console.log("");
+  }
 
   const show = (title: string, rows: Finding[], withGap: boolean) => {
     if (!rows.length) return;
