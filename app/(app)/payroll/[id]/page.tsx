@@ -1411,7 +1411,18 @@ export default function PayrollEmployeePage() {
     const sal = salaryForMonth(m === 13 ? 12 : m) ?? salaryForMonth(m);
     if (!sal) return null;
     const is13 = m === 13;
-    const base = grossBreakdownForMonth(
+    // A bonus averaged over the year needs its parts averaged the same way,
+    // or they do not add up to the figure beside them and the balancing step
+    // below puts the whole difference on the basic — which reads as a cut to
+    // somebody's base salary that never happened. Null in the years the bonus
+    // is simply December's pay, where there is nothing to average.
+    const averaged = is13
+      ? thirteenthMonthPartsForYear(
+          salaries,
+          { date_commenced: emp.date_commenced, resigned_date: emp.resigned_date },
+          year, emp.increment_month_override)
+      : null;
+    const base = averaged ?? grossBreakdownForMonth(
       sal, emp.date_commenced, is13 ? 12 : m, is13, emp.increment_month_override,
       is13 ? null : monthDays(emp.date_commenced, emp.resigned_date, year, m),
       { year, effectiveFrom: sal.effective_from },
