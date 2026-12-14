@@ -9,7 +9,7 @@ import { calcLine, ageAt, incrementEffectiveMonth, incrementAwardYear, grossForM
 import { installmentForMonth, outstandingAfter } from "@/lib/payroll/loan";
 import { groupAdjustments, compressMonths } from "@/lib/payroll/adjustment-range";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
-import { thirteenthMonthFor, THIRTEENTH_RULES_FROM_YEAR } from "@/lib/payroll/thirteenth-month";
+import { thirteenthMonthFor, thirteenthMonthPartsForYear, THIRTEENTH_RULES_FROM_YEAR } from "@/lib/payroll/thirteenth-month";
 import { postingHistory, lcmService, involvementFrom, inYears, type PostingRow } from "@/lib/church/postings";
 import { itemAppliesToMonth, itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
 import { pcbForMonth } from "@/lib/payroll/pcb";

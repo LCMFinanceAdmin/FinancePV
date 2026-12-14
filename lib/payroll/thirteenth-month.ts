@@ -38,7 +38,8 @@
 // secondment allowance out, and the `is13thMonth` guard, which is why SOCSO
 // and EIS are not contributed on the bonus.
 
-import { thirteenthMonthBase, MINISTRY_CATEGORIES, type SalaryComponents, THIRTEENTH_RULES_FROM_YEAR } from "@/lib/payroll/calc";
+import { thirteenthMonthBase, grossBreakdownForMonth, MINISTRY_CATEGORIES,
+  type SalaryComponents, type GrossBreakdown, THIRTEENTH_RULES_FROM_YEAR } from "@/lib/payroll/calc";
 import { inForceOrEarliest } from "@/lib/payroll/salary-in-force";
 
 export type ThirteenthBasis = "ORANG_ASLI" | "MINISTRY" | "STAFF";
@@ -177,6 +178,59 @@ export function thirteenthMonthBaseForYear<
   if (bases.length === 0) return 0;
   const mean = bases.reduce((t, v) => t + v, 0) / bases.length;
   return Math.round((mean + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * The same figure, broken into the parts the yearly sheet has columns for.
+ *
+ * The sheet shows a 13th-month row like any other: a basic, the increments,
+ * the allowances. Where the bonus is averaged those parts have to be averaged
+ * the same way, or they do not add up to the figure beside them -- and the
+ * sheet, having no column to explain itself in, used to put the whole
+ * difference on the basic. A pastor whose increment began in July therefore
+ * read as though his BASE SALARY had been cut by RM55 for the bonus, which is
+ * not a thing that happened and is exactly the question it provoked.
+ *
+ * Averaged properly, his increment column shows RM55 instead -- half a year
+ * of a RM110 award -- and the row says why it is lower without being asked.
+ *
+ * The parts come from the same monthly figure `thirteenthMonthBaseForYear`
+ * averages, so the two cannot drift: both read the row in force each month
+ * with `is13th` set, which is the full gross without the STM allowance.
+ */
+export function thirteenthMonthPartsForYear<
+  T extends SalaryComponents & { effective_from: string },
+>(
+  rows: readonly T[],
+  input: Pick<ThirteenthInput, "date_commenced" | "resigned_date">,
+  year: number,
+  incrementMonthOverride?: number | null,
+): GrossBreakdown | null {
+  const months = servedMonths(input, year);
+  if (months.length === 0) return null;
+  // From the year the bonus became the current month's pay there is nothing
+  // to average: the parts are December's own, and the caller already has them.
+  if (year >= THIRTEENTH_RULES_FROM_YEAR) return null;
+
+  const parts: GrossBreakdown[] = [];
+  for (const month of months) {
+    const row = inForceOrEarliest(rows, year, month);
+    if (!row) continue;
+    parts.push(grossBreakdownForMonth(row, input.date_commenced, 12, true,
+      incrementMonthOverride, null, { year, effectiveFrom: row.effective_from }));
+  }
+  if (parts.length === 0) return null;
+
+  const mean = (of: (p: GrossBreakdown) => number) =>
+    Math.round((parts.reduce((t, p) => t + of(p), 0) / parts.length + Number.EPSILON) * 100) / 100;
+  const out = {
+    basic: mean(p => p.basic), experience: mean(p => p.experience),
+    carried: mean(p => p.carried), current: mean(p => p.current),
+    allowances: mean(p => p.allowances), gross: 0,
+  };
+  out.gross = Math.round((out.basic + out.experience + out.carried
+    + out.current + out.allowances + Number.EPSILON) * 100) / 100;
+  return out;
 }
 
 /** Defined in calc, which is below this file; re-exported for its readers. */

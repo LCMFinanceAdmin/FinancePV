@@ -9,6 +9,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   thirteenthMonthFor, monthsOnPayroll, servedMonths, thirteenthMonthBaseForYear,
+  thirteenthMonthPartsForYear,
   minMonthsFor, MIN_MONTHS_MINISTRY, MIN_MONTHS_STAFF,
   type ThirteenthInput, THIRTEENTH_RULES_FROM_YEAR } from "@/lib/payroll/thirteenth-month";
 
@@ -190,6 +191,34 @@ test("a joiner's part year is counted once, in the fraction", () => {
   assert.equal(thirteenthMonthBaseForYear(FLAT, joined, 2026), 3000);
   const r = due(joined);
   assert.equal(r.base * r.fraction, 1500, "half a month's salary, not a quarter");
+});
+
+test("the parts are averaged the same way the figure is", () => {
+  // The pastor this was raised for: an increment that began in July, so the
+  // bonus is six months at one rate and six at another. The sheet had no
+  // column to explain itself in and put the whole difference on the basic,
+  // which read as a cut to his base salary that never happened.
+  const rows = [
+    { effective_from: "2011-07-01", base_salary: 1950, increment_carried: 1270,
+      increment_current: 0, experience_bonus: 180, family_allowance: 300, stm_allowance: 0 },
+    { effective_from: "2026-07-01", base_salary: 1950, increment_carried: 1270,
+      increment_current: 110, experience_bonus: 180, family_allowance: 300, stm_allowance: 0 },
+  ];
+  const who = { date_commenced: "2011-07-01", resigned_date: null };
+  const parts = thirteenthMonthPartsForYear(rows, who, 2026, 7)!;
+
+  assert.equal(parts.basic, 1950, "the base salary did not move, and must not appear to");
+  assert.equal(parts.current, 55, "half a year of a RM110 award, which is the real reason");
+  assert.equal(parts.carried, 1270);
+  assert.equal(parts.gross, 3755);
+  assert.equal(parts.gross, thirteenthMonthBaseForYear(rows, who, 2026),
+    "and the parts add up to the figure beside them");
+});
+
+test("there is nothing to average once the bonus is December's pay", () => {
+  const rows = [row("2015-01-01", 3000)];
+  assert.equal(thirteenthMonthPartsForYear(rows, staff(), 2027), null,
+    "the caller already has December's own parts");
 });
 
 test("no salary on record is a base of nought, not a crash", () => {
