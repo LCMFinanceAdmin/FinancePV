@@ -104,7 +104,15 @@ export function inForceOrEarliest<T extends EffectiveDated>(
   let earliest: T | null = null;
   for (const row of rows) {
     if (!row.effective_from) continue;
-    if (!earliest || row.effective_from < earliest.effective_from) earliest = row;
+    if (!earliest || row.effective_from < earliest.effective_from) { earliest = row; continue; }
+    // Two rows dated the same day: the one recorded later is the correction.
+    // inForceFor reads them that way and this did not, so the row standing in
+    // for the months before the record starts could be one that had already
+    // been superseded -- and which one it was came down to the order the
+    // query happened to return, which nothing fixes. One salary read two ways
+    // in the same year, on the same page, from the same rows.
+    if (row.effective_from === earliest.effective_from
+        && (row.created_at ?? "") > (earliest.created_at ?? "")) earliest = row;
   }
   return earliest;
 }
