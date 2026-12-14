@@ -48,6 +48,7 @@ import {
   type RateConfig, type ContributionBand, type CalcAdjustment, type CalcInput,
 } from "../lib/payroll/calc.ts";
 import { inForceOrEarliest } from "../lib/payroll/salary-in-force.ts";
+import { thirteenthMonthFor } from "../lib/payroll/thirteenth-month.ts";
 import type { AdjustmentCategory } from "../lib/types.ts";
 
 /** The figures a correction can move that the rule also has an opinion on. */
@@ -162,9 +163,30 @@ function audit(p: Payload, onlyYear: number | null): Finding[] {
       increment_current: n(sal.increment_current), experience_bonus: n(sal.experience_bonus),
       family_allowance: n(sal.family_allowance), stm_allowance: n(sal.stm_allowance),
     };
-    const gross = grossForMonth(components, emp.date_commenced, is13 ? 12 : month, is13,
-      emp.increment_month_override,
-      is13 ? null : monthDays(emp.date_commenced, emp.resigned_date, year, month));
+    // Month 13 is not December. The bonus is its own figure — a base worked
+    // out across the year and a fraction for part service — and asking
+    // grossForMonth for it returns December's salary row instead, which is
+    // the same number only for somebody whose pay never moved. Reading it
+    // that way reported two corrections as diverging when the sheet they sit
+    // on was right: the audit was wrong about the month, not the sheet.
+    const allRows = salariesOf.get(employeeId) ?? [];
+    const due = thirteenthMonthFor(
+      {
+        payrollCategory: emp.payroll_category, is_orang_asli: emp.is_orang_asli,
+        date_commenced: emp.date_commenced, resigned_date: emp.resigned_date,
+      },
+      year,
+      allRows.map(r => ({
+        effective_from: r.effective_from, base_salary: n(r.base_salary),
+        increment_carried: n(r.increment_carried), increment_current: n(r.increment_current),
+        experience_bonus: n(r.experience_bonus), family_allowance: n(r.family_allowance),
+        stm_allowance: n(r.stm_allowance),
+      })));
+    const gross = is13
+      ? round2(due.base * due.fraction)
+      : grossForMonth(components, emp.date_commenced, month, false,
+          emp.increment_month_override,
+          monthDays(emp.date_commenced, emp.resigned_date, year, month));
 
     const base = {
       gross, age: ageAt(emp.dob, year, is13 ? 12 : month), month: is13 ? undefined : month,
