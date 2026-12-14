@@ -11,7 +11,7 @@ import {
   thirteenthMonthFor, monthsOnPayroll, servedMonths, thirteenthMonthBaseForYear,
   thirteenthMonthPartsForYear,
   minMonthsFor, MIN_MONTHS_MINISTRY, MIN_MONTHS_STAFF,
-  type ThirteenthInput, THIRTEENTH_RULES_FROM_YEAR } from "@/lib/payroll/thirteenth-month";
+  type ThirteenthInput, THIRTEENTH_BASE_FROM_YEAR } from "@/lib/payroll/thirteenth-month";
 
 /** The sens rounding every figure here goes through. */
 const round2 = (x: number) => Math.round((x + Number.EPSILON) * 100) / 100;
@@ -147,24 +147,24 @@ test("a salary that moved is paid at the rate of the last month served", () => {
   assert.equal(base, 3280, "December's rate, not a blend of the year");
 });
 
-test("2026 and earlier still average, because that is what they paid", () => {
-  // The rule changed for 2027. It does not reach back: December 2026's
-  // payroll was being finalised when the averaging was found, and a sheet
-  // for a past year has to go on showing what that year was paid. See
-  // THIRTEENTH_RULES_FROM_YEAR.
-  const rows = [row("2026-08-01", 1980), row("2026-11-01", 3280)];
+test("2025 and earlier still average, which is the rule they were under", () => {
+  // The last-month rule starts in 2026. Before it, a bonus was averaged over
+  // the months served, and a sheet for one of those years still shows that.
+  // See THIRTEENTH_BASE_FROM_YEAR.
+  const rows = [row("2025-08-01", 1980), row("2025-11-01", 3280)];
   const who = pastor({ date_commenced: "2023-01-01" });
   // Ten months at 1,980 and two at 3,280.
-  assert.equal(thirteenthMonthBaseForYear(rows, who, 2026),
+  assert.equal(thirteenthMonthBaseForYear(rows, who, 2025),
                round2((10 * 1980 + 2 * 3280) / 12));
 });
 
 test("the boundary is a year, not a date somebody has to remember", () => {
-  const rows = [row("2026-08-01", 1980), row("2026-11-01", 3280)];
   const who = pastor({ date_commenced: "2023-01-01" });
-  const averaged = thirteenthMonthBaseForYear(rows, who, THIRTEENTH_RULES_FROM_YEAR - 1);
+  const before = THIRTEENTH_BASE_FROM_YEAR - 1;
+  const pair = (y: number) => [row(y + "-08-01", 1980), row(y + "-11-01", 3280)];
+  const averaged = thirteenthMonthBaseForYear(pair(before), who, before);
   const lastMonth = thirteenthMonthBaseForYear(
-    [row("2027-08-01", 1980), row("2027-11-01", 3280)], who, THIRTEENTH_RULES_FROM_YEAR);
+    pair(THIRTEENTH_BASE_FROM_YEAR), who, THIRTEENTH_BASE_FROM_YEAR);
   assert.ok(averaged < lastMonth, "the old rule pays less where a salary rose late");
 });
 
@@ -201,17 +201,19 @@ test("the parts are averaged the same way the figure is", () => {
   const rows = [
     { effective_from: "2011-07-01", base_salary: 1950, increment_carried: 1270,
       increment_current: 0, experience_bonus: 180, family_allowance: 300, stm_allowance: 0 },
-    { effective_from: "2026-07-01", base_salary: 1950, increment_carried: 1270,
+    { effective_from: "2025-07-01", base_salary: 1950, increment_carried: 1270,
       increment_current: 110, experience_bonus: 180, family_allowance: 300, stm_allowance: 0 },
   ];
   const who = { date_commenced: "2011-07-01", resigned_date: null };
-  const parts = thirteenthMonthPartsForYear(rows, who, 2026, 7)!;
+  // Dated 2025: averaging governed 2026 when this was written and now stops
+  // at 2025. The fault and the arithmetic are unchanged.
+  const parts = thirteenthMonthPartsForYear(rows, who, 2025, 7)!;
 
   assert.equal(parts.basic, 1950, "the base salary did not move, and must not appear to");
   assert.equal(parts.current, 55, "half a year of a RM110 award, which is the real reason");
   assert.equal(parts.carried, 1270);
   assert.equal(parts.gross, 3755);
-  assert.equal(parts.gross, thirteenthMonthBaseForYear(rows, who, 2026),
+  assert.equal(parts.gross, thirteenthMonthBaseForYear(rows, who, 2025),
     "and the parts add up to the figure beside them");
 });
 

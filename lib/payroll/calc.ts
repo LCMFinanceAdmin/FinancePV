@@ -615,7 +615,34 @@ export interface SalaryComponents {
  * It lives here because calc is the bottom of this stack -- thirteenth-month
  * reads calc, so the constant cannot live there without a cycle.
  */
-export const THIRTEENTH_RULES_FROM_YEAR = 2027;
+/**
+ * The first year a thirteenth month is paid at the rate of the last month
+ * served, rather than averaged over the months served.
+ *
+ * 2026, by the church's decision on 14 December 2026. It was held at 2027
+ * for four days, on the reasoning that December's payroll was in flight and
+ * a figure moving under a run in progress is a surprise rather than a
+ * correction. Finance then read the 2026 sheet and said the averaged figures
+ * were wrong -- a bonus is a thirteenth payment of the salary somebody is
+ * ON. No run has ever been finalised, for any year, so there was no payment
+ * to protect: the thing the gate was guarding never existed.
+ *
+ * Averaging stands for 2025 and earlier, which is what those years' sheets
+ * would have shown.
+ */
+export const THIRTEENTH_BASE_FROM_YEAR = 2026;
+
+/**
+ * The first year the tax a bonus carries is computed rather than keyed.
+ *
+ * Still 2027, and deliberately not moved with the rule above. The two were
+ * one constant until the base rule came forward; they are separate because
+ * Finance decided them separately. Paying somebody the right bonus is a
+ * correction they asked for. Withholding RM 9,827.50 of newly computed tax
+ * from twenty-seven people, in a December already being closed, is not --
+ * so 2026 withholds what was keyed against the month and nothing else.
+ */
+export const BONUS_PCB_FROM_YEAR = 2027;
 
 // Full gross = base + carried increment + current increment + experience + family + STM.
 export function fullGross(s: SalaryComponents): number {
@@ -955,7 +982,7 @@ export function grossComponentsForMonth(
       const plural = m === 1 ? "" : "s";
       // No period means no year to test, which only a caller that skipped it
       // can produce; the current rule is the safer thing to name.
-      const averagedRule = period != null && period.year < THIRTEENTH_RULES_FROM_YEAR;
+      const averagedRule = period != null && period.year < THIRTEENTH_BASE_FROM_YEAR;
       out.push({
         label: averagedRule
           ? `Averaged over the ${m} month${plural} served`

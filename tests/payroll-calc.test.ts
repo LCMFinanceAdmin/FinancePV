@@ -1400,20 +1400,20 @@ test("a salary that moved during the year is paid at the last month's rate", asy
     "the earnings add up to what is paid");
 });
 
-test("a 2026 payslip still says the figure was averaged", async () => {
+test("a payslip from the averaging years says the figure was averaged", async () => {
   // Both rules are live, so the line names the one it is under. Somebody
-  // reading a 2026 payslip beside a 2027 one should not have to guess why
+  // reading a 2025 payslip beside a 2026 one should not have to guess why
   // the same words would have meant two different sums.
   const { grossComponentsForMonth } = await import("@/lib/payroll/calc");
   const { thirteenthMonthFor } = await import("@/lib/payroll/thirteenth-month");
   const rows = [
-    { ...WITH_STM, base_salary: 1980, effective_from: "2026-01-01" },
-    { ...WITH_STM, effective_from: "2026-11-01" },
+    { ...WITH_STM, base_salary: 1980, effective_from: "2025-01-01" },
+    { ...WITH_STM, effective_from: "2025-11-01" },
   ];
   const whole = { ...MAY_JOINER, payrollCategory: "PASTOR", date_commenced: "2020-01-01" };
-  const due = thirteenthMonthFor(whole, 2026, rows);
+  const due = thirteenthMonthFor(whole, 2025, rows);
   const parts = grossComponentsForMonth(WITH_STM, whole.date_commenced, 13, true,
-    null, null, { year: 2026, effectiveFrom: "2026-11-01" }, due);
+    null, null, { year: 2025, effectiveFrom: "2025-11-01" }, due);
   const line = parts.find(p => /^Averaged over/.test(p.label));
   assert.ok(line, "a 2026 bonus that was averaged says so");
   assert.equal(round2(parts.reduce((t, p) => t + p.amount, 0)), due.base,
