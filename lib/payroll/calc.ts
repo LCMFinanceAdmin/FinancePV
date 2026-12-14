@@ -211,6 +211,16 @@ export interface CalcInput {
    * contribution stopped ten years early.
    */
   payrollCategory: string | null;
+  /**
+   * Engaged on a retired pastor's contract — migration 304.
+   *
+   * Read as "this person has retired", whatever their birthday says, so the
+   * nominal rates apply and the standing election to keep contributing still
+   * overrides it. Distinct from the employment type, which says only that
+   * the engagement is a contract: a pastor still serving can be on one too,
+   * and the old rule's mistake was treating the two as the same thing.
+   */
+  epfRetireeContract?: boolean;
   isOrangAsli: boolean;
   voluntaryEpf: number;        // fixed RM, added to employee EPF
   manualPcb: number;           // keyed by Finance
@@ -418,7 +428,7 @@ export function epfRetirementAge(
 export function resolveEpfRates(
   input: {
     gross: number; age: number; isOrangAsli: boolean;
-    payrollCategory: string | null;
+    payrollCategory: string | null; epfRetireeContract?: boolean;
     epfOver60Contributing?: boolean; isForeigner?: boolean; epfForeignerElected?: boolean;
   },
   rates: RateConfig = DEFAULT_RATES,
@@ -481,9 +491,13 @@ export function resolveEpfRates(
   // EPF at the full rate while paying no SOCSO and no EIS. That is the
   // intended answer, not a disagreement between two rules.
   const retirementAge = epfRetirementAge(input.payrollCategory, rates);
-  // The election can only ever turn a contribution ON. Below the retirement
-  // age there is nothing to elect: the rate is the rate.
-  const stillContributing = input.age < retirementAge || input.epfOver60Contributing === true;
+  // Retirement is a fact about the engagement, not only about the birthday.
+  // LCM re-engages pastors who have retired, on a retired pastor's terms, and
+  // the nominal rates are the point of that arrangement.
+  const retired = input.epfRetireeContract === true || input.age >= retirementAge;
+  // The election can only ever turn a contribution ON. Before retirement
+  // there is nothing to elect: the rate is the rate.
+  const stillContributing = !retired || input.epfOver60Contributing === true;
   if (stillContributing) {
     return {
       ee: rates.epf_ee_under60,

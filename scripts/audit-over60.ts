@@ -185,6 +185,7 @@ function audit(p: Payload): Finding[] {
       voluntaryEpf: n(emp.epf_voluntary_ee_amount),
       skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected,
       epfOver60Contributing: emp.epf_over60_contributing ?? false,
+      epfRetireeContract: emp.epf_retiree_contract ?? false,
       manualPcb: 0, eplDeduction: 0, is13thMonth: is13th,
     };
     const asAdjusted: CalcAdjustment[] = adjs.map(a => ({

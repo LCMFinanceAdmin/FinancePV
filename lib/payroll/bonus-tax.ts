@@ -55,6 +55,7 @@ export interface BonusTaxEmployee {
   is_foreigner?: boolean | null;
   epf_foreigner_elected?: boolean | null;
   epf_over60_contributing?: boolean | null;
+  epf_retiree_contract?: boolean | null;
   marital_status?: string | null;
   spouse_working?: boolean | null;
   children_under_18?: number | null;
@@ -113,6 +114,7 @@ export function yearOfOrdinaryPay(
       skbbkOptedOut: !!emp.skbbk_opted_out, isForeigner: !!emp.is_foreigner,
       epfForeignerElected: !!emp.epf_foreigner_elected,
       epfOver60Contributing: !!emp.epf_over60_contributing,
+      epfRetireeContract: !!emp.epf_retiree_contract,
       customItems: itemsForRun(customItems ?? [], year, m).map(toCalcItem),
       rates, bands,
     });
@@ -153,6 +155,7 @@ export function bonusPcbForYear(args: BonusTaxArgs): number {
     skbbkOptedOut: !!emp.skbbk_opted_out, isForeigner: !!emp.is_foreigner,
     epfForeignerElected: !!emp.epf_foreigner_elected,
     epfOver60Contributing: !!emp.epf_over60_contributing,
+    epfRetireeContract: !!emp.epf_retiree_contract,
     customItems: thirteenthMonthItems(
       itemsForRun(customItems ?? [], args.year, 13).map(toCalcItem),
       args.bonusFraction ?? 1),

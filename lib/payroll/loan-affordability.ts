@@ -67,6 +67,7 @@ export function affordabilityOf(
     isForeigner: employee.is_foreigner,
     epfForeignerElected: employee.epf_foreigner_elected,
     epfOver60Contributing: employee.epf_over60_contributing,
+    epfRetireeContract: employee.epf_retiree_contract,
     manualPcb: Number(employee.fixed_pcb) || 0,
     // Nought, deliberately: this asks what is there BEFORE the loans, so the
     // instalments can be set against it.

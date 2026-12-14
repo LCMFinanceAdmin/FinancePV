@@ -629,6 +629,14 @@ export interface PayrollEmployee {
   epf_foreigner_elected?: boolean;
   /** Aged 60+ and still making their own EPF contribution. Ignored below 60 and from 75. */
   epf_over60_contributing: boolean;
+  /**
+   * Engaged on a retired pastor's contract — migration 304.
+   *
+   * The nominal EPF rates whatever their age: nil from the employee, 4% + 3%
+   * from the church. Distinct from `employment_type`, which says only that
+   * the engagement is a contract — a pastor still serving can be on one too.
+   */
+  epf_retiree_contract: boolean;
   epf_no: string;
   tin: string;
   revised_note: string;

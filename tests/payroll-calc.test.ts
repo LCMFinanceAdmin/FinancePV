@@ -132,6 +132,49 @@ test("SOCSO and EIS do not follow the pastors' retirement age", () => {
   assert.equal(out.eis.er, 0);
 });
 
+// \u2500\u2500 A retiree's contract \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+//
+// LCM re-engages pastors who have retired, on a retired pastor's terms: the
+// church pays the nominal rates and they contribute nothing. Retirement is a
+// fact about the engagement, and the birthday does not have to agree.
+
+test("a pastor on a retiree's contract pays nothing, whatever their age", () => {
+  // Sixty-nine, so a year inside the pastors' retirement age and on the full
+  // rates by default. The contract says otherwise.
+  const retired = line({ gross: 2600, age: 69, payrollCategory: "PASTOR",
+                         epfRetireeContract: true });
+  assert.equal(retired.epf.ee, 0);
+  assert.equal(retired.epf.er, 182, "the nominal 4% + 3%");
+
+  const serving = line({ gross: 2600, age: 69, payrollCategory: "PASTOR" });
+  assert.deepEqual([serving.epf.ee, serving.epf.er], [286, 416],
+    "and a pastor still serving at the same age is on the full rates");
+});
+
+test("the flag is not the employment type, which is what the old rule confused", () => {
+  // Every contract used to land on the nominal rates, which was right for a
+  // re-engaged retiree and wrong for everybody else on one. CalcInput no
+  // longer carries an employment type at all; this is the fact it was being
+  // read as a proxy for, said directly and set one person at a time.
+  const byDefault = line({ gross: 2600, age: 45, payrollCategory: "PASTOR" });
+  assert.equal(byDefault.epf.ee, 286, "nothing is nominal unless the flag says so");
+  const flagged = line({ gross: 2600, age: 45, payrollCategory: "PASTOR",
+                         epfRetireeContract: true });
+  assert.equal(flagged.epf.ee, 0, "and the flag does not consult the birthday");
+});
+
+test("an election to keep contributing still overrides a retiree's contract", () => {
+  const out = line({ gross: 2600, age: 69, payrollCategory: "PASTOR",
+                     epfRetireeContract: true, epfOver60Contributing: true });
+  assert.deepEqual([out.epf.ee, out.epf.er], [286, 416]);
+});
+
+test("a retiree's contract does not reopen EPF after 75", () => {
+  const out = line({ gross: 2600, age: 76, payrollCategory: "PASTOR",
+                     epfRetireeContract: true });
+  assert.deepEqual([out.epf.ee, out.epf.er], [0, 0], "the scheme is closed to both sides");
+});
+
 test("past the retirement age the election still decides the employee half", () => {
   const staff = line({ gross: 3200, age: 65, epfOver60Contributing: true });
   assert.deepEqual([staff.epf.ee, staff.epf.er], [352, 512],

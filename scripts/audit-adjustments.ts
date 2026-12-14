@@ -195,6 +195,7 @@ function audit(p: Payload, onlyYear: number | null): Finding[] {
       skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner ?? false,
       epfForeignerElected: emp.epf_foreigner_elected ?? false,
       epfOver60Contributing: emp.epf_over60_contributing ?? false,
+      epfRetireeContract: emp.epf_retiree_contract ?? false,
       manualPcb: 0, eplDeduction: 0, is13thMonth: is13, rates, bands,
     } as unknown as CalcInput;
 

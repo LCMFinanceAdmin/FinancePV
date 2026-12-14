@@ -225,6 +225,7 @@ async function main() {
         skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner,
         epfForeignerElected: emp.epf_foreigner_elected,
         epfOver60Contributing: emp.epf_over60_contributing,
+        epfRetireeContract: emp.epf_retiree_contract,
         customItems: itemsForRun(myItems, YEAR, m).map(toCalcItem),
         rates, bands,
       });

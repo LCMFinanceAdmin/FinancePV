@@ -196,6 +196,8 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
   const [inSkbbk, setInSkbbk] = useState(!(existing?.skbbk_opted_out ?? false));
   // Below 60 this is not a choice, so the box only appears once it is one.
   const [epfOver60, setEpfOver60] = useState(existing?.epf_over60_contributing ?? false);
+  // Retirement as a fact about the engagement rather than about the birthday.
+  const [epfRetiree, setEpfRetiree] = useState(existing?.epf_retiree_contract ?? false);
   const [dateCommenced, setDateCommenced] = useState(existing?.date_commenced ?? "");
   // The date on the confirmation letter. Dated ahead is the point of it: a
   // confirmation keyed the day it happens is one that was remembered, and the
@@ -562,6 +564,7 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
         epf_foreigner_elected: isForeigner && epfElected,
         skbbk_opted_out: !inSkbbk,
         epf_over60_contributing: epfOver60,
+        epf_retiree_contract: epfRetiree,
         date_commenced: dateCommenced || null,
         confirmed_on: confirmedOn || null,
         increment_month_override: incrementOverride ? parseInt(incrementOverride) : null,
@@ -1153,6 +1156,10 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
               <label className="flex items-center gap-1.5 text-sm text-stone-700"
                 title="At 60 the employee's own EPF contribution becomes optional. Ticked, both sides carry on at the ordinary rate; unticked, only the employer pays. EPF closes to both sides at 75.">
                 <input type="checkbox" checked={epfOver60} onChange={e => setEpfOver60(e.target.checked)} /> Still contributing to EPF at 60+
+              </label>
+              <label className="flex items-center gap-1.5 text-sm text-stone-700"
+                title="A pastor who has retired and been re-engaged on a retired pastor's terms: the church pays the nominal 4% + 3% and they contribute nothing, whatever their age. Not the same as being on a contract — a pastor still serving can be on one too. Ticking the box above overrides this, for somebody who has chosen to keep contributing.">
+                <input type="checkbox" checked={epfRetiree} onChange={e => setEpfRetiree(e.target.checked)} /> On a retired pastor&rsquo;s contract
               </label>
               {isForeigner && (
                 <label className="flex items-center gap-1.5 text-sm text-stone-700"
