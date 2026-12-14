@@ -34,6 +34,11 @@
 -- lower January was -- because this repository is public and a salary keyed
 -- into a migration would stay in its history.
 --
+-- Applied 14 December 2026. Numbered 299 when it was run and renumbered to
+-- 302 on merge, another session having taken 299 to 301 the same week; the
+-- statements are unchanged and are guarded, so the number is a filename and
+-- nothing more.
+--
 -- Re-runnable: each insert is guarded on its own effective date.
 
 -- 1. The salary from May, which is the imported row under its real date ──
