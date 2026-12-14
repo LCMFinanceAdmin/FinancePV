@@ -22,8 +22,10 @@ import { useState, useEffect } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
-import { Wallet, Download, Loader2, TrendingUp, Landmark, HandCoins, Info, ReceiptText, FileSpreadsheet } from "lucide-react";
+import { Wallet, Download, Loader2, TrendingUp, Landmark, HandCoins, Info, ReceiptText, FileSpreadsheet, FileText } from "lucide-react";
 import { buildYearSheet, yearsWithStatement } from "@/lib/payroll/sheet-from-lines";
+import { buildEaForm, eaYears, type EaEmployer } from "@/lib/payroll/ea-form";
+import { openEaForms } from "@/components/payroll/ea-form-html";
 import { salaryProgression, progressionSummary } from "@/lib/payroll/salary-progression";
 import { SalaryHistory } from "@/components/payroll/salary-history";
 import { thirteenthMonthFor } from "@/lib/payroll/thirteenth-month";
@@ -81,6 +83,8 @@ function MySalaryInner() {
   const [downloading, setDownloading] = useState<string | null>(null);
   const [buildingYear, setBuildingYear] = useState<number | null>(null);
   const [entitlements, setEntitlements] = useState<Entitlement[]>([]);
+  /** Letterhead for Form EA: the tax reference, address and telephone. */
+  const [employer, setEmployer] = useState<EaEmployer | null>(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -123,6 +127,15 @@ function MySalaryInner() {
 
       const { data: ents } = await supabase.rpc("my_claim_entitlements");
       setEntitlements((ents ?? []) as Entitlement[]);
+
+      if (me?.employer_id) {
+        const { data: er } = await supabase
+          .from("payroll_employers")
+          .select("name,employer_tax_ref,address,phone,lhdn_branch,ea_officer_name,ea_officer_role")
+          .eq("id", me.employer_id)
+          .maybeSingle();
+        if (er) setEmployer(er as EaEmployer);
+      }
 
       const runIds = [...new Set((ln ?? []).map(l => l.run_id))];
       if (runIds.length) {
@@ -239,6 +252,21 @@ function MySalaryInner() {
     }
   }
 
+  /**
+   * Form EA for one year.
+   *
+   * Built from the finalised run lines, the same rows the yearly statement
+   * reads, so the form an employee files from and the statement they hold
+   * cannot disagree about a year. Opens in a window with the print dialog
+   * set up to save it as a PDF, the way the leave form already does.
+   */
+  function openEa(year: number) {
+    if (!emp || !employer) return;
+    const form = buildEaForm({ year, employer, employee: emp, lines, runs });
+    if (!form) return;
+    openEaForms([form]);
+  }
+
   if (loading) {
     return <div className="cloudlight-page"><p className="py-16 text-center text-sm text-stone-400">Loading…</p></div>;
   }
@@ -282,6 +310,8 @@ function MySalaryInner() {
   const finalized = runs.filter(r => r.status === "FINALIZED");
   // A year is on offer when a finalised run in it paid this person.
   const statementYears = yearsWithStatement(runs, lines);
+  // A Form EA is offered for the same years, for the same reason.
+  const eaList = eaYears(runs, lines);
 
   return (
     <div className="cloudlight-page max-w-5xl">
@@ -425,6 +455,44 @@ function MySalaryInner() {
                 </div>
               );
             })}
+          </div>
+        )}
+      </Card>
+
+      {/* ── Form EA ─────────────────────────────────────────────────────── */}
+      {/* The statement of remuneration the church must give every employee by
+          28 February, and the document an employee files their return from.
+          Same source as the payslips and the yearly statement above: what was
+          finalised and remitted, never a projection. */}
+      <Card className="mb-4">
+        <CardHeader className="flex items-center gap-2">
+          <FileText size={15} className="text-[#4a6da7]" />
+          <span className="text-sm font-bold text-stone-800">Form EA</span>
+          <span className="text-xs text-stone-400">statement of remuneration</span>
+        </CardHeader>
+        {eaList.length === 0 ? (
+          <CardBody>
+            <p className="text-sm text-stone-500">
+              A Form EA appears here for each year once Finance has finalised that
+              year&apos;s payroll. It is the statement you file your tax return from.
+            </p>
+          </CardBody>
+        ) : (
+          <div className="divide-y divide-[#eef4fc]">
+            {eaList.map(y => (
+              <div key={y} className="flex items-center gap-4 px-5 py-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold text-stone-800">Year ended 31 December {y}</div>
+                  <div className="text-xs text-stone-500">C.P. 8A &middot; for your income tax return</div>
+                </div>
+                <button
+                  onClick={() => openEa(y)}
+                  disabled={!employer}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#4a6da7] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#3d5a8f] disabled:opacity-40">
+                  <FileText size={13} /> Open
+                </button>
+              </div>
+            ))}
           </div>
         )}
       </Card>

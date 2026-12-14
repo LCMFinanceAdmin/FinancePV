@@ -24,11 +24,13 @@
 // pastor who joined in September 2026 has four of each. The year is the window
 // because the bonus belongs to the year, so nothing needs to reach back past it.
 //
-// THE AMOUNT IS ONE MONTH'S PAY AVERAGED OVER THE MONTHS SERVED, times that
-// fraction. It used to be December's salary, which is the same figure for
-// anybody whose pay did not move — and the wrong one for anybody whose did.
-// A pastor reassigned in November at a higher salary would have taken the
-// whole bonus at the new rate on the strength of two months at it. See
+// THE AMOUNT IS ONE MONTH'S PAY AT THE LAST MONTH SERVED, times that
+// fraction — December's salary for anybody still on the payroll. It was
+// averaged over the months served for a time, so that a pastor reassigned in
+// November at a higher salary did not take the whole bonus at the new rate on
+// the strength of two months at it. The church's position, December 2026, is
+// that a thirteenth month is the current month's pay and that short service
+// is dealt with by the floors above and by nothing else. See
 // `thirteenthMonthBaseForYear` below.
 //
 // What that monthly figure is, and what EPF and PCB come off the bonus,
@@ -36,7 +38,7 @@
 // secondment allowance out, and the `is13thMonth` guard, which is why SOCSO
 // and EIS are not contributed on the bonus.
 
-import { thirteenthMonthBase, MINISTRY_CATEGORIES, type SalaryComponents } from "@/lib/payroll/calc";
+import { thirteenthMonthBase, MINISTRY_CATEGORIES, type SalaryComponents, THIRTEENTH_RULES_FROM_YEAR } from "@/lib/payroll/calc";
 import { inForceOrEarliest } from "@/lib/payroll/salary-in-force";
 
 export type ThirteenthBasis = "ORANG_ASLI" | "MINISTRY" | "STAFF";
@@ -132,21 +134,23 @@ export function monthsOnPayroll(
 }
 
 /**
- * One month's pay, averaged over the months actually served in the year.
+ * One month's pay at the rate of the last month served.
  *
- * The figure the bonus is paid on. For almost everybody it is simply their
- * salary: one salary row, the same base every month, and the mean of twelve
- * equal numbers is that number. It differs only where the pay moved during
- * the year, and there it is the point — a bonus is a payment for the year
- * that was worked, so a rise in November earns two months of itself and not
- * twelve.
+ * The figure the bonus is paid on. A thirteenth month is a thirteenth
+ * payment of the salary somebody is on, so it is that salary -- December's,
+ * or the last month on the payroll for somebody who left during the year.
  *
- * Averaged over the months SERVED rather than over twelve, because the
- * part-year fraction is applied separately and averaging over twelve would
- * charge a joiner for their absence twice.
+ * It was averaged over the months served for a time, so that a rise in
+ * November earned two months of itself rather than twelve. The church's
+ * position, December 2026, is that a thirteenth month is simply the current
+ * month's pay, and that short service is dealt with by the floors and the
+ * pro-rating above and by nothing else. That is the rule here.
  *
- * Returns 0 where there is no salary on record for any month served, which
- * is a statement the caller can act on rather than a crash.
+ * The consequence is deliberate and worth stating: somebody whose salary
+ * rose late in the year takes the whole bonus at the new rate.
+ *
+ * Returns 0 where there is no salary on record for the last month served,
+ * which is a statement the caller can act on rather than a crash.
  */
 export function thirteenthMonthBaseForYear<
   T extends SalaryComponents & { effective_from: string },
@@ -155,8 +159,18 @@ export function thirteenthMonthBaseForYear<
   input: Pick<ThirteenthInput, "date_commenced" | "resigned_date">,
   year: number,
 ): number {
+  const months = servedMonths(input, year);
+  if (months.length === 0) return 0;
+
+  if (year >= THIRTEENTH_RULES_FROM_YEAR) {
+    const row = inForceOrEarliest(rows, year, months[months.length - 1]);
+    return row ? thirteenthMonthBase(row) : 0;
+  }
+
+  // The old rule, kept for the years it was paid under. See
+  // THIRTEENTH_RULES_FROM_YEAR.
   const bases: number[] = [];
-  for (const month of servedMonths(input, year)) {
+  for (const month of months) {
     const row = inForceOrEarliest(rows, year, month);
     if (row) bases.push(thirteenthMonthBase(row));
   }
@@ -164,6 +178,9 @@ export function thirteenthMonthBaseForYear<
   const mean = bases.reduce((t, v) => t + v, 0) / bases.length;
   return Math.round((mean + Number.EPSILON) * 100) / 100;
 }
+
+/** Defined in calc, which is below this file; re-exported for its readers. */
+export { THIRTEENTH_RULES_FROM_YEAR };
 
 /**
  * The 13th month somebody is entitled to for a year.

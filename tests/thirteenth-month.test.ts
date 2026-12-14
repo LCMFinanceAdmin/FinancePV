@@ -10,8 +10,10 @@ import assert from "node:assert/strict";
 import {
   thirteenthMonthFor, monthsOnPayroll, servedMonths, thirteenthMonthBaseForYear,
   minMonthsFor, MIN_MONTHS_MINISTRY, MIN_MONTHS_STAFF,
-  type ThirteenthInput,
-} from "@/lib/payroll/thirteenth-month";
+  type ThirteenthInput, THIRTEENTH_RULES_FROM_YEAR } from "@/lib/payroll/thirteenth-month";
+
+/** The sens rounding every figure here goes through. */
+const round2 = (x: number) => Math.round((x + Number.EPSILON) * 100) / 100;
 
 /** One salary row, flat, from a date. */
 const row = (effective_from: string, base_salary: number) => ({
@@ -132,14 +134,45 @@ test("one salary all year is its own average", () => {
   assert.equal(due(staff()).base, 3000);
 });
 
-test("a salary that moved is averaged over the months served", () => {
-  // The case this was written for: ten months at one salary and two at a
-  // higher one after a reassignment in November. Paying the bonus at
-  // December's rate would award twelve months of a rise earned in two.
+test("a salary that moved is paid at the rate of the last month served", () => {
+  // Ten months at one salary and two at a higher one after a reassignment
+  // in November. From 2027 the bonus is a thirteenth payment of the salary
+  // somebody is on, so it is November's -- the whole rise on the strength of
+  // two months at it. That consequence is deliberate; the church's position
+  // in December 2026 is that short service is dealt with by the floors and
+  // the pro-rating and by nothing else.
+  const rows = [row("2027-08-01", 1980), row("2027-11-01", 3280)];
+  const base = thirteenthMonthBaseForYear(rows, pastor({ date_commenced: "2023-01-01" }), 2027);
+  assert.equal(base, 3280, "December's rate, not a blend of the year");
+});
+
+test("2026 and earlier still average, because that is what they paid", () => {
+  // The rule changed for 2027. It does not reach back: December 2026's
+  // payroll was being finalised when the averaging was found, and a sheet
+  // for a past year has to go on showing what that year was paid. See
+  // THIRTEENTH_RULES_FROM_YEAR.
   const rows = [row("2026-08-01", 1980), row("2026-11-01", 3280)];
-  const base = thirteenthMonthBaseForYear(rows, pastor({ date_commenced: "2023-01-01" }), 2026);
-  assert.equal(base, 2196.67, "(10 x 1,980 + 2 x 3,280) / 12");
-  assert.ok(base < 3280, "and well under December's figure");
+  const who = pastor({ date_commenced: "2023-01-01" });
+  // Ten months at 1,980 and two at 3,280.
+  assert.equal(thirteenthMonthBaseForYear(rows, who, 2026),
+               round2((10 * 1980 + 2 * 3280) / 12));
+});
+
+test("the boundary is a year, not a date somebody has to remember", () => {
+  const rows = [row("2026-08-01", 1980), row("2026-11-01", 3280)];
+  const who = pastor({ date_commenced: "2023-01-01" });
+  const averaged = thirteenthMonthBaseForYear(rows, who, THIRTEENTH_RULES_FROM_YEAR - 1);
+  const lastMonth = thirteenthMonthBaseForYear(
+    [row("2027-08-01", 1980), row("2027-11-01", 3280)], who, THIRTEENTH_RULES_FROM_YEAR);
+  assert.ok(averaged < lastMonth, "the old rule pays less where a salary rose late");
+});
+
+test("somebody who left takes the rate of their last month, not December's", () => {
+  // The last month SERVED, which for a leaver is not the last month of the
+  // year. A rise dated after they had gone is not theirs.
+  const rows = [row("2026-01-01", 1980), row("2026-11-01", 3280)];
+  const left = pastor({ date_commenced: "2023-01-01", resigned_date: "2026-09-30" });
+  assert.equal(thirteenthMonthBaseForYear(rows, left, 2026), 1980);
 });
 
 test("the earliest row reaches back over the months before it", () => {
@@ -150,9 +183,9 @@ test("the earliest row reaches back over the months before it", () => {
   assert.equal(thirteenthMonthBaseForYear(rows, staff(), 2026), 1980);
 });
 
-test("averaged over the months served, not over twelve", () => {
-  // A joiner's part-year is counted once, in the fraction. Averaging over
-  // twelve as well would charge them for their absence twice.
+test("a joiner's part year is counted once, in the fraction", () => {
+  // The base is a whole month at their rate; the part year is the fraction.
+  // Shrinking the base as well would charge them for their absence twice.
   const joined = staff({ date_commenced: "2026-07-01" });
   assert.equal(thirteenthMonthBaseForYear(FLAT, joined, 2026), 3000);
   const r = due(joined);

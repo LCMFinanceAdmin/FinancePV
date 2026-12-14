@@ -578,6 +578,31 @@ export interface SalaryComponents {
   increment_current: number;
 }
 
+/**
+ * The first year the corrected thirteenth-month rules apply.
+ *
+ * Two things changed together in December 2026: a thirteenth month became a
+ * thirteenth payment of the salary somebody is actually on, rather than one
+ * averaged over the months served, and the tax a bonus carries started being
+ * computed instead of left to whatever had been keyed by hand.
+ *
+ * Both are corrections. Neither reaches 2026, by the church's decision, and
+ * the reason is timing rather than doubt: December 2026's payroll was being
+ * finalised when they were found. Moving about thirty-five people's bonus and
+ * withholding RM 9,827.50 of newly computed tax from twenty-seven of them, in
+ * a run already in flight, is not a correction anybody asked for -- it is a
+ * surprise in a month's pay. The 2026 book pays what it was always going to
+ * pay, including the six thirteenth-month PCB figures Finance keyed by hand.
+ *
+ * So this is a boundary, not a flag to be tidied away later. The base rule,
+ * the tax on the bonus and the payslip's own wording all read it, and a sheet
+ * for a past year goes on showing what that year was paid.
+ *
+ * It lives here because calc is the bottom of this stack -- thirteenth-month
+ * reads calc, so the constant cannot live there without a cycle.
+ */
+export const THIRTEENTH_RULES_FROM_YEAR = 2027;
+
 // Full gross = base + carried increment + current increment + experience + family + STM.
 export function fullGross(s: SalaryComponents): number {
   return Number(s.base_salary) + Number(s.increment_carried) + Number(s.increment_current)
@@ -894,23 +919,34 @@ export function grossComponentsForMonth(
     });
   }
 
-  // A salary that moved during the year, said the same way. The bonus is one
-  // month's pay averaged over the months served, so a rise in November earns
-  // two months of itself rather than twelve — and the person reading the
-  // payslip still recognises the figures above, which are what they are paid
-  // now. One named line carries the difference.
+  // From 2027 the bonus is paid at the rate of the last month served, which
+  // for anybody still on the payroll is December — the same figures printed
+  // above, so nothing is added and no line appears. It differs only for
+  // somebody who left during the year whose salary then moved after they had
+  // gone.
   //
-  // Nothing is added where the salary held still: the average of twelve equal
-  // numbers is that number, and a line reading "averaged: nil" would be noise
-  // on eighty of the eighty-four payslips.
+  // For 2026 and earlier it is averaged over the months served, so a rise in
+  // November earns two months of itself rather than twelve, and the line
+  // appears for everybody whose salary moved.
+  //
+  // Either way one named line carries the difference, rather than every
+  // figure above being quietly shrunk — and it says which rule it is under,
+  // because somebody reading a 2026 payslip beside a 2027 one deserves to
+  // know why the same words would have meant two different sums.
   if (is13th && thirteenth && thirteenth.base != null) {
     const full = round2(out.reduce((t, c) => t + c.amount, 0));
     const averaged = round2(thirteenth.base);
     if (averaged !== full) {
       const m = thirteenth.monthsInYear;
+      const plural = m === 1 ? "" : "s";
+      // No period means no year to test, which only a caller that skipped it
+      // can produce; the current rule is the safer thing to name.
+      const averagedRule = period != null && period.year < THIRTEENTH_RULES_FROM_YEAR;
       out.push({
-        label: `Averaged over the ${m} month${m === 1 ? "" : "s"} served`
-             + ` — the salary moved during the year`,
+        label: averagedRule
+          ? `Averaged over the ${m} month${plural} served`
+            + ` — the salary moved during the year`
+          : `Paid at the rate of the last of the ${m} month${plural} served`,
         amount: round2(averaged - full),
         bucket: "incomplete",
       });

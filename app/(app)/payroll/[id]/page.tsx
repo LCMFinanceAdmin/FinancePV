@@ -9,11 +9,12 @@ import { calcLine, ageAt, incrementEffectiveMonth, incrementAwardYear, grossForM
 import { installmentForMonth, outstandingAfter } from "@/lib/payroll/loan";
 import { groupAdjustments, compressMonths } from "@/lib/payroll/adjustment-range";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
-import { thirteenthMonthFor } from "@/lib/payroll/thirteenth-month";
+import { thirteenthMonthFor, THIRTEENTH_RULES_FROM_YEAR } from "@/lib/payroll/thirteenth-month";
 import { postingHistory, lcmService, involvementFrom, inYears, type PostingRow } from "@/lib/church/postings";
 import { itemAppliesToMonth, itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
 import { pcbForMonth } from "@/lib/payroll/pcb";
 import { suggestPcb, categoryFor, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
+import { bonusPcbForYear } from "@/lib/payroll/bonus-tax";
 import { ptptnForYear, recordedBalance, needsAttention, type PtptnRecord, type PtptnDeduction } from "@/lib/payroll/ptptn";
 import { PcbCell } from "@/components/payroll/pcb-cell";
 import { useToast, Toast } from "@/components/ui/toast";
@@ -969,12 +970,31 @@ export default function PayrollEmployeePage() {
    * employee, not on which month is being drawn, and the sheet shows the reason
    * beside the row whether or not anything is paid.
    */
+  /**
+   * The rows the bonus is worked out from.
+   *
+   * The stored rows know nothing about a projected increment, so on a year
+   * with no revision of its own the twelve lines carried the projection and
+   * the bonus did not -- a thirteenth month quietly short by the increment.
+   * Handing it the projected December puts the two back in step.
+   *
+   * From 2027 only. This is the correction that actually moves the figure --
+   * the base rule alone changes nothing for anybody whose stored salary held
+   * still all year, which is most people -- so it is held at the same
+   * boundary as the rest. A 2026 sheet shows the bonus 2026 was paid.
+   */
+  const salariesForThirteenth = (() => {
+    if (year < THIRTEENTH_RULES_FROM_YEAR) return salaries;
+    const december = salaryForMonth(12);
+    return december && projectedIncrement > 0 ? [...salaries, december] : salaries;
+  })();
+
   const thirteenthDue = thirteenthMonthFor(
     {
       payrollCategory, is_orang_asli: emp.is_orang_asli,
       date_commenced: emp.date_commenced, resigned_date: emp.resigned_date,
     },
-    year, salaries);
+    year, salariesForThirteenth);
 
   /**
    * One month's arithmetic. Taken out of the sheet so it can be asked a second
@@ -1025,7 +1045,7 @@ export default function PayrollEmployeePage() {
         voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
         skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected,
         epfOver60Contributing: emp.epf_over60_contributing,
-        manualPcb: pcb[12] || 0,
+        manualPcb: pcb[12] || bonusPcbAmount,
         eplDeduction: 0,
         is13thMonth: true,
         rates,
@@ -1126,6 +1146,40 @@ export default function PayrollEmployeePage() {
     && (Number(emp.children_in_college) || 0) === 0;
 
   /**
+   * The tax the bonus adds to the year.
+   *
+   * A bonus is additional remuneration: LHDN works the year out without it,
+   * works it out again with it, and the difference is withheld in the month
+   * it is paid. Nothing computed it before, so a thirteenth month withheld
+   * whatever Finance had keyed against it by hand, or nothing at all.
+   *
+   * Unlike the monthly suggestion this is applied. There is no round figure
+   * for anybody to choose here -- the rule has no discretion in it -- and a
+   * figure keyed against the month still wins.
+   *
+   * Safe to read monthLines above: only the thirteenth line consults this,
+   * and the twelve are drawn before it.
+   */
+  const bonusPcbAmount = ((): number => {
+    if (!emp || !thirteenthDue.entitled) return 0;
+    return bonusPcbForYear({
+      emp, payrollCategory, salaryRows: salariesForThirteenth, year,
+      bonusGross: round2(thirteenthDue.base * thirteenthDue.fraction),
+      bonusFraction: thirteenthDue.fraction, customItems,
+      rates, bands, pcbBands, pcbReliefs,
+    });
+  })();
+
+  /**
+   * The thirteen figures everything downstream reads.
+   *
+   * pcbView is memoised before monthLines exists, so the bonus cannot be in
+   * it. It is folded in here instead, and this is what the sheet, the net
+   * and the printed statement are drawn from.
+   */
+  const pcbFinal = pcb.map((v, i) => (i === 12 ? (v || bonusPcbAmount) : v));
+
+  /**
    * The same thirteen, with the suggestion attached for display.
    *
    * Separate from pcbView on purpose. That one feeds calcLine and the printed
@@ -1134,7 +1188,7 @@ export default function PayrollEmployeePage() {
    */
   const pcbDisplay = Array.from({ length: 13 }, (_, i) =>
     pcbForMonth(i + 1, paidPcb[i + 1], keyedPcb[i + 1], Number(emp?.fixed_pcb ?? 0),
-                pcbSuggestions[i + 1]));
+                pcbSuggestions[i + 1], i === 12 ? bonusPcbAmount : null));
 
 
 
@@ -3136,7 +3190,7 @@ export default function PayrollEmployeePage() {
         <YearlySheetModal
           emp={emp} year={year} salary={current}
           monthLines={monthLines} thirteenth={thirteenth}
-          pcbArr={pcb} customItemsByMonth={customItemsByMonth}
+          pcbArr={pcbFinal} customItemsByMonth={customItemsByMonth}
           effMonth={effMonth} grossParts={monthLines.map((l, i) => grossPartsFor(i + 1, l))}
           qualificationLabel={qualificationLabel} qualificationAmount={qualificationAmount}
           ptptnClosing={ptptnBalance(13)}

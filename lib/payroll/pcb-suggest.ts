@@ -199,3 +199,88 @@ export function suggestPcb(
           + `spread over ${monthsRemaining + 1} month${monthsRemaining === 0 ? "" : "s"}.`,
   };
 }
+
+/** What the bonus adds to the year's tax, and the two figures either side. */
+export interface BonusPcb {
+  /** What to withhold on the bonus, rounded as LHDN requires. */
+  amount: number;
+  /** The year's tax without the bonus. */
+  taxWithout: number;
+  /** The year's tax with it. */
+  taxWith: number;
+  reason: string;
+}
+
+export interface BonusPcbInputs {
+  category: PcbCategory;
+  childrenUnder18: number;
+  childrenInCollege: number;
+  /** The year's ordinary pay, and the EPF taken on it. */
+  annualGross: number;
+  annualEpf: number;
+  /** The bonus itself, and the EPF taken on the bonus. */
+  bonusGross: number;
+  bonusEpf: number;
+}
+
+/**
+ * PCB on a bonus, which LHDN taxes by difference.
+ *
+ * A bonus is additional remuneration. It is not spread over the remaining
+ * months like ordinary pay: the year's tax is worked out without it, worked
+ * out again with it, and the difference is withheld in the month it is paid.
+ * That is why the figure is so much larger than a monthly deduction -- it is
+ * a whole year's extra tax, settled at once.
+ *
+ * The EPF taken on the bonus joins the year's total before the cap is
+ * applied, so somebody already at the RM4,000 ceiling gets no further relief
+ * for it, and somebody below the ceiling does.
+ *
+ * Both halves are floored at zero. The B figures carry the RM400 individual
+ * rebate, so a low income computes to a negative tax; subtracting a negative
+ * one from the other would charge somebody for a rebate they never had.
+ */
+export function bonusPcb(
+  input: BonusPcbInputs,
+  bands: readonly PcbBand[],
+  reliefs: PcbReliefs,
+): BonusPcb {
+  const {
+    category, childrenUnder18, childrenInCollege,
+    annualGross, annualEpf, bonusGross, bonusEpf,
+  } = input;
+
+  const qc = childrenUnder18 * reliefs.perChild
+           + childrenInCollege * reliefs.perChildInCollege;
+  const deductions = reliefs.individual
+    + (category === 2 ? reliefs.spouse : 0) + qc;
+
+  const taxFor = (gross: number, epf: number): number => {
+    const p = round2(gross - Math.min(reliefs.epfCap, epf) - deductions);
+    const band = bandFor(p, bands);
+    if (!band) return 0;
+    const b = category === 2 ? band.bCat2 : band.bCat13;
+    return Math.max(0, round2((p - band.m) * (band.ratePct / 100) + b));
+  };
+
+  const taxWithout = taxFor(annualGross, annualEpf);
+  const taxWith = taxFor(round2(annualGross + bonusGross), round2(annualEpf + bonusEpf));
+  const raw = round2(taxWith - taxWithout);
+
+  if (bonusGross <= 0) {
+    return { amount: 0, taxWithout, taxWith, reason: "No bonus is being paid." };
+  }
+  const rounded = roundPcb(Math.max(0, raw));
+  if (rounded < reliefs.minimumWithheld) {
+    return {
+      amount: 0, taxWithout, taxWith,
+      reason: `The bonus adds RM ${money(Math.max(0, raw))} to the year's tax, which is `
+            + `under the RM ${money(reliefs.minimumWithheld)} floor, so nothing is withheld.`,
+    };
+  }
+  return {
+    amount: rounded, taxWithout, taxWith,
+    reason: `Tax for the year is RM ${money(taxWithout)} without the bonus and `
+          + `RM ${money(taxWith)} with it. The difference is withheld on the bonus.`,
+  };
+}

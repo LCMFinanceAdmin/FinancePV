@@ -21,7 +21,7 @@
 // the two as the same thing would make the first impossible to state.
 
 /** Where the figure on a row came from. */
-export type PcbSource = "run" | "keyed" | "standing" | "none";
+export type PcbSource = "run" | "keyed" | "standing" | "bonus" | "none";
 
 export interface SheetPcb {
   amount: number;
@@ -57,6 +57,16 @@ export function pcbForMonth(
   keyed: number | null | undefined,
   standing: number | null | undefined,
   suggestion?: number | null,
+  /**
+   * What the bonus adds to the year's tax, for the 13th month only.
+   *
+   * Unlike the monthly suggestion this IS used. A bonus is taxed by a rule
+   * with no discretion in it -- the year's tax with the bonus less the
+   * year's tax without -- so there is no round figure for anybody to
+   * choose, and leaving it at nothing withheld tax on no bonus at all.
+   * A figure keyed against the month still wins.
+   */
+  bonus?: number | null,
 ): SheetPcb {
   if (paid !== null && paid !== undefined) {
     return {
@@ -80,8 +90,18 @@ export function pcbForMonth(
       reason: `The standing monthly PCB of RM ${money(fixed)}. Type over it to key a different figure for this month.`,
     };
   }
-  // A bonus is taxed on its own footing, so a monthly suggestion is no guide
-  // to it and is deliberately not offered for the thirteenth.
+  // A bonus is taxed on its own footing, so the monthly suggestion is no
+  // guide to it and is deliberately not offered for the thirteenth. What is
+  // offered there instead is the bonus calculation, and it is applied.
+  if (month === 13 && typeof bonus === "number" && bonus > 0) {
+    return {
+      amount: Math.round((bonus + Number.EPSILON) * 100) / 100, source: "bonus", locked: false,
+      reason: `RM ${money(bonus)}, the tax the bonus adds to the year. A bonus is `
+        + `additional remuneration: the year is worked out without it and again `
+        + `with it, and the difference is withheld here. Type over it to key a `
+        + `different figure.`,
+    };
+  }
   const suggested = month <= 12 && typeof suggestion === "number" && suggestion > 0
     ? suggestion : null;
   return {

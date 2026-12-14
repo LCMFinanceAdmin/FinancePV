@@ -1333,10 +1333,35 @@ test("a pastor carries the line too, now that ministry is pro-rated", async () =
   assert.equal(prorata.label, "13th month pro-rated (8 of 12 months on the payroll)");
 });
 
-test("a salary that moved during the year gets its own line", async () => {
-  // The averaging is said out loud, like the pro-rating, rather than by
-  // shrinking every figure above it. Both lines can appear together.
+test("a salary that moved during the year is paid at the last month's rate", async () => {
+  // From 2027 the averaging is gone, and with it the line that explained it
+  // -- there is nothing left to explain. A bonus is a thirteenth payment of
+  // the salary somebody is on.
   const { grossComponentsForMonth, thirteenthMonthBase } = await import("@/lib/payroll/calc");
+  const { thirteenthMonthFor } = await import("@/lib/payroll/thirteenth-month");
+  const rows = [
+    { ...WITH_STM, base_salary: 1980, effective_from: "2027-01-01" },
+    { ...WITH_STM, effective_from: "2027-11-01" },
+  ];
+  const whole = { ...MAY_JOINER, payrollCategory: "PASTOR", date_commenced: "2020-01-01" };
+  const due = thirteenthMonthFor(whole, 2027, rows);
+  assert.equal(due.fraction, 1, "a full year, so only the base is at issue");
+  assert.equal(due.base, thirteenthMonthBase(WITH_STM),
+    "November's rise is paid in full, not pulled down by the ten months before it");
+
+  const parts = grossComponentsForMonth(WITH_STM, whole.date_commenced, 13, true,
+    null, null, null, due);
+  assert.ok(!parts.some(p => /^Averaged over/.test(p.label)),
+    "and no averaging line, because nothing was averaged");
+  assert.equal(round2(parts.reduce((t, p) => t + p.amount, 0)), due.base,
+    "the earnings add up to what is paid");
+});
+
+test("a 2026 payslip still says the figure was averaged", async () => {
+  // Both rules are live, so the line names the one it is under. Somebody
+  // reading a 2026 payslip beside a 2027 one should not have to guess why
+  // the same words would have meant two different sums.
+  const { grossComponentsForMonth } = await import("@/lib/payroll/calc");
   const { thirteenthMonthFor } = await import("@/lib/payroll/thirteenth-month");
   const rows = [
     { ...WITH_STM, base_salary: 1980, effective_from: "2026-01-01" },
@@ -1344,15 +1369,12 @@ test("a salary that moved during the year gets its own line", async () => {
   ];
   const whole = { ...MAY_JOINER, payrollCategory: "PASTOR", date_commenced: "2020-01-01" };
   const due = thirteenthMonthFor(whole, 2026, rows);
-  assert.equal(due.fraction, 1, "a full year, so only the averaging is at issue");
-  assert.ok(due.base < thirteenthMonthBase(WITH_STM), "ten months at the lower salary pull it down");
-
   const parts = grossComponentsForMonth(WITH_STM, whole.date_commenced, 13, true,
-    null, null, null, due);
-  const averaged = parts[parts.length - 1];
-  assert.match(averaged.label, /^Averaged over the 12 months served/);
+    null, null, { year: 2026, effectiveFrom: "2026-11-01" }, due);
+  const line = parts.find(p => /^Averaged over/.test(p.label));
+  assert.ok(line, "a 2026 bonus that was averaged says so");
   assert.equal(round2(parts.reduce((t, p) => t + p.amount, 0)), due.base,
-    "and the earnings add up to what is paid");
+    "and the earnings still add up to what is paid");
 });
 
 // ── Which custom items earn a thirteenth payment ───────────────────────

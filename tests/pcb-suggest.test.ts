@@ -11,17 +11,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  suggestPcb, roundPcb, categoryFor, bandFor,
+  suggestPcb, roundPcb, categoryFor, bandFor, bonusPcb,
   type PcbBand, type PcbReliefs,
 } from "@/lib/payroll/pcb-suggest";
 
+// The schedule in force, corrected by migration 299. What stood here before
+// was the one Malaysia used until Year of Assessment 2023, transcribed by eye
+// from a vendor guide -- coherent, and three years out of date.
 const BANDS: PcbBand[] = [
   { from: 5001, to: 20000, m: 5000, ratePct: 1, bCat13: -400, bCat2: -800 },
   { from: 20001, to: 35000, m: 20000, ratePct: 3, bCat13: -250, bCat2: -650 },
-  { from: 35001, to: 50000, m: 35000, ratePct: 8, bCat13: 600, bCat2: 600 },
-  { from: 50001, to: 70000, m: 50000, ratePct: 13, bCat13: 1800, bCat2: 1800 },
-  { from: 70001, to: 100000, m: 70000, ratePct: 21, bCat13: 4400, bCat2: 4400 },
-  { from: 100001, to: null, m: 100000, ratePct: 24, bCat13: 10700, bCat2: 10700 },
+  { from: 35001, to: 50000, m: 35000, ratePct: 6, bCat13: 600, bCat2: 600 },
+  { from: 50001, to: 70000, m: 50000, ratePct: 11, bCat13: 1500, bCat2: 1500 },
+  { from: 70001, to: 100000, m: 70000, ratePct: 19, bCat13: 3700, bCat2: 3700 },
+  { from: 100001, to: null, m: 100000, ratePct: 25, bCat13: 9400, bCat2: 9400 },
 ];
 
 const RELIEFS: PcbReliefs = {
@@ -93,7 +96,7 @@ test("the band is found by where the chargeable income falls", () => {
   assert.equal(bandFor(5001, BANDS)?.ratePct, 1);
   assert.equal(bandFor(20000, BANDS)?.ratePct, 1, "the top of a band belongs to it");
   assert.equal(bandFor(20001, BANDS)?.ratePct, 3);
-  assert.equal(bandFor(5_000_000, BANDS)?.ratePct, 24, "the open-ended top band");
+  assert.equal(bandFor(5_000_000, BANDS)?.ratePct, 25, "the open-ended top band");
 });
 
 // ── who pays nothing ──────────────────────────────────────────────────────
@@ -215,5 +218,118 @@ test("every answer explains itself", () => {
   for (const gross of [1000, 2760, 7000, 20000]) {
     const s = wholeYear(gross);
     assert.ok(s.reason.length > 25, `${gross}: ${s.reason}`);
+  }
+});
+
+// ── PCB on a bonus ────────────────────────────────────────────────────────
+//
+// A bonus is additional remuneration: not spread over the remaining months
+// like ordinary pay, but taxed by difference and withheld at once. That is
+// why the figure dwarfs a monthly deduction, and why leaving it at nothing
+// withholds no tax at all on a thirteenth month.
+
+/** Somebody on a flat wage who is also paid a bonus. */
+const withBonus = (annual: number, bonus: number, over: Partial<Parameters<typeof bonusPcb>[0]> = {}) =>
+  bonusPcb({
+    category: 1, childrenUnder18: 0, childrenInCollege: 0,
+    annualGross: annual, annualEpf: Math.round(annual * 0.11 * 100) / 100,
+    bonusGross: bonus, bonusEpf: Math.round(bonus * 0.11 * 100) / 100,
+    ...over,
+  }, BANDS, RELIEFS);
+
+test("the bonus is the difference the year's tax makes with it and without", () => {
+  // 56,460 a year, EPF over the cap so 4,000 is relieved, married with a
+  // spouse at home. Without a bonus: 56,460 - 4,000 - 13,000 = 39,460, taxed
+  // at 6% above 35,000 plus 600 = 867.60. With a 4,760 bonus: 44,220, which
+  // is 1,153.20. The bonus therefore costs 285.60.
+  const b = withBonus(56460, 4760, { category: 2 });
+  assert.equal(b.taxWithout, 867.60);
+  assert.equal(b.taxWith, 1153.20);
+  assert.equal(b.amount, 285.60);
+});
+
+test("a bonus is far more than a month of the ordinary deduction", () => {
+  // The point the church asked about: a thirteenth month carries a year's
+  // worth of extra tax, not a thirteenth of one.
+  const monthly = suggestPcb({
+    category: 2, childrenUnder18: 0, childrenInCollege: 0,
+    monthGross: 4705, monthEpf: 517.55,
+    futureMonthGross: 4705, futureMonthEpf: 517.55, monthsRemaining: 11,
+  }, BANDS, RELIEFS);
+  const b = withBonus(56460, 4760, { category: 2 });
+  assert.ok(b.amount > monthly.amount * 3,
+    `${b.amount} against a monthly ${monthly.amount}`);
+});
+
+test("no bonus, no tax on one", () => {
+  const b = withBonus(56460, 0, { category: 2 });
+  assert.equal(b.amount, 0);
+  assert.match(b.reason, /No bonus/);
+});
+
+test("a wage below the threshold pays nothing on its bonus either", () => {
+  // Both halves floor at zero. The B figures carry the RM400 rebate, so a
+  // low income computes to a negative tax -- and subtracting a negative one
+  // from the other would charge somebody for a rebate they never had.
+  const b = withBonus(30000, 2500);
+  assert.equal(b.taxWithout, 0);
+  assert.equal(b.amount, 0);
+});
+
+test("a bonus that tips somebody over the threshold is taxed on the excess only", () => {
+  // 40,000 a year owes nothing: 27,000 chargeable, and the RM400 rebate
+  // covers the 3% on it. A 5,000 bonus lifts the year to 32,000 chargeable,
+  // which clears the rebate -- so the whole charge falls on the bonus.
+  const b = withBonus(40000, 5000);
+  assert.equal(b.taxWithout, 0, "nothing without it");
+  assert.ok(b.taxWith > 0, "something with it");
+  assert.equal(b.amount, roundPcb(b.taxWith));
+});
+
+test("EPF on the bonus joins the year before the cap, not after", () => {
+  const at = (annualEpf: number, bonusEpf: number) => bonusPcb({
+    category: 2, childrenUnder18: 0, childrenInCollege: 0,
+    annualGross: 56460, annualEpf, bonusGross: 4760, bonusEpf,
+  }, BANDS, RELIEFS);
+
+  // Below the ceiling, the EPF taken on the bonus is relief like any other,
+  // so counting it lowers the tax.
+  assert.ok(at(3000, 500).taxWith < at(3000, 0).taxWith,
+    "the bonus EPF is relieved for somebody with room under the cap");
+
+  // At the ceiling it changes nothing, because 4,000 is all that is ever
+  // relieved. Capping the two separately would have relieved 8,000.
+  assert.equal(at(6210, 523.6).taxWith, at(6210, 0).taxWith,
+    "and nothing more is relieved for somebody already at the cap");
+});
+
+test("reliefs lower the year's tax, bonus included", () => {
+  const alone = withBonus(56460, 4760);
+  const family = withBonus(56460, 4760, { category: 2, childrenUnder18: 3 });
+  assert.ok(family.taxWith < alone.taxWith, "more relief, less tax for the year");
+});
+
+test("but somebody below the threshold can owe MORE on their bonus", () => {
+  // Not a fault, and worth stating because it looks like one. The charge is
+  // measured from the tax without the bonus, and that figure floors at zero.
+  // Somebody whose ordinary pay owes nothing has the whole of the bonus-
+  // inflated tax fall on the bonus, while somebody already paying tax only
+  // owes the step up. The year's total is still lower for the first.
+  const alone = withBonus(56460, 4760);
+  const family = withBonus(56460, 4760, { category: 2, childrenUnder18: 3 });
+  assert.equal(family.taxWithout, 0, "their ordinary pay owes nothing");
+  assert.ok(family.amount > alone.amount, "so more of it lands on the bonus");
+  assert.ok(family.taxWith < alone.taxWith, "while the year costs them less");
+});
+
+test("a few ringgit of tax on a bonus falls under the floor", () => {
+  const b = withBonus(36500, 60);
+  if (b.amount !== 0) assert.ok(b.amount >= RELIEFS.minimumWithheld);
+});
+
+test("every answer explains itself", () => {
+  for (const [annual, bonus] of [[56460, 4760], [30000, 2500], [0, 0]]) {
+    assert.ok(withBonus(annual, bonus).reason.length > 20,
+      `${annual}/${bonus}: ${withBonus(annual, bonus).reason}`);
   }
 });
