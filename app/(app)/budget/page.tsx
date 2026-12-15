@@ -13,6 +13,12 @@ import {
 } from "@/components/budget/budget-report-html";
 import { sameBudgetLine, SPENT_STATUSES, IN_FLIGHT_STATUSES } from "@/lib/budget-line";
 import { ResolutionPicker } from "@/components/exco/resolution-picker";
+import {
+  canApproveBudgetLineRequest,
+  canManageBudgetControl,
+  isFinanceBudgetUser,
+  visibleBudgetMinistries,
+} from "@/lib/budget-access";
 
 const MINISTRIES = [
   "Mission", "Social Concern", "Education", "Stewardship", "Orang Asli",
@@ -21,8 +27,6 @@ const MINISTRIES = [
 ];
 
 const FINANCE_ADMIN_ROLES = ["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3"];
-const SENIOR_ROLES = ["TREASURER", "GENERAL_MANAGER", "BISHOP", "SECRETARY"];
-const CAN_APPROVE_ROLES = [...FINANCE_ADMIN_ROLES, ...SENIOR_ROLES];
 
 // ── Statement presentation ──────────────────────────────────────────────────
 
@@ -160,6 +164,27 @@ interface CarryRow {
   already: boolean;
 }
 
+interface BudgetLineBreakdownRow {
+  key: string;
+  label: string;
+  amount: string;
+}
+
+interface StagedBudgetAttachment {
+  storage_path: string;
+  file_name: string;
+  mime_type: string;
+  preview_url: string;
+}
+
+interface ControlCentreSummary {
+  ministry: string;
+  allocation: number;
+  planned: number;
+  pendingRequests: number;
+  overBy: number;
+}
+
 const emptyForm = {
   project_name: "",
   project_type: "expense" as "expense" | "income",
@@ -194,6 +219,7 @@ function BudgetInner() {
   const [selectedMinistry, setSelectedMinistry] = useState("");
   const [budgetItems, setBudgetItems] = useState<BudgetItem[]>([]);
   const [changeRequests, setChangeRequests] = useState<ChangeRequest[]>([]);
+  const [controlSummary, setControlSummary] = useState<ControlCentreSummary[]>([]);
 
   const [toast, setToast] = useState({ msg: "", ok: true });
   const [uploadingDoc, setUploadingDoc] = useState(false);
@@ -226,6 +252,9 @@ function BudgetInner() {
   // Item modal
   const [itemModal, setItemModal] = useState<{ mode: "add" | "edit"; item?: BudgetItem } | null>(null);
   const [itemForm, setItemForm] = useState(emptyForm);
+  const [lineBreakdown, setLineBreakdown] = useState<BudgetLineBreakdownRow[]>([]);
+  const [requestClientId, setRequestClientId] = useState("");
+  const [requestAttachments, setRequestAttachments] = useState<StagedBudgetAttachment[]>([]);
 
   // Review modal
   const [reviewModal, setReviewModal] = useState<ChangeRequest | null>(null);
@@ -263,8 +292,7 @@ function BudgetInner() {
   const [allocationBusy, setAllocationBusy] = useState(false);
 
   // Derived permissions
-  const isFinanceAdmin = FINANCE_ADMIN_ROLES.includes(userRole);
-  const isSeniorRole = SENIOR_ROLES.includes(userRole);
+  const isFinanceAdmin = isFinanceBudgetUser(userRole);
   const canDirectEdit = isFinanceAdmin;
   /**
    * May this person write the lines, or must they ask?
@@ -287,13 +315,17 @@ function BudgetInner() {
     selectedYear > CURRENT_YEAR
     && ownsSelectedMinistry
     && (!proposal || proposal.status === "DRAFT" || proposal.status === "REJECTED");
-  const canWriteLines = canDirectEdit || draftingOwnBudget;
-  const canApproveRequests = CAN_APPROVE_ROLES.includes(userRole);
+  // Direct editing is only for a future-year proposal while it is a draft.
+  // A live line is always a Treasurer request — including one raised by
+  // Finance — so the approval trail cannot be bypassed by a different button.
+  const canWriteLines = selectedYear > CURRENT_YEAR
+    && (isFinanceAdmin || draftingOwnBudget)
+    && (!proposal || proposal.status === "DRAFT" || proposal.status === "REJECTED");
+  const canApproveRequests = canApproveBudgetLineRequest(userRole);
   // The Administrator sees every ministry's budget and the papers filed with
-  // it. She edits nothing — canDirectEdit and canApproveRequests both exclude
-  // her — so this is sight of the whole picture, which is what oversight is.
-  const isAdministrator = userRole === "ADMINISTRATOR";
-  const visibleMinistries = (isFinanceAdmin || isSeniorRole || isAdministrator) ? MINISTRIES : userMinistries;
+  // it. They edit nothing — canDirectEdit and canApproveRequests both exclude
+  // them — so this is sight of the whole picture, which is what oversight is.
+  const visibleMinistries = visibleBudgetMinistries(userRole, userMinistries, MINISTRIES);
   // The Treasurer approves the budget at the EXCO meeting; Finance can act too
   // so a budget is never stuck if the Treasurer is unavailable.
   const canDecideProposal = userRole === "TREASURER" || isFinanceAdmin;
@@ -322,10 +354,7 @@ function BudgetInner() {
       setUserRole(role);
       setUserMinistries(ministries);
 
-      const visible = (FINANCE_ADMIN_ROLES.includes(role) || SENIOR_ROLES.includes(role)
-                       || role === "ADMINISTRATOR")
-        ? MINISTRIES
-        : ministries;
+      const visible = visibleBudgetMinistries(role, ministries, MINISTRIES);
       // Honor ?ministry= query param if it's in the visible list, otherwise pick first
       if (queryMinistry && visible.includes(queryMinistry)) {
         setSelectedMinistry(queryMinistry);
@@ -403,11 +432,47 @@ function BudgetInner() {
     setChangeRequests((requests ?? []) as ChangeRequest[]);
   }
 
+  async function loadControlCentre(year: number) {
+    if (!canManageBudgetControl(userRole)) { setControlSummary([]); return; }
+    const [{ data: proposals }, { data: lines }, { data: requests }] = await Promise.all([
+      supabase.from("budget_proposals").select("ministry,allocation,status,decided_at")
+        .eq("year", year).eq("status", "APPROVED"),
+      supabase.from("budget_items").select("ministry,estimated_income,estimated_expenses")
+        .eq("year", year).is("proposal_id", null),
+      supabase.from("budget_change_requests").select("ministry,over_allocation_by")
+        .eq("budget_year", year).eq("status", "pending"),
+    ]);
+
+    const byMinistry = new Map(MINISTRIES.map(ministry => [ministry, {
+      ministry, allocation: 0, planned: 0, pendingRequests: 0, overBy: 0,
+    }]));
+    for (const line of lines ?? []) {
+      const row = byMinistry.get(line.ministry);
+      if (row) row.planned += Number(line.estimated_income || 0) + Number(line.estimated_expenses || 0);
+    }
+    for (const proposalRow of proposals ?? []) {
+      const row = byMinistry.get(proposalRow.ministry);
+      if (row && proposalRow.allocation != null) row.allocation = Number(proposalRow.allocation);
+    }
+    for (const request of requests ?? []) {
+      const row = byMinistry.get(request.ministry);
+      if (row) {
+        row.pendingRequests += 1;
+        row.overBy += Number(request.over_allocation_by || 0);
+      }
+    }
+    setControlSummary([...byMinistry.values()].filter(row => row.allocation || row.planned || row.pendingRequests));
+  }
+
   useEffect(() => { load(); }, []);
   useEffect(() => { if (selectedMinistry) loadBudgetData(selectedMinistry, selectedYear); }, [selectedMinistry, selectedYear]);
+  useEffect(() => { if (userRole) loadControlCentre(selectedYear); }, [userRole, selectedYear]);
 
   function openAddModal() {
     setItemForm({ ...emptyForm });
+    setLineBreakdown([{ key: crypto.randomUUID(), label: "", amount: "" }]);
+    setRequestClientId(crypto.randomUUID());
+    setRequestAttachments([]);
     setItemModal({ mode: "add" });
   }
 
@@ -424,12 +489,36 @@ function BudgetInner() {
       document_url: item.document_url ?? "",
       document_name: item.document_name ?? "",
     });
+    setLineBreakdown([]);
+    setRequestClientId("");
+    setRequestAttachments([]);
     setItemModal({ mode: "edit", item });
   }
 
   async function uploadDoc(file: File) {
     setUploadingDoc(true);
     try {
+      // A live-line request stores evidence privately with the request, rather
+      // than exposing it through the historic public `signatures` bucket.
+      if (!canWriteLines && itemModal?.mode === "add") {
+        const { data: { user } } = await supabase.auth.getUser();
+        const clientId = requestClientId || crypto.randomUUID();
+        if (!requestClientId) setRequestClientId(clientId);
+        if (!user) { showToast("Sign in again before uploading a document", false); return; }
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const path = `${user.id}/${clientId}/${Date.now()}-${safeName}`;
+        const { error } = await supabase.storage.from("budget-request-attachments")
+          .upload(path, file, { upsert: false, contentType: file.type || undefined });
+        if (error) { showToast("Upload failed: " + error.message, false); return; }
+        setRequestAttachments(current => [...current, {
+          storage_path: path,
+          file_name: file.name,
+          mime_type: file.type,
+          preview_url: URL.createObjectURL(file),
+        }]);
+        showToast("Attachment added to this Treasurer request");
+        return;
+      }
       const path = `budget-docs/${Date.now()}-${file.name}`;
       const { error } = await supabase.storage.from("signatures").upload(path, file, { upsert: true });
       if (error) { showToast("Upload failed: " + error.message, false); return; }
@@ -439,6 +528,14 @@ function BudgetInner() {
     } finally {
       setUploadingDoc(false);
     }
+  }
+
+  function addBreakdownRow() {
+    setLineBreakdown(rows => [...rows, { key: crypto.randomUUID(), label: "", amount: "" }]);
+  }
+
+  function patchBreakdownRow(key: string, patch: Partial<BudgetLineBreakdownRow>) {
+    setLineBreakdown(rows => rows.map(row => row.key === key ? { ...row, ...patch } : row));
   }
 
   // ── Starting a year from one already on record ───────────────────────────
@@ -574,6 +671,19 @@ function BudgetInner() {
 
   async function saveItem() {
     if (!itemForm.project_name.trim()) return;
+    const amount = itemForm.project_type === "income" ? itemForm.estimated_income : itemForm.estimated_expenses;
+    const completedBreakdown = lineBreakdown
+      .map(row => ({ label: row.label.trim(), amount: Number(row.amount || 0) }))
+      .filter(row => row.label || row.amount);
+    if (completedBreakdown.some(row => !row.label || !Number.isFinite(row.amount) || row.amount < 0)) {
+      showToast("Give every breakdown row both a label and a valid amount", false);
+      return;
+    }
+    const breakdownTotal = completedBreakdown.reduce((sum, row) => sum + row.amount, 0);
+    if (completedBreakdown.length > 0 && Math.abs(breakdownTotal - amount) > 0.009) {
+      showToast(`Breakdown totals ${formatCurrency(breakdownTotal)} but the line amount is ${formatCurrency(amount)}.`, false);
+      return;
+    }
     setSaving(true);
     try {
       const payload = {
@@ -587,6 +697,7 @@ function BudgetInner() {
         special_notes: itemForm.special_notes,
         document_url: itemForm.document_url || null,
         document_name: itemForm.document_name || null,
+        breakdown: completedBreakdown,
         updated_at: new Date().toISOString(),
       };
 
@@ -606,21 +717,47 @@ function BudgetInner() {
           if (error) { showToast("Error: " + error.message, false); return; }
           showToast("Project added");
         }
+      } else if (itemModal?.mode === "add") {
+        // Live budgets are never changed directly. The RPC recomputes the
+        // allocation headroom on the server and records the evidence for the
+        // Treasurer, so the amount cannot be changed between the warning and
+        // the saved request by editing browser state.
+        const { data, error } = await supabase.rpc("submit_budget_line_request", {
+          p_ministry: selectedMinistry,
+          p_year: selectedYear,
+          p_payload: payload,
+          p_attachments: requestAttachments.map(({ storage_path, file_name, mime_type }) => ({ storage_path, file_name, mime_type })),
+          p_client_request_id: requestClientId || crypto.randomUUID(),
+        });
+        if (error) { showToast("Error submitting request: " + error.message, false); return; }
+        const row = Array.isArray(data) ? data[0] : data;
+        const requestId = row?.request_id as string | undefined;
+        const over = Number(row?.over_allocation_by ?? 0);
+        const warn = requestId ? await notifyBoardOfRequest(requestId) : "";
+        const impact = over > 0
+          ? ` It is RM${over.toLocaleString("en-MY", { minimumFractionDigits: 2 })} over the approved allocation; the Treasurer will see this warning.`
+          : "";
+        showToast(warn
+          ? `Budget-line request saved, but ${warn}.${impact}`
+          : `Budget-line request sent to the Treasurer for approval.${impact}`, !warn);
       } else {
-        // Ministry Head: submit a change request instead of direct save
+        // Existing live line: changes remain a request. The final decision is
+        // also Treasurer-only in migration 306.
         const { data: reqRow, error } = await supabase.from("budget_change_requests").insert({
           ministry: selectedMinistry,
-          budget_item_id: itemModal?.mode === "edit" ? itemModal.item?.id ?? null : null,
-          change_type: itemModal?.mode === "add" ? "add" : "edit",
+          budget_item_id: itemModal?.item?.id ?? null,
+          change_type: "edit",
           proposed_data: payload,
           requested_by: userEmail,
           status: "pending",
+          budget_year: selectedYear,
+          requested_amount: itemForm.project_type === "income" ? itemForm.estimated_income : itemForm.estimated_expenses,
         }).select("id").single();
         if (error) { showToast("Error submitting request: " + error.message, false); return; }
         const warn = reqRow?.id ? await notifyBoardOfRequest(reqRow.id) : "";
         showToast(warn
-          ? `Change request submitted, but ${warn}.`
-          : "Change request submitted — the EXCO board has been notified", !warn);
+          ? `Budget-line change saved, but ${warn}.`
+          : "Budget-line change sent to the Treasurer for approval", !warn);
       }
 
       setItemModal(null);
@@ -870,12 +1007,13 @@ function BudgetInner() {
           },
           requested_by: userEmail,
           status: "pending",
+          budget_year: selectedYear,
         }).select("id").single();
         if (error) { showToast("Error: " + error.message, false); return; }
         const warn = reqRow?.id ? await notifyBoardOfRequest(reqRow.id) : "";
         showToast(warn
           ? `Deletion request submitted, but ${warn}.`
-          : "Deletion request submitted — the EXCO board has been notified", !warn);
+          : "Deletion request sent to the Treasurer for approval", !warn);
       } else {
         const { error } = await supabase.from("budget_items").delete().eq("id", item.id);
         if (error) { showToast("Error: " + error.message, false); return; }
@@ -989,6 +1127,18 @@ function BudgetInner() {
   const totalPending   = budgetItems.reduce((s, i) => s + (i.pending  || 0), 0);
   const totalBalance   = totalBudget - totalSpent;
   const totalAvailable = totalBudget - totalSpent - totalPending;
+  const formLineAmount = itemForm.project_type === "income"
+    ? (itemForm.estimated_income || 0)
+    : (itemForm.estimated_expenses || 0);
+  const formBreakdownTotal = lineBreakdown.reduce((sum, row) => sum + (Number(row.amount) || 0), 0);
+  // A live line is measured against the approved ministry allocation, not
+  // against payments already made. Where an older budget has no explicit
+  // allocation, its existing outline is the honest baseline.
+  const approvedAllocation = proposal?.status === "APPROVED" && proposal.allocation != null
+    ? proposal.allocation
+    : totalBudget;
+  const currentOutlineHeadroom = approvedAllocation - totalBudget;
+  const projectedOverAllocation = Math.max(0, totalBudget + formLineAmount - approvedAllocation);
 
   if (loading) return <div className="p-8 text-center text-stone-400 text-sm">Loading…</div>;
 
@@ -1017,10 +1167,10 @@ function BudgetInner() {
           <div className="text-[11px] font-bold uppercase tracking-[.16em] text-[#5a8bd9] mb-1">Stewardship overview</div>
           <h1 className="text-2xl font-bold text-stone-800">Ministry Budget</h1>
           <p className="text-sm text-stone-400">
-            {canDirectEdit
-              ? "Manage budgets across all ministries"
-              : canApproveRequests
-              ? "View budgets and approve change requests"
+            {canManageBudgetControl(userRole)
+              ? canApproveRequests
+                ? "Budget Control Centre — track every ministry and decide live-line requests"
+                : "Budget Control Centre — track every ministry, commitments and requests"
               : "View and request changes to your ministry budget"}
           </p>
         </div>
@@ -1057,6 +1207,58 @@ function BudgetInner() {
           </button>
         </div>
       </div>
+
+      {canManageBudgetControl(userRole) && controlSummary.length > 0 && (() => {
+        const allocation = controlSummary.reduce((sum, row) => sum + (row.allocation || row.planned), 0);
+        const planned = controlSummary.reduce((sum, row) => sum + row.planned, 0);
+        const waiting = controlSummary.reduce((sum, row) => sum + row.pendingRequests, 0);
+        const over = controlSummary.reduce((sum, row) => sum + row.overBy, 0);
+        return (
+          <section className="overflow-hidden rounded-3xl border border-[#d7e6fa] bg-white shadow-[0_12px_35px_rgba(51,99,161,0.08)]">
+            <div className="flex flex-wrap items-end justify-between gap-2 border-b border-[#e6eef9] bg-gradient-to-r from-[#f4f9ff] via-white to-[#f8fbff] px-5 py-4">
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-[.16em] text-[#5a8bd9]">Management view</div>
+                <h2 className="mt-0.5 text-base font-bold text-[#183d72]">Budget Control Centre</h2>
+                <p className="mt-0.5 text-xs text-stone-500">A year-wide view of allocation, planned lines and Treasurer requests.</p>
+              </div>
+              <div className="rounded-xl bg-[#edf5ff] px-3 py-2 text-right">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-[#5a78a5]">Available to plan</div>
+                <div className={`text-sm font-bold tabular-nums ${allocation - planned < 0 ? "text-red-600" : "text-[#183d72]"}`}>{formatCurrency(allocation - planned)}</div>
+              </div>
+            </div>
+            <div className="grid gap-px bg-[#e6eef9] sm:grid-cols-4">
+              {[
+                ["Approved allocation", formatCurrency(allocation), "text-[#183d72]"],
+                ["Planned lines", formatCurrency(planned), "text-stone-800"],
+                ["Waiting for Treasurer", String(waiting), waiting ? "text-amber-700" : "text-emerald-700"],
+                ["Requests over allocation", formatCurrency(over), over ? "text-red-600" : "text-emerald-700"],
+              ].map(([label, value, tone]) => (
+                <div key={String(label)} className="bg-white px-5 py-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-stone-500">{label}</div>
+                  <div className={`mt-1 text-lg font-bold tabular-nums ${tone}`}>{value}</div>
+                </div>
+              ))}
+            </div>
+            <div className="divide-y divide-[#edf2f8]">
+              {controlSummary.slice().sort((a, b) => (b.pendingRequests - a.pendingRequests) || (b.planned - a.planned)).slice(0, 5).map(row => {
+                const approved = row.allocation || row.planned;
+                const remaining = approved - row.planned;
+                return (
+                  <button key={row.ministry} onClick={() => setSelectedMinistry(row.ministry)}
+                    className="grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-3 px-5 py-3 text-left transition-colors hover:bg-[#f7fbff]">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-stone-800">{row.ministry}</div>
+                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#e6eef9]"><div className={`h-full rounded-full ${remaining < 0 ? "bg-red-500" : "bg-[#5a8bd9]"}`} style={{ width: `${Math.min(100, approved ? Math.max(3, (row.planned / approved) * 100) : 0)}%` }} /></div>
+                    </div>
+                    {row.pendingRequests > 0 && <span className="rounded-full bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-800">{row.pendingRequests} waiting</span>}
+                    <span className={`text-sm font-bold tabular-nums ${remaining < 0 ? "text-red-600" : "text-stone-700"}`}>{formatCurrency(remaining)}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Looking at a year other than the live one — say so, since the figures
           below are not the budget currently in force. */}
@@ -1636,7 +1838,7 @@ function BudgetInner() {
                   <p className="mt-0.5 text-xs text-stone-500">
                     {canWriteLines
                       ? "This removes the line permanently and cannot be undone."
-                      : "A Finance Executive has to approve this before it is removed."}
+                      : "This is sent to the Treasurer before the live line is removed."}
                   </p>
                 </div>
               </div>
@@ -1672,7 +1874,7 @@ function BudgetInner() {
                   onClick={() => confirmDeleteItem(deleteTarget)}
                   disabled={deleting}
                   className="flex-1 rounded-xl bg-red-600 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-red-700 disabled:opacity-50">
-                  {deleting ? "Working…" : canWriteLines ? "Delete permanently" : "Submit request"}
+                  {deleting ? "Working…" : canWriteLines ? "Delete permanently" : "Submit for Treasurer approval"}
                 </button>
                 <button
                   onClick={() => setDeleteTarget(null)}
@@ -1819,6 +2021,76 @@ function BudgetInner() {
                 </div>
               </div>
 
+              {/* The Treasurer should not have to reconstruct a proposal from
+                  a total and an attachment. A live-line request carries a
+                  readable breakdown whose total must agree with the amount. */}
+              {!canWriteLines && itemModal.mode === "add" && (
+                <div className="rounded-2xl border border-[#d7e6fa] bg-[#f7fbff] p-3">
+                  <div className="mb-2 flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-bold text-[#183d72]">Cost breakdown</div>
+                      <p className="mt-0.5 text-[11px] text-stone-500">This total is checked before the request is sent.</p>
+                    </div>
+                    <span className={`text-xs font-bold tabular-nums ${Math.abs(formBreakdownTotal - formLineAmount) > 0.009 && formBreakdownTotal > 0 ? "text-amber-700" : "text-[#183d72]"}`}>
+                      {formatCurrency(formBreakdownTotal)} / {formatCurrency(formLineAmount)}
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {lineBreakdown.map(row => (
+                      <div key={row.key} className="flex gap-2">
+                        <input value={row.label} onChange={e => patchBreakdownRow(row.key, { label: e.target.value })}
+                          placeholder="e.g. Materials" className="min-w-0 flex-1 rounded-lg border border-[#cbdcf3] bg-white px-2.5 py-1.5 text-xs outline-none focus:border-[#4a6da7]" />
+                        <input value={row.amount} onChange={e => patchBreakdownRow(row.key, { amount: e.target.value })}
+                          type="number" min="0" step="0.01" placeholder="0.00"
+                          className="w-28 rounded-lg border border-[#cbdcf3] bg-white px-2.5 py-1.5 text-right text-xs tabular-nums outline-none focus:border-[#4a6da7]" />
+                        <button type="button" onClick={() => setLineBreakdown(rows => rows.filter(r => r.key !== row.key))}
+                          aria-label="Remove breakdown row" className="rounded-lg px-2 text-stone-400 hover:bg-white hover:text-red-600">×</button>
+                      </div>
+                    ))}
+                  </div>
+                  <button type="button" onClick={addBreakdownRow}
+                    className="mt-2 text-xs font-semibold text-[#3867a8] hover:text-[#183d72]">+ Add breakdown item</button>
+                </div>
+              )}
+
+              {!canWriteLines && itemModal.mode === "add" && (
+                <div className={`rounded-2xl border p-3 ${projectedOverAllocation > 0 ? "border-red-300 bg-red-50" : "border-emerald-200 bg-emerald-50"}`}>
+                  <div className="grid gap-2 text-xs sm:grid-cols-4">
+                    <div><div className="text-stone-500">Approved allocation</div><div className="mt-0.5 font-bold tabular-nums text-stone-800">{formatCurrency(approvedAllocation)}</div></div>
+                    <div><div className="text-stone-500">Already planned</div><div className="mt-0.5 font-bold tabular-nums text-stone-800">{formatCurrency(totalBudget)}</div></div>
+                    <div><div className="text-stone-500">Unallocated</div><div className="mt-0.5 font-bold tabular-nums text-stone-800">{formatCurrency(currentOutlineHeadroom)}</div></div>
+                    <div><div className="text-stone-500">This request</div><div className="mt-0.5 font-bold tabular-nums text-stone-800">{formatCurrency(formLineAmount)}</div></div>
+                  </div>
+                  {projectedOverAllocation > 0 ? (
+                    <p className="mt-3 text-xs leading-relaxed text-red-800"><strong>Over allocation by {formatCurrency(projectedOverAllocation)}.</strong> You may still submit; the Treasurer will see this warning and must record the decision against an EXCO resolution.</p>
+                  ) : (
+                    <p className="mt-3 text-xs text-emerald-800">Within the current approved allocation. Submission still waits for the Treasurer&apos;s approval.</p>
+                  )}
+                </div>
+              )}
+
+              {!canWriteLines && itemModal.mode === "add" && requestAttachments.length > 0 && (
+                <div className="rounded-2xl border border-[#d7e6fa] bg-white p-3">
+                  <div className="mb-2 text-xs font-bold text-[#183d72]">Attached evidence</div>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {requestAttachments.map(file => (
+                      <div key={file.storage_path} className="overflow-hidden rounded-xl border border-[#dce9fb] bg-[#f8fbff]">
+                        {file.mime_type.startsWith("image/") ? (
+                          <img src={file.preview_url} alt={file.file_name} className="h-24 w-full object-cover" />
+                        ) : (
+                          <div className="flex h-24 items-center justify-center bg-gradient-to-br from-[#edf5ff] to-white text-[#4a6da7]"><Paperclip size={20} /></div>
+                        )}
+                        <div className="flex items-center gap-2 px-2.5 py-2">
+                          <span className="min-w-0 flex-1 truncate text-[11px] font-medium text-stone-700">{file.file_name}</span>
+                          <button type="button" onClick={() => setRequestAttachments(files => files.filter(f => f.storage_path !== file.storage_path))}
+                            className="text-[11px] font-semibold text-red-500 hover:text-red-700">Remove</button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {itemForm.project_type === "income" && (
                 <div>
                   <label className={stmtLabel}>Grant or agreement</label>
@@ -1858,9 +2130,9 @@ function BudgetInner() {
 
               {!canWriteLines && (
                 <p className="rounded-lg border border-[#dce9fb] bg-[#f5f9ff] px-3 py-2 text-[11px] leading-relaxed text-stone-600">
-                  This is a <strong>request</strong>, not a change. The EXCO board is told it has been
-                  made, and it takes a decision from the Treasurer, General Manager, Bishop,
-                  Secretary or Finance Executive before the budget moves.
+                  This is a <strong>request</strong>, not a live change. It is sent to the
+                  <strong> Treasurer</strong>; only the Treasurer can approve or decline it, and
+                  the decision must cite the relevant EXCO resolution.
                 </p>
               )}
             </div>
@@ -1877,7 +2149,7 @@ function BudgetInner() {
                   ? "Saving…"
                   : canWriteLines
                   ? (itemModal.mode === "add" ? "Add line" : "Save changes")
-                  : "Submit request"}
+                  : "Submit for Treasurer approval"}
               </button>
             </div>
           </div>

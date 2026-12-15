@@ -2,16 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { notifyPeople } from "@/lib/notify";
 
-// Tell the EXCO board that a change to an approved budget has been asked for.
+// Tell the Treasurer that a live-budget line has been requested.
 //
-// An approved budget is a decision of the board, so a request to change one is
-// the board's business — not a private exchange between the ministry and
-// whoever happens to open the budget page next. Without this the request sat
-// in a panel that only someone already looking at that ministry would see.
-//
-// Recipients come from exco_board_contacts() (migration 167) rather than a
-// query here, because an EXCO member cannot read the People directory and the
-// join to get anybody's address would come back empty under their own session.
+// The meeting resolution still records the eventual decision, but the request
+// itself has one operational owner: the Treasurer.  Broadcasting it to the
+// entire EXCO made private line details look like a group task and contradicted
+// the approval route.  migration 306 exposes only the Treasurer's published
+// office contact through a definer function, so an EXCO member never needs
+// access to the people directory to trigger this notification.
 
 const CHANGE_WORDS: Record<string, string> = {
   add: "add a new line to",
@@ -45,7 +43,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Not your request" }, { status: 403 });
     }
 
-    const { data: board, error: rpcErr } = await supabase.rpc("exco_board_contacts");
+    const { data: board, error: rpcErr } = await supabase.rpc("treasurer_budget_contacts");
     if (rpcErr) return NextResponse.json({ error: rpcErr.message }, { status: 500 });
 
     const contacts = (board ?? []) as { name: string; email: string; office: string }[];
@@ -71,10 +69,10 @@ export async function POST(req: NextRequest) {
         `${who} has asked to ${CHANGE_WORDS[cr.change_type] ?? "change"} the approved ${cr.ministry} budget.`,
         `Line: ${project}${amount ? ` — ${amount}` : ""}.`,
         ...(proposed.special_notes ? [`Note given: ${String(proposed.special_notes)}`] : []),
-        "The change is not in effect. It takes a decision from the Treasurer, General Manager, Bishop, Secretary or Finance Executive before the budget moves.",
+        "The line is not in effect. It is waiting for the Treasurer's decision and the cited EXCO resolution.",
       ],
       path: `/budget?ministry=${encodeURIComponent(cr.ministry)}`,
-      cta: "Review the request",
+      cta: "Review budget line",
     });
 
     return NextResponse.json({ ok: true, notified: result.recorded, emailed: result.emailed });

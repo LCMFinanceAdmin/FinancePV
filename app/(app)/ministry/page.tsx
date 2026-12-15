@@ -47,11 +47,8 @@ interface BudgetChangeRequest {
   resolution_ref: string | null;
 }
 
-/** Who may decide one — migration 246's can_decide_budget_change. */
-const DECIDES_BUDGET = [
-  "TREASURER", "BISHOP", "SECRETARY", "GENERAL_MANAGER",
-  "FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3",
-];
+/** The Treasurer is the only operational approver for a live-line request. */
+const DECIDES_BUDGET = ["TREASURER"];
 
 const CHANGE_VERB: Record<string, string> = {
   add: "Add", edit: "Change", delete: "Remove",
