@@ -15,6 +15,7 @@ import { itemAppliesToMonth, itemsForRun, toCalcItem } from "@/lib/payroll/custo
 import { pcbForMonth } from "@/lib/payroll/pcb";
 import { suggestPcb, categoryFor, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
 import { bonusPcbForYear } from "@/lib/payroll/bonus-tax";
+import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
 import { ptptnForYear, recordedBalance, needsAttention, type PtptnRecord, type PtptnDeduction } from "@/lib/payroll/ptptn";
 import { PcbCell } from "@/components/payroll/pcb-cell";
 import { useToast, Toast } from "@/components/ui/toast";
@@ -276,6 +277,8 @@ export default function PayrollEmployeePage() {
   const [ptptnTaken, setPtptnTaken] = useState<PtptnDeduction[]>([]);
   const [rates, setRates] = useState<RateConfig | undefined>(undefined);
   const [bands, setBands] = useState<ContributionBand[]>([]);
+  /** Set when this year has no schedule of its own and borrowed one. */
+  const [scheduleFrom, setScheduleFrom] = useState<number | null>(null);
   const [canEdit, setCanEdit] = useState(false);
   // The signed-in person, for the employee form — it stamps who changed what.
   const [me, setMe] = useState<UserProfile | null>(null);
@@ -467,12 +470,16 @@ export default function PayrollEmployeePage() {
   useEffect(() => {
     (async () => {
       const [{ data }, { data: bandRows }] = await Promise.all([
-        supabase.from("payroll_statutory_rates").select("*").eq("year", year).maybeSingle(),
-        // PERKESO's schedule for the year — see migration 135.
-        supabase.from("payroll_contribution_bands").select("*").eq("year", year).order("wage_from"),
+        supabase.from("payroll_statutory_rates").select("*"),
+        // PERKESO's schedule — see migration 135. Every year is fetched, not
+        // just this one: a year nobody has keyed computes on the last one that
+        // was, rather than on no schedule at all. See lib/payroll/statutory-year.
+        supabase.from("payroll_contribution_bands").select("*").order("wage_from"),
       ]);
-      setRates((data as RateConfig) ?? undefined);
-      setBands((bandRows as ContributionBand[]) ?? []);
+      const schedule = scheduleFor((data as RateRow[]) ?? [], (bandRows as (ContributionBand & { year: number })[]) ?? [], year);
+      setRates(schedule.rates);
+      setBands(schedule.bands);
+      setScheduleFrom(schedule.inheritedFrom);
       await refreshCustomItems();
     })();
   }, [supabase, year, id, refreshCustomItems]);
@@ -1884,6 +1891,22 @@ export default function PayrollEmployeePage() {
             <button onClick={() => setYear(y => y + 1)} className="px-2 py-1 text-xs rounded-lg border border-stone-200 hover:bg-stone-50">›</button>
           </div>
         </div>
+        {/* A year with no PERKESO schedule of its own. Said plainly, because
+            the alternative this replaced was flat percentages that looked
+            like ordinary figures. See lib/payroll/statutory-year. */}
+        {current && scheduleFrom !== null && (
+          <div className="mb-3 flex items-start gap-2 rounded-xl border border-sky-300 bg-sky-50 px-3 py-2">
+            <AlertTriangle size={14} className="mt-0.5 shrink-0 text-sky-600" />
+            <p className="text-[12px] leading-relaxed text-sky-800">
+              <span className="font-semibold">
+                No PERKESO schedule recorded for {year}.
+              </span>{" "}
+              SOCSO, EIS and SKBBK are computed on the {scheduleFrom} schedule, the
+              latest one entered. The figures are right if PERKESO has not changed
+              the tables since — enter {year} under Payroll → Rates to be certain.
+            </p>
+          </div>
+        )}
         {/* A year nobody has revised. Said once, at the top, rather than left
             for whoever notices that two sheets read the same. */}
         {current && continuingFrom && (
