@@ -29,12 +29,14 @@ import { renderToFile } from "@react-pdf/renderer";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { YearlySheetPDF } from "@/components/payroll/yearly-sheet-pdf";
+import { YearlySheetPDF, YearlySheetsPDF } from "@/components/payroll/yearly-sheet-pdf";
 import { calcLine, grossBreakdownForMonth, grossForMonth, monthDays, type ContributionBand } from "@/lib/payroll/calc";
 import type { PayrollEmployee, PayrollSalary, PayrollEmployeeCustomItem } from "@/lib/types";
 
 const plain = process.argv.includes("--plain");
 const many = process.argv.includes("--many");
+/** The directory's stack: several statements in one file, one page each. */
+const stack = process.argv.includes("--stack");
 const YEAR = 2026;
 
 // One band, covering the invented wage. The real schedule is PERKESO's and
@@ -141,6 +143,42 @@ const grossParts = Array.from({ length: 12 }, (_, i) => {
     { year: YEAR, effectiveFrom: sal.effective_from },
   );
 });
+
+/**
+ * The stack the directory prints, checked for the one thing that can go wrong
+ * with it: a statement that is one page on its own becoming two in company,
+ * or the pages coming out in an order nobody asked for. Three people, three
+ * pages, each with its own name at the top left.
+ */
+if (stack) {
+  const names = ["AISYAH BINTI RAHMAN", "BENEDICT CHONG WEI LIM", "CYNTHIA MARGARET D'CRUZ"];
+  const sheets = names.map(full_name => ({
+    emp: { ...emp, full_name } as PayrollEmployee,
+    year: YEAR, monthLines, thirteenth: null,
+    pcbArr: monthLines.map(l => l.pcb), customItemsByMonth, effMonth: 1, grossParts,
+    ptptnClosing: null,
+  }));
+  const stackOut = join(dir, "salary-statement-preview-stack.pdf");
+  await renderToFile(createElement(YearlySheetsPDF, { year: YEAR, sheets }), stackOut);
+
+  const { getDocument: load } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const book = await load({ url: pathToFileURL(stackOut).href, useSystemFonts: true }).promise;
+  const problems: string[] = [];
+  if (book.numPages !== names.length) {
+    problems.push(`${names.length} statements came out as ${book.numPages} pages`);
+  }
+  for (let p = 1; p <= Math.min(book.numPages, names.length); p++) {
+    const { items } = await (await book.getPage(p)).getTextContent();
+    const words = (items as { str: string }[]).map(i => i.str).join(" ");
+    if (!words.includes(names[p - 1])) problems.push(`page ${p} is not ${names[p - 1]}`);
+    if (!words.includes("Yearly Salary Statement")) problems.push(`page ${p} has no title`);
+  }
+  process.stdout.write(`\n${stackOut}\nPages: ${book.numPages}\n`);
+  process.stdout.write(problems.length
+    ? problems.map(p => `  ${p}\n`).join("")
+    : "  three statements, three pages, each with its own name and title\n");
+  process.exit(problems.length ? 1 : 0);
+}
 
 await renderToFile(
   createElement(YearlySheetPDF, {

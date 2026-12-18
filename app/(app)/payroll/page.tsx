@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Building2, CalendarClock, CheckCircle2, ChevronRight, Church, Download, FileText, HandCoins, Pencil, Percent, Plus, Search, SlidersHorizontal, Table2, Trash2, UserX, Users, Wallet, X, GraduationCap } from "lucide-react";
+  AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Building2, CalendarClock, CheckCircle2, ChevronRight, Church, Download, FileText, HandCoins, Pencil, Percent, Plus, Printer, Search, SlidersHorizontal, Table2, Trash2, UserX, Users, Wallet, X, GraduationCap } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
 import { logPayrollAudit } from "@/lib/payroll/audit";
@@ -54,6 +54,7 @@ function postingLabel(e: PayrollEmployee): string {
 
 
 import { EmployeeModal } from "@/components/payroll/employee-modal";
+import { YearlySheetsModal } from "@/components/payroll/yearly-sheets-modal";
 
 
 // ─── Directory page ───────────────────────────────────────────────────────────
@@ -106,6 +107,16 @@ export default function PayrollPage() {
   const [sortAsc, setSortAsc] = useState(true);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  /**
+   * The list whose statements are being printed, as it stood when the button
+   * was pressed.
+   *
+   * A snapshot rather than the live list: the modal loads a year's records for
+   * everybody on it, and handing it an array rebuilt on every keystroke would
+   * have it start again each time. It is also the honest answer to "which
+   * people did I print?" -- the stack is the list that was on screen.
+   */
+  const [sheetList, setSheetList] = useState<PayrollEmployee[] | null>(null);
   const [showStatus, setShowStatus] = useState<"ACTIVE" | "RESIGNED" | "ALL">("ACTIVE");
   /**
    * Several at once. One chip at a time could not answer the questions the
@@ -725,6 +736,14 @@ export default function PayrollPage() {
                 <Download size={14} /> Export CSV
               </button>
             )}
+            {/* Beside the summary because both answer for the same list: one
+                says what it costs, the other hands everybody their statement. */}
+            <button onClick={() => setSheetList(sorted)}
+              disabled={sorted.length === 0}
+              title={`Yearly salary statements for ${sorted.length === employees.length ? "every employee" : `these ${sorted.length}`}`}
+              className="shrink-0 flex items-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2 text-sm font-semibold text-stone-600 transition-colors hover:bg-blue-50/50 hover:border-[#4a6da7]/40 hover:text-[#4a6da7] disabled:opacity-40">
+              <Printer size={14} /> Print statements
+            </button>
             <button onClick={() => (summary ? setSummary(null) : buildSummary(sorted))}
               disabled={summaryBusy}
               className="shrink-0 rounded-xl border border-stone-200 px-3 py-2 text-sm font-semibold text-stone-600 transition-colors hover:bg-stone-50 disabled:opacity-40">
@@ -1021,6 +1040,14 @@ export default function PayrollPage() {
           departments={[...new Set(employees.map(e => e.department).filter(Boolean))].sort()}
           onClose={() => setShowModal(false)}
           onSaved={() => { setShowModal(false); loadEmployees(); }} />
+      )}
+
+      {sheetList && (
+        <YearlySheetsModal employees={sheetList}
+          filterNote={sheetList.length === employees.length ? null
+            : [tags.length ? tags.join(", ").toLowerCase() : null, ...describeFilter(filter)]
+                .filter(Boolean).join(" · ") || "as filtered"}
+          onClose={() => setSheetList(null)} />
       )}
     </div>
   );
