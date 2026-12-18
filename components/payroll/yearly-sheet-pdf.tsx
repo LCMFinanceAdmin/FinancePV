@@ -1,6 +1,6 @@
 "use client";
 import { Document, Page, Text, View, StyleSheet } from "@react-pdf/renderer";
-import type { PayrollEmployee, PayrollSalary, PayrollEmployeeCustomItem } from "@/lib/types";
+import type { PayrollEmployee, PayrollEmployeeCustomItem } from "@/lib/types";
 import { makeUpRows, otherInGrossByMonth } from "@/lib/payroll/gross-make-up";
 import type { CalcLine, GrossBreakdown } from "@/lib/payroll/calc";
 import { isProbationMonth } from "@/lib/payroll/probation";
@@ -36,7 +36,6 @@ const B = "#4a6da7";   // brand blue
 const DB = "#3d5c8f";  // dark blue border
 const S50 = "#fafaf9"; const S100 = "#f5f5f4"; const S200 = "#e7e5e4";
 const S500 = "#78716c"; const S700 = "#44403c"; const S800 = "#292524";
-const A50 = "#fffbeb"; const A300 = "#fcd34d"; const A700 = "#b45309";
 const G50 = "#f0fdf4"; const G700 = "#15803d"; const G800 = "#166534";
 const R50 = "#fef2f2"; const R700 = "#b91c1c"; const R800 = "#991b1b";
 const W = "#ffffff";
@@ -51,36 +50,21 @@ const C_LCM = SHEET.lcm;
 
 const s = StyleSheet.create({
   page: { fontFamily: "Helvetica", fontSize: 7, padding: 22, color: S800, backgroundColor: W },
-  hdr: { alignItems: "center", marginBottom: 9 },
+  hdr: { alignItems: "center", marginBottom: 9, position: "relative" },
   org: { fontSize: 6.5, color: S500, marginBottom: 2, letterSpacing: 1.5 },
-  // Half again on the title, now that it carries whose statement it is. A
-  // stack of these is flipped through looking for one person, and the name
-  // was only ever inside the profile table underneath.
+  // Whose statement it is, pinned to the top left corner. Out of the flow —
+  // like the page number, and for the same reason — so that what the title
+  // is centred on is the paper and not what is left of it after the name.
+  // The width is the room there is before the title starts.
+  hdrName: { position: "absolute", left: 0, top: 1, maxWidth: 195, fontSize: 11, fontFamily: "Helvetica-Bold", color: S800 },
+  // Half again on the title, and it names the year rather than leaving it to
+  // a caption underneath. It is the one line read from across a desk.
   title: { fontSize: 22.5, fontFamily: "Helvetica-Bold", color: S800, marginBottom: 2 },
-  // The year used to be the largest thing on the page, because it was what
-  // somebody read first when a stack of these was flipped through. The title
-  // line carries the name now and does that job better, so the year steps
-  // back to the caption it reads as. That is also what paid for the title's
-  // extra height: this document does not scale itself to the paper the way
-  // the printed markup does, and the make-up block beneath it had just grown
-  // by two rows. Two 22.5pt lines stacked put it on a second page.
-  sub: { fontSize: 12, fontFamily: "Helvetica-Bold", color: B, letterSpacing: 0.5 },
   secBar: { backgroundColor: B, color: W, fontSize: 6.5, fontFamily: "Helvetica-Bold", padding: "3 6", textTransform: "uppercase", letterSpacing: 0.8 },
   pRow: { flexDirection: "row", borderBottom: `0.5 solid ${S200}` },
   pLbl: { width: "18%", backgroundColor: S50, padding: "3 6", color: S500, fontSize: 6.5 },
   pVal: { width: "32%", padding: "3 6", fontFamily: "Helvetica-Bold", color: S800, fontSize: 6.5 },
   pTable: { border: `1 solid ${S200}`, marginBottom: 7 },
-  spBox: { border: `1 solid ${A300}`, backgroundColor: A50, padding: "5 8", marginBottom: 7 },
-  spTitle: { fontSize: 6.5, fontFamily: "Helvetica-Bold", color: A700, marginBottom: 3, textTransform: "uppercase", letterSpacing: 0.8 },
-  spRow: { flexDirection: "row", flexWrap: "wrap" },
-  spItem: { border: `0.5 solid ${A300}`, backgroundColor: W, padding: "3 5", marginRight: 5, marginBottom: 3 },
-  spLbl: { fontSize: 6, color: A700, fontFamily: "Helvetica-Bold", textTransform: "uppercase" },
-  spAmt: { fontSize: 8.5, fontFamily: "Helvetica-Bold", color: S800, marginTop: 1 },
-  spSub: { fontSize: 5.5, color: S500, marginTop: 1 },
-  spItemR: { border: `0.5 solid #fca5a5`, backgroundColor: W },
-  spItemG: { border: `0.5 solid #86efac`, backgroundColor: W },
-  spLblR: { color: R700 }, spAmtR: { color: R700 },
-  spLblG: { color: G700 }, spAmtG: { color: G700 },
   tbl: { border: `1 solid ${S200}` },
   thr: { flexDirection: "row" },
   tr: { flexDirection: "row", borderBottom: `0.5 solid ${S200}` },
@@ -166,7 +150,6 @@ const C = { mo:32, gr:54, pcb:42, ee:46, er:46, se:40, sr:40, sk:36, ie:40, ir:4
 export interface YearlySheetPDFProps {
   emp: PayrollEmployee;
   year: number;
-  salary: PayrollSalary;
   monthLines: CalcLine[];
   thirteenth: CalcLine | null;
   pcbArr: number[];
@@ -198,7 +181,7 @@ export interface YearlySheetPDFProps {
   ptptnClosing?: number | null;
 }
 
-export function YearlySheetPDF({ emp, year, salary, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing }: YearlySheetPDFProps) {
+export function YearlySheetPDF({ emp, year, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing }: YearlySheetPDFProps) {
   const customCols: { label: string; type: "allowance" | "deduction" }[] = [];
   const seen = new Set<string>();
   for (let m = 1; m <= 13; m++) for (const ci of customItemsByMonth[m] ?? []) {
@@ -229,9 +212,6 @@ export function YearlySheetPDF({ emp, year, salary, monthLines, thirteenth, pcbA
   const allL = thirteenth ? [...monthLines, thirteenth] : monthLines;
   const sum = (fn: (l: CalcLine) => number) => allL.reduce((s,l)=>s+fn(l),0);
 
-  const hasF = Number(salary.family_allowance)>0;
-  const hasS = Number(salary.stm_allowance)>0;
-  const hasE = Number(salary.experience_bonus)>0;
   const eplAnn = sum(l=>l.eplDeduction); const hasEpl = eplAnn>0;
   const ptptnAnn = sum(l=>Number(l.ptptnDeduction ?? 0)); const hasPtptn = ptptnAnn>0;
   // Unpaid leave, where any was taken. A column kept off a sheet that has none
@@ -239,9 +219,7 @@ export function YearlySheetPDF({ emp, year, salary, monthLines, thirteenth, pcbA
   // falls with nothing on the page to account for it is the one figure
   // somebody will query and nobody will be able to answer.
   const unpaidAnn = sum(l=>Number(l.unpaidLeave?.amount ?? 0));
-  const unpaidDaysAnn = sum(l=>Number(l.unpaidLeave?.days ?? 0));
   const hasUnpaid = unpaidAnn>0;
-  const hasAny = hasF||hasS||hasE||hasEpl||hasUnpaid||customCols.length>0;
   const posting = emp.posting_type==="CHURCH"?emp.church_name:emp.posting_type==="OFFICE"?"Head Office":emp.department||"—";
 
   const noRight = { borderRight: 0 } as const;
@@ -261,9 +239,9 @@ export function YearlySheetPDF({ emp, year, salary, monthLines, thirteenth, pcbA
 
         {/* Header */}
         <View style={s.hdr}>
+          <Text style={s.hdrName}>{emp.full_name}</Text>
           <Text style={s.org}>LUTHERAN CHURCH IN MALAYSIA</Text>
-          <Text style={s.title}>Employee Salary Statement — {emp.full_name}</Text>
-          <Text style={s.sub}>Year {year}</Text>
+          <Text style={s.title}>Yearly Salary Statement — {year}</Text>
         </View>
 
         {/* Employee profile */}
@@ -287,23 +265,13 @@ export function YearlySheetPDF({ emp, year, salary, monthLines, thirteenth, pcbA
           </View>
         </View>
 
-        {/* Special items */}
-        {hasAny && (
-          <View style={s.spBox}>
-            <Text style={s.spTitle}>Special / Non-Statutory Items</Text>
-            <View style={s.spRow}>
-              {hasF && <View style={s.spItem}><Text style={s.spLbl}>Family Allowance</Text><Text style={s.spAmt}>RM {n(Number(salary.family_allowance))} /month</Text><Text style={s.spSub}>Annual: RM {n(Number(salary.family_allowance)*12)}</Text></View>}
-              {hasS && <View style={s.spItem}><Text style={s.spLbl}>STM Allowance</Text><Text style={s.spAmt}>RM {n(Number(salary.stm_allowance))} /month</Text><Text style={s.spSub}>Annual: RM {n(Number(salary.stm_allowance)*12)}</Text></View>}
-              {hasE && <View style={s.spItem}><Text style={s.spLbl}>Experience Bonus</Text><Text style={s.spAmt}>RM {n(Number(salary.experience_bonus))} /month</Text><Text style={s.spSub}>Annual: RM {n(Number(salary.experience_bonus)*12)}</Text></View>}
-              {hasEpl && <View style={[s.spItem, s.spItemR]}><Text style={[s.spLbl, s.spLblR]}>EPL Deduction</Text><Text style={[s.spAmt, s.spAmtR]}>RM {n(eplAnn)} annual</Text><Text style={s.spSub}>Loan repayment</Text></View>}
-              {hasPtptn && <View style={[s.spItem, s.spItemR]}><Text style={[s.spLbl, s.spLblR]}>PTPTN</Text><Text style={[s.spAmt, s.spAmtR]}>RM {n(ptptnAnn)} annual</Text><Text style={s.spSub}>{ptptnClosing === null || ptptnClosing === undefined ? "Withheld and remitted to PTPTN" : `Our record at year end: RM ${n(ptptnClosing)}`}</Text></View>}
-              {hasUnpaid && <View style={[s.spItem, s.spItemR]}><Text style={[s.spLbl, s.spLblR]}>Unpaid leave</Text><Text style={[s.spAmt, s.spAmtR]}>RM {n(unpaidAnn)} annual</Text><Text style={s.spSub}>{unpaidDaysAnn} {unpaidDaysAnn===1?"day":"days"} — statutory on the full wage</Text></View>}
-              {customCols.map(col => { const t=cTotal(col); if(!t) return null; const a=col.type==="allowance";
-                return <View key={col.label} style={[s.spItem, a?s.spItemG:s.spItemR]}><Text style={[s.spLbl, a?s.spLblG:s.spLblR]}>{col.label.toUpperCase()} ({a?"allowance":"deduction"})</Text><Text style={[s.spAmt, a?s.spAmtG:s.spAmtR]}>{a?"+":"−"}RM {n(t)} annual</Text></View>;
-              })}
-            </View>
-          </View>
-        )}
+        {/* The special / non-statutory band used to sit here: family and STM
+            allowance, the experience bonus, EPL, PTPTN, unpaid leave and any
+            custom item, each as a chip with a monthly and an annual figure.
+            It was set at 6pt and nobody could read it, and every figure on it
+            is already somewhere else — the allowances inside the gross and
+            the make-up block, the rest in columns of their own. The height it
+            cost is now the bottom half of the sheet's. */}
 
         {/* Table */}
         <View style={s.tbl}>
@@ -506,6 +474,7 @@ export function YearlySheetPDF({ emp, year, salary, monthLines, thirteenth, pcbA
             </Text>
           )}
           {hasEpl && <Text style={[s.nl,{color:R700}]}>EPL (red): loan repayment deducted from net salary.</Text>}
+          {hasPtptn && <Text style={[s.nl,{color:R700}]}>PTPTN (red): withheld from pay and remitted to PTPTN — LCM is not the lender.{ptptnClosing === null || ptptnClosing === undefined ? "" : ` Our record of the debt at year end: RM ${n(ptptnClosing)}.`}</Text>}
           {hasUnpaid && <Text style={[s.nl,{color:R700}]}>UNPAID: days taken without pay, at the month&rsquo;s gross over its calendar days. Taken off take-home after EPF, SOCSO and EIS, which stay on the full wage.</Text>}
           {customCols.filter(c=>c.type==="allowance").length>0 && <Text style={[s.nl,{color:G700}]}>Green columns: special allowances.</Text>}
           {customCols.filter(c=>c.type==="deduction").length>0 && <Text style={[s.nl,{color:R700}]}>Red columns: additional deductions.</Text>}

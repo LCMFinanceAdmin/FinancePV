@@ -76,9 +76,6 @@ const salaryFor = (month: number): PayrollSalary =>
   // date against every line of the block underneath the table.
   many ? ({ ...confirmed, base_salary: 2800 + month * 25 } as unknown as PayrollSalary)
        : (month < 6 ? onProbation : confirmed);
-/** The row the sheet header quotes — the one in force at the end of the year. */
-const salary = confirmed;
-
 const customItemsByMonth: Record<number, PayrollEmployeeCustomItem[]> = {};
 if (!plain) {
   for (let m = 3; m <= 12; m++) {
@@ -147,9 +144,9 @@ const grossParts = Array.from({ length: 12 }, (_, i) => {
 
 await renderToFile(
   createElement(YearlySheetPDF, {
-    emp, year: YEAR, salary, monthLines, thirteenth: null,
+    emp, year: YEAR, monthLines, thirteenth: null,
     pcbArr: monthLines.map(l => l.pcb), customItemsByMonth, effMonth: 1, grossParts,
-    // So the PTPTN tile's closing line is exercised rather than taken on
+    // So the PTPTN note's closing line is exercised rather than taken on
     // trust. 120 a month from March is 1,200 off a record of 9,400.
     ptptnClosing: plain ? null : 8200,
   }),

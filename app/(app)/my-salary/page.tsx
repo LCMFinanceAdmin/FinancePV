@@ -230,7 +230,6 @@ function MySalaryInner() {
         <YearlySheetPDF
           emp={emp}
           year={year}
-          salary={sheet.salary}
           monthLines={sheet.monthLines}
           thirteenth={sheet.thirteenth}
           pcbArr={sheet.pcbArr}

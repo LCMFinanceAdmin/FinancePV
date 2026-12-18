@@ -3263,7 +3263,7 @@ export default function PayrollEmployeePage() {
 
       {showYearlySheet && current && (
         <YearlySheetModal
-          emp={emp} year={year} salary={current}
+          emp={emp} year={year}
           monthLines={monthLines} thirteenth={thirteenth}
           pcbArr={pcbFinal} customItemsByMonth={customItemsByMonth}
           effMonth={effMonth} grossParts={monthLines.map((l, i) => grossPartsFor(i + 1, l))}
@@ -3279,7 +3279,7 @@ export default function PayrollEmployeePage() {
 }
 
 // ─── Yearly Sheet Modal ──────────────────────────────────────────────────────
-function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, adjustments, loans, dateJoined, postings, onClose }: {
+function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, adjustments, loans, dateJoined, postings, onClose }: {
   emp: PayrollEmployee;
   /**
    * When they joined LCM, and where they have served — both from the
@@ -3290,7 +3290,6 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
   dateJoined: string | null;
   postings: PostingRow[];
   year: number;
-  salary: PayrollSalary;
   monthLines: CalcLine[];
   thirteenth: CalcLine | null;
   pcbArr: number[];
@@ -3427,14 +3426,19 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
       #ys-print-area table th div:first-child { font-size: 20px !important; }
       #ys-print-area table th div:last-child  { font-size: 18px !important; }
 
-      #ys-print-area .ys-head > div:nth-child(1) { font-size: 21px !important; }
-      /* Fifteen more than the 30 it was set at, now that it carries the name
-         as well as the title. The sheet is laid out at about twice the size
-         it prints at and then scaled to fit, so there is room on the line
-         for both — a long name wraps to a second centred line rather than
-         running off the paper, and the fit step absorbs the height. */
-      #ys-print-area .ys-head > div:nth-child(2) { font-size: 45px !important; }
-      #ys-print-area .ys-head > div:nth-child(3) { font-size: 24px !important; }
+      /* The three lines of the header, each addressed by name rather than by
+         position: the employee's name is positioned out of the flow now, and
+         nth-child stopped meaning what it used to.
+
+         Forty-five on the title is fifteen more than it was set at before it
+         had to be read from across a desk, and the name sits at the thirty
+         the title gave up. The sheet is laid out at about twice the size it
+         prints at and then scaled to fit, so there is room for both on the
+         line; a name long enough to reach the title wraps inside its third
+         rather than pushing anything along. */
+      #ys-print-area .ys-head .ys-head-org   { font-size: 21px !important; }
+      #ys-print-area .ys-head .ys-head-title { font-size: 45px !important; }
+      #ys-print-area .ys-head .ys-head-name  { font-size: 30px !important; }
       #ys-print-area .ys-caption { font-size: 22px !important; }
       #ys-print-area .ys-notes,
       #ys-print-area .ys-notes p { font-size: 20px !important; }
@@ -3730,10 +3734,6 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
     return allMonths().reduce((s, l) => s + fn(l), 0);
   }
 
-  // Special items for highlight box
-  const hasFamily = Number(salary.family_allowance) > 0;
-  const hasStm = Number(salary.stm_allowance) > 0;
-  const hasExp = Number(salary.experience_bonus) > 0;
   const annualEpl = sum(l => l.eplDeduction);
   const hasEpl = annualEpl > 0;
   // PTPTN sits beside EPL and wears the same red, because the two are the same
@@ -3741,7 +3741,6 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
   // them LCM's. The difference is only who is owed.
   const annualPtptn = sum(l => l.ptptnDeduction);
   const hasPtptn = annualPtptn > 0;
-  const specialCustom = customCols; // all custom items are "special"
 
   /**
    * What was changed on this year, reduced to what a signed sheet can carry.
@@ -3764,8 +3763,6 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
   /** "Mar 2025" — a loan runs across years, so the year has to be said. */
   const ym = (d: { year: number; month: number }) => `${MONTH_SHORT[d.month - 1]} ${d.year}`;
   const revLabel = "ys-rev-lab w-[76px] shrink-0 text-[9.5px] font-bold uppercase tracking-wider text-stone-400";
-
-  const hasAnySpecial = hasFamily || hasStm || hasExp || hasEpl || hasPtptn || specialCustom.length > 0;
 
   const emailSubject = `${emp.full_name} — Salary Sheet ${year}`;
   const emailBody = `Please find attached the ${year} Yearly Salary Statement for ${emp.full_name}.\n\nAnnual Gross: RM ${num(sum(l => l.gross))}\nAnnual Net:   RM ${num(sum(l => l.net))}\n\nLutheran Church in Malaysia`;
@@ -3831,7 +3828,7 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
     try {
       const { pdf } = await import("@react-pdf/renderer");
       const blob = await pdf(
-        <YearlySheetPDF emp={emp} year={year} salary={salary} monthLines={monthLines}
+        <YearlySheetPDF emp={emp} year={year} monthLines={monthLines}
           thirteenth={thirteenth} pcbArr={pcbArr} customItemsByMonth={customItemsByMonth}
           effMonth={effMonth} grossParts={grossParts}
           qualificationLabel={qualificationLabel} qualificationAmount={qualificationAmount}
@@ -3933,17 +3930,23 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
               ? { zoom: previewScale, width: PRINTABLE.width / previewScale, padding: 0 }
               : { maxWidth: 1400, margin: "0 auto" }}>
 
-        {/* Header */}
-        <div className="ys-head text-center mb-4">
-          <div className="text-[11px] text-stone-500 uppercase tracking-widest mb-0.5">Lutheran Church in Malaysia</div>
-          {/* Whose statement it is, on the title line.
-              
-              A stack of these is flipped through by somebody looking for one
-              person, and until now the only name on the front was inside the
-              profile table in 12px type. It is set large and bold for the
-              same reason the year is: both are read at arm's length. */}
-          <div className="text-xl font-bold text-stone-800">Employee Salary Statement — {emp.full_name}</div>
-          <div className="text-sm text-stone-500">Year {year}</div>
+        {/* Header — whose statement it is, then what it is.
+
+            The name is pinned to the left and taken out of the flow, so that
+            what the title is centred on is the sheet of paper and not
+            whatever is left of the line beside the name. A stack of these is
+            flipped through looking for one person, which is why the name
+            leads. The title says what the document is and which year it
+            covers — the year used to be a caption of its own underneath, and
+            a line that only ever holds four characters is better spent as
+            part of the line above it.
+
+            Each of the three is sized by a rule of its own in the stylesheet
+            at the top of this component. */}
+        <div className="ys-head relative text-center mb-4">
+          <div className="ys-head-name absolute left-0 top-1/2 -translate-y-1/2 max-w-[32%] text-left font-bold text-stone-800 leading-tight">{emp.full_name}</div>
+          <div className="ys-head-org text-[11px] text-stone-500 uppercase tracking-widest mb-0.5">Lutheran Church in Malaysia</div>
+          <div className="ys-head-title text-xl font-bold text-stone-800 leading-tight">Yearly Salary Statement — {year}</div>
         </div>
 
         {/* Employee profile table */}
@@ -4011,68 +4014,23 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
           </table>
         </div>
 
-        {/* Special items highlight box */}
-        {hasAnySpecial && (
-          <div className="border border-amber-300 bg-amber-50 rounded-lg p-3 mb-4">
-            <div className="text-[11px] font-bold text-amber-700 uppercase tracking-wider mb-2">Special / Non-Statutory Items</div>
-            <div className="flex flex-wrap gap-3">
-              {hasFamily && (
-                <div className="bg-white border border-amber-200 rounded-lg px-3 py-2 min-w-[160px]">
-                  <div className="text-[10px] text-amber-600 font-semibold uppercase">Family Allowance</div>
-                  <div className="text-sm font-bold text-stone-800 font-mono">RM {num(Number(salary.family_allowance))}<span className="text-[10px] font-normal text-stone-400"> /month</span></div>
-                  <div className="text-[10px] text-stone-500">Annual: RM {num(Number(salary.family_allowance) * 12)}</div>
-                </div>
-              )}
-              {hasStm && (
-                <div className="bg-white border border-amber-200 rounded-lg px-3 py-2 min-w-[160px]">
-                  <div className="text-[10px] text-amber-600 font-semibold uppercase">STM Allowance</div>
-                  <div className="text-sm font-bold text-stone-800 font-mono">RM {num(Number(salary.stm_allowance))}<span className="text-[10px] font-normal text-stone-400"> /month</span></div>
-                  <div className="text-[10px] text-stone-500">Annual: RM {num(Number(salary.stm_allowance) * 12)}</div>
-                </div>
-              )}
-              {hasExp && (
-                <div className="bg-white border border-amber-200 rounded-lg px-3 py-2 min-w-[160px]">
-                  <div className="text-[10px] text-amber-600 font-semibold uppercase">Experience Bonus</div>
-                  <div className="text-sm font-bold text-stone-800 font-mono">RM {num(Number(salary.experience_bonus))}<span className="text-[10px] font-normal text-stone-400"> /month</span></div>
-                  <div className="text-[10px] text-stone-500">Annual: RM {num(Number(salary.experience_bonus) * 12)}</div>
-                </div>
-              )}
-              {hasEpl && (
-                <div className="bg-white border border-red-200 rounded-lg px-3 py-2 min-w-[160px]">
-                  <div className="text-[10px] text-red-600 font-semibold uppercase">EPL Deduction</div>
-                  <div className="text-sm font-bold text-red-700 font-mono">RM {num(annualEpl)}<span className="text-[10px] font-normal text-stone-400"> annual</span></div>
-                  <div className="text-[10px] text-stone-500">Loan repayment installments</div>
-                </div>
-              )}
-              {/* Without this the panel could be opened by hasPtptn and then
-                  render nothing — a heading over an empty box. */}
-              {hasPtptn && (
-                <div className="bg-white border border-red-200 rounded-lg px-3 py-2 min-w-[160px]">
-                  <div className="text-[10px] text-red-600 font-semibold uppercase">PTPTN</div>
-                  <div className="text-sm font-bold text-red-700 font-mono">RM {num(annualPtptn)}<span className="text-[10px] font-normal text-stone-400"> annual</span></div>
-                  {/* Our record, never "balance". LCM is directed to deduct and
-                      remit; it is not the lender and cannot know the rest. */}
-                  <div className="text-[10px] text-stone-500">
-                    {ptptnClosing === null || ptptnClosing === undefined
-                      ? "No balance advised by PTPTN"
-                      : `Our record at year end: RM ${num(ptptnClosing)}`}
-                  </div>
-                </div>
-              )}
-              {specialCustom.map(col => {
-                const annual = customColTotal(col);
-                if (annual === 0) return null;
-                const isAllowance = col.type === "allowance";
-                return (
-                  <div key={col.label} className={`bg-white border rounded-lg px-3 py-2 min-w-[160px] ${isAllowance ? "border-green-200" : "border-red-200"}`}>
-                    <div className={`text-[10px] font-semibold uppercase ${isAllowance ? "text-green-600" : "text-red-600"}`}>{col.label} <span className="normal-case font-normal">({isAllowance ? "allowance" : "deduction"})</span></div>
-                    <div className={`text-sm font-bold font-mono ${isAllowance ? "text-green-700" : "text-red-700"}`}>{isAllowance ? "+" : "−"}RM {num(annual)}<span className="text-[10px] font-normal text-stone-400"> annual</span></div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        {/* The special / non-statutory band used to sit here: family and STM
+            allowance, the experience bonus, EPL, PTPTN, unpaid leave and any
+            custom item, each as a chip carrying a monthly and an annual
+            figure.
+
+            It was the one block on the sheet with no rule in the print
+            stylesheet above, so while everything around it was restated at
+            19 to 22 pixels for paper it stayed at the 10 it wears on screen
+            — about five pixels once the sheet is scaled to fit, which is not
+            a size anybody reads. Every figure on it is already somewhere
+            else: the allowances inside the gross and the make-up block, EPL
+            and PTPTN and unpaid leave in columns of their own with an annual
+            row underneath. The one thing it held alone — what LCM's record
+            of the PTPTN debt stood at — has moved to the notes.
+
+            What it cost in height now belongs to the blocks below it, which
+            the fit step spends by printing the whole sheet larger. */}
 
         {/* Postings — where they have served, and for how long.
             
@@ -4277,7 +4235,7 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
         <div className="ys-notes text-[10px] text-stone-400 mb-6 space-y-0.5">
           <p>EPF / SOCSO / EIS auto-calculated. PCB values as entered. Current-year increment effective from {["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"][effMonth - 1]}.</p>
           {hasEpl && <p className="text-red-500">EPL column (highlighted red): loan repayment deductions included in monthly net.</p>}
-          {hasPtptn && <p className="text-red-500">PTPTN column (highlighted red): withheld from pay and remitted to PTPTN. LCM is not the lender.</p>}
+          {hasPtptn && <p className="text-red-500">PTPTN column (highlighted red): withheld from pay and remitted to PTPTN. LCM is not the lender.{ptptnClosing === null || ptptnClosing === undefined ? "" : ` Our record of the debt at year end: RM ${num(ptptnClosing)}.`}</p>}
           {customCols.filter(c => c.type === "allowance").length > 0 && <p className="text-green-600">Green columns: special allowances included in gross/net calculation.</p>}
           {customCols.filter(c => c.type === "deduction").length > 0 && <p className="text-red-500">Red columns: additional deductions subtracted from net.</p>}
         </div>
