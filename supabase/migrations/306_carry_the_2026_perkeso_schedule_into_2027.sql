@@ -103,3 +103,26 @@ select year, wage_from, wage_to, socso_ee, socso_er, eis, skbbk
  where wage_from = 2700 order by year;
 
 commit;
+
+-- APPLIED 18 December 2026, on Finance's instruction.
+--
+-- Landed as 64 bands, not the 60 this file was written against: migration
+-- 307 has since added PERKESO's four bands below RM100 to 2026, and this
+-- copies whatever 2026 holds, so 2027 picked them up too. Both years now run
+-- 0.00 to 5,900 with no gap.
+--
+-- Verified after applying:
+--   2025 60 bands · 2026 64 · 2027 64
+--   2026 vs 2027, every figure compared:  0 differences
+--   rates row identical to 2026 but for skbbk_from_month 1 and no
+--   mandatory-until month, which is the one change this migration makes
+--
+-- CHANGED NO FIGURE ANYWHERE, and was not expected to. lib/payroll/
+-- statutory-year was already giving 2027 the 2026 schedule with the SKBBK
+-- month reset to January, which is exactly the row now stored. The value of
+-- applying it is that 2027 is visible on the rates page as a year somebody
+-- can check and correct, rather than silently inherited.
+--
+-- STILL UNVERIFIED against PERKESO's own 2027 schedule. updated_by says so
+-- on the row. If PERKESO publishes different figures for 2027, edit that
+-- year on the rates page; nothing needs re-running.
