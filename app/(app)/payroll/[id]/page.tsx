@@ -5,24 +5,23 @@ import Link from "next/link";
 import { ArrowLeft, Wallet, TrendingUp, TrendingDown, Minus, Clock, Table2, Download, Printer, Plus, X, Share2, ListPlus, Trash2, HandCoins, FolderOpen, User, Receipt, ExternalLink, Scale, Pencil, Repeat, ChevronDown, Church, GraduationCap, AlertTriangle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
-import { calcLine, ageAt, incrementEffectiveMonth, incrementAwardYear, grossForMonth, monthDays, grossBreakdownForMonth, thirteenthMonthItems, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
+import { calcLine, ageAt, incrementEffectiveMonth, monthDays, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
 import { makeUpRows, otherInGrossByMonth, type MakeUpRow } from "@/lib/payroll/gross-make-up";
-import { installmentForMonth, outstandingAfter } from "@/lib/payroll/loan";
+import { yearSheetEngine } from "@/lib/payroll/year-sheet-records";
+import { outstandingAfter } from "@/lib/payroll/loan";
 import { groupAdjustments, compressMonths } from "@/lib/payroll/adjustment-range";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
-import { thirteenthMonthFor, thirteenthMonthPartsForYear, THIRTEENTH_BASE_FROM_YEAR } from "@/lib/payroll/thirteenth-month";
 import { postingHistory, lcmService, involvementFrom, inYears, type PostingRow } from "@/lib/church/postings";
-import { itemAppliesToMonth, itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
+import { itemAppliesToMonth } from "@/lib/payroll/custom-items";
 import { pcbForMonth } from "@/lib/payroll/pcb";
 import { suggestPcb, categoryFor, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
-import { bonusPcbForYear } from "@/lib/payroll/bonus-tax";
 import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
 import { pctOf } from "@/lib/payroll/people-summary";
 import { ptptnForYear, recordedBalance, needsAttention, type PtptnRecord, type PtptnDeduction } from "@/lib/payroll/ptptn";
 import { PcbCell } from "@/components/payroll/pcb-cell";
 import { useToast, Toast } from "@/components/ui/toast";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { inForceFor, inForceOrEarliest } from "@/lib/payroll/salary-in-force";
+import { inForceFor } from "@/lib/payroll/salary-in-force";
 import { probationFacts, isProbationMonth } from "@/lib/payroll/probation";
 import { serviceSpan } from "@/lib/payroll/service";
 import { SHEET } from "@/lib/payroll/sheet-palette";
@@ -333,22 +332,6 @@ export default function PayrollEmployeePage() {
   const adjustmentGroups = useMemo(() => groupAdjustments(adjustments), [adjustments]);
 
   /**
-   * The thirteen figures, each with where it came from, and the plain array
-   * the arithmetic and the printed statement still want.
-   *
-   * Index 0-11 are January to December and index 12 is the bonus, which is how
-   * the sheet has always held them.
-   */
-  // Deliberately suggestion-free: this is the array the arithmetic reads, and
-  // a suggestion must never reach a net figure. The display view below adds
-  // them, after monthLines, which is what the suggestion is computed from.
-  const pcbView = useMemo(
-    () => Array.from({ length: 13 }, (_, i) =>
-      pcbForMonth(i + 1, paidPcb[i + 1], keyedPcb[i + 1], Number(emp?.fixed_pcb ?? 0))),
-    [paidPcb, keyedPcb, emp?.fixed_pcb]);
-  const pcb = useMemo(() => pcbView.map(v => v.amount), [pcbView]);
-
-  /**
    * What PTPTN takes each month, summed across every direction on this person
    * — one child's loan each, where there is more than one.
    *
@@ -370,7 +353,6 @@ export default function PayrollEmployeePage() {
     }
     return { amounts, balances };
   }, [ptptnDirections, ptptnTaken, year]);
-  const ptptnForMonth = (m: number) => ptptn.amounts[m - 1] ?? 0;
   /** Our record after that month's deduction, or null where none was advised. */
   const ptptnBalance = (m: number) => ptptn.balances[m - 1] ?? null;
   /**
@@ -735,24 +717,6 @@ export default function PayrollEmployeePage() {
   const earliestSalary = salaries.length > 0 ? salaries[salaries.length - 1] : null;
 
   /**
-   * The salary in force for a month of this year.
-   *
-   * The sheet used to put the newest salary against every month, so a rise
-   * effective in November was shown as though it had been paid since January —
-   * eleven months of a figure nobody was on. A revision is dated, and the sheet
-   * has to read those dates or it contradicts the payslips it is there to be
-   * checked against.
-   *
-   * Months before the earliest record fall back to it rather than emptying.
-   * A record effective 1 August does not mean somebody was unpaid until
-   * August; it means that is the earliest figure held, because the import
-   * brought one run's worth of history across. Showing nothing for the months
-   * before it would be a different wrong answer, and a louder one.
-   */
-  const salaryInForceFor = (m: number): PayrollSalary | null =>
-    inForceOrEarliest(salaries, year, m);
-
-  /**
    * Probation, and where it ended.
    *
    * The two amounts are the salary rows either side of the confirmation date,
@@ -762,91 +726,30 @@ export default function PayrollEmployeePage() {
    * this there was no way to tell them apart.
    */
   /**
-   * Has any salary revision been recorded for the year being shown?
+   * The year, worked out.
    *
-   * A sheet for a year with no revision of its own is not wrong — it is the
-   * salary in force, continuing, which is what somebody is actually paid
-   * until a new one is keyed. It just looks identical to the year before and
-   * says nothing about why, so the reading somebody reaches for is "the
-   * increment has gone missing" when the truth is "the increment has not been
-   * awarded yet". One is a bug to chase; the other is 54 figures to key off
-   * the paper record.
+   * Every figure the sheet shows comes from here: the salary in force for
+   * each month, the increment assumed for a year nobody has revised yet, the
+   * twelve lines, the thirteenth, the PCB and the gross broken into parts.
    *
-   * A row on its own is not enough to answer it. 49 of the 66 salary rows on
-   * record change no figure at all — the September import left one per
-   * person and the employee-edit path added more — and two of those sit in a
-   * later increment period than the row before them. Counting those as "the
-   * year was revised" would silence this notice for exactly the people whose
-   * history is least trustworthy.
+   * This was two hundred lines of this component. It is a plain function over
+   * records now — lib/payroll/year-sheet-records — because the directory
+   * prints a stack of these statements and every one of them has to be the
+   * statement this page prints. One rule, two callers, and a script that can
+   * run it against production without a browser.
    */
-  const changedSomething = (i: number): boolean => {
-    const s = salaries[i];
-    const prev = salaries[i + 1];               // salaries run newest first
-    if (!prev) return true;                     // the first record is a change from nothing
-    return COMPONENTS.some(c => Number(s[c.key]) !== Number(prev[c.key]));
-  };
-  const revisionForYear = salaries.some((s, i) =>
-    incrementAwardYear(s.effective_from, emp.date_commenced, emp.increment_month_override) === year
-    && changedSomething(i));
-  /** The revision these figures are continuing, when it belongs to an earlier year. */
-  const continuingFrom = revisionForYear ? null
-    : salaries.find(s => {
-        const y = incrementAwardYear(s.effective_from, emp.date_commenced, emp.increment_month_override);
-        return y !== null && y < year;
-      }) ?? null;
-
-  /**
-   * A year nobody has revised yet, shown as though they had.
-   *
-   * Without this the sheet repeats last year: the award already given rolls
-   * into the accumulated column and the year's own column reads nil, so the
-   * gross, the EPF, the SOCSO and the net are all last year's and the sheet
-   * is no use for working out what next year costs. Which is most of what a
-   * forward year is opened for.
-   *
-   * So where no revision has been recorded, one is assumed: the same
-   * increment again, dated to this person's own increment month. Not
-   * January for everybody — a July-cycle award is not payable in the January
-   * before it opens, and projecting it into those months would reintroduce
-   * the fault that once withheld six months of increment a year.
-   *
-   * The amount is their own last award and nothing else. Increments here run
-   * from RM15 to RM300 and 32 people get none at all, so there is no church
-   * figure to apply; carrying forward what they last had is the only
-   * assumption the record supports. Somebody who had none is projected none.
-   *
-   * It is a projection. The moment a real revision is keyed for the year
-   * this stops entirely — the stored row is in force and nothing is assumed.
-   */
-  const projectedIncrement = (() => {
-    if (!emp) return 0;
-    const inForce = salaryInForceFor(1);
-    if (!inForce) return 0;
-    // Only where the year has nothing of its own; see revisionForYear below.
-    return Number(inForce.increment_current) || 0;
-  })();
-
-  /**
-   * The salary each month is computed from — the stored row, or the assumed
-   * one for a year nobody has revised. Everything downstream reads this: the
-   * gross, the statutory contributions, the net, the PCB suggestion and the
-   * printed sheet, so the projection cannot show in one and not another.
-   */
-  const salaryForMonth = (m: number): PayrollSalary | null => {
-    const s = salaryInForceFor(m);
-    if (!s || !continuingFrom || projectedIncrement <= 0) return s;
-    const effMonthFor = incrementEffectiveMonth(emp.date_commenced, emp.increment_month_override);
-    return {
-      ...s,
-      // Last year's award has become part of what has accumulated, and this
-      // year's is the assumed one on top of it.
-      increment_carried: round2(Number(s.increment_carried) + Number(s.increment_current)),
-      increment_current: projectedIncrement,
-      // Dated to the increment month, so a July-cycle award is still withheld
-      // in the January to June before its period opens.
-      effective_from: `${year}-${String(effMonthFor).padStart(2, "0")}-01`,
-    } as PayrollSalary;
-  };
+  const sheet = yearSheetEngine({
+    emp, salaries, year, rates, bands, payrollCategory,
+    customItems, customItemsByMonth, adjustments, loans,
+    unpaidByMonth, ptptnAmounts: ptptn.amounts,
+    paidPcb, keyedPcb, pcbBands, pcbReliefs,
+  });
+  const {
+    continuingFrom, projectedIncrement, salaryForMonth,
+    thirteenthDue, lineForMonth, monthLines, thirteenth, pcbFinal, grossPartsFor,
+  } = sheet;
+  /** The tax the bonus adds to the year. A figure keyed against it still wins. */
+  const bonusPcbAmount = sheet.bonusPcb;
 
   const probation = probationFacts(emp, salaries);
   // Total service, which for somebody who left and came back is not the
@@ -887,7 +790,6 @@ export default function PayrollEmployeePage() {
     assumed: emp.increment_month_override == null && !emp.date_commenced,
     overridden: emp.increment_month_override != null,
   };
-  const eplForMonth = (m: number) => loans.reduce((s, ln) => s + installmentForMonth(ln, year, m), 0);
 
   // Corrections landing in a given month, in the shape calcLine wants. Passing
   // them in rather than patching the result is what makes every figure that
@@ -972,135 +874,6 @@ export default function PayrollEmployeePage() {
     adjAmt(m, c) !== 0
       ? { className: " bg-amber-100/70 font-semibold text-amber-900", title: adjWhy(m, c) }
       : { className: "", title: undefined as string | undefined };
-  /**
-   * Whether this person is owed a 13th month for the year, and how much of one.
-   *
-   * Worked out once rather than per month: it depends on the year and the
-   * employee, not on which month is being drawn, and the sheet shows the reason
-   * beside the row whether or not anything is paid.
-   */
-  /**
-   * The rows the bonus is worked out from.
-   *
-   * The stored rows know nothing about a projected increment, so on a year
-   * with no revision of its own the twelve lines carried the projection and
-   * the bonus did not -- a thirteenth month quietly short by the increment.
-   * Handing it the projected December puts the two back in step.
-   *
-   * From 2027 only. This is the correction that actually moves the figure --
-   * the base rule alone changes nothing for anybody whose stored salary held
-   * still all year, which is most people -- so it is held at the same
-   * boundary as the rest. A 2026 sheet shows the bonus 2026 was paid.
-   */
-  const salariesForThirteenth = (() => {
-    if (year < THIRTEENTH_BASE_FROM_YEAR) return salaries;
-    const december = salaryForMonth(12);
-    return december && projectedIncrement > 0 ? [...salaries, december] : salaries;
-  })();
-
-  const thirteenthDue = thirteenthMonthFor(
-    {
-      payrollCategory, is_orang_asli: emp.is_orang_asli,
-      date_commenced: emp.date_commenced, resigned_date: emp.resigned_date,
-    },
-    year, salariesForThirteenth);
-
-  /**
-   * One month's arithmetic. Taken out of the sheet so it can be asked a second
-   * question — what would this figure be without the adjustment being written —
-   * which is what somebody typing a figure rather than a difference needs to
-   * see. The sheet itself passes its own adjustments and is unchanged.
-   */
-  const lineForMonth = (m: number, adj: ReturnType<typeof adjInput>): CalcLine | null => {
-    const sal = salaryForMonth(m);
-    if (!sal) return null;
-    // The 13th month is a payment of its own: no loan instalment, and paid
-    // only to those entitled to it. Who that is, and how much of a month they
-    // get, is `lib/payroll/thirteenth-month.ts` — Orang Asli none, pastors all
-    // or nothing on twelve months of service, everyone else pro-rated with six
-    // months the floor. Nothing entitled is an empty row, not a zero one.
-    if (m === 13) {
-      if (!thirteenthDue.entitled) return null;
-      return calcLine({
-        // The 13th month is paid on December's salary, being a payment for the
-        // year rather than a fourteenth month of it — times the fraction of it
-        // earned, which is 1 for everybody who was here the whole year.
-        // Without the STM allowance: a 13th month is a thirteenth of the
-        // wage, and a secondment allowance is not wage.
-        // One month's pay averaged over the months served, not December's
-        // alone. The same figure for anybody whose salary held still; for
-        // anybody whose moved, the difference between a bonus earned over a
-        // year and one paid at whatever rate December happened to be on.
-        gross: round2(thirteenthDue.base * thirteenthDue.fraction),
-        // The standing items that earn a thirteenth payment, at the fraction
-        // being paid. December's, because the bonus is paid on December's
-        // salary, plus anything keyed to the 13th month itself. Only items
-        // marked as part of the bonus survive thirteenthMonthItems: a salary
-        // difference is wages owed for an earlier period and earns one, while
-        // a cost-of-living allowance pays for the months it is lived through.
-        // calcLine adds these to the gross above, so they are not added twice.
-        //
-        // Selected from every item rather than by joining customItemsByMonth's
-        // December and 13th lists. An item running "until the 13th month" is
-        // in both of those, and joining them paid it twice — 870 of
-        // outstanding salary came out as 1,740. itemsForRun counts it once,
-        // and is what the payroll run uses, so the two cannot disagree.
-        customItems: thirteenthMonthItems(
-          itemsForRun(customItems, year, 13).map(toCalcItem),
-          thirteenthDue.fraction,
-        ),
-        age: ageAt(emp.dob, year, 12),
-        payrollCategory, isOrangAsli: emp.is_orang_asli,
-        voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
-        skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected,
-        epfOver60Contributing: emp.epf_over60_contributing,
-        epfRetireeContract: emp.epf_retiree_contract,
-        manualPcb: pcb[12] || bonusPcbAmount,
-        eplDeduction: 0,
-        is13thMonth: true,
-        rates,
-        bands,
-        adjustments: adj,
-      });
-    }
-    const days = monthDays(emp.date_commenced, emp.resigned_date, year, m);
-    return calcLine({
-      // The sheet is the same arithmetic as a run, so a month somebody joined
-      // or left part-way through is pro-rated here too. Without this the
-      // sheet and the run disagree about the same month, and the sheet is
-      // what people check the run against.
-      // The salary row's own effective date says which increment period this
-      // month belongs to, so an increment granted for July 2026 to June 2027
-      // goes on being paid through that June rather than being withheld again
-      // every January.
-      gross: grossForMonth(sal, emp.date_commenced, m, false, emp.increment_month_override, days,
-        { year, effectiveFrom: sal.effective_from }),
-      // Unpaid days come off after the statutory figures, so they are passed
-      // rather than folded into the gross above. See calc.ts.
-      unpaidLeave: { days: Number(unpaidByMonth[m]?.days) || 0, daysInMonth: days.daysInMonth },
-      age: ageAt(emp.dob, year, m),
-      month: m,
-      bands,
-      payrollCategory, isOrangAsli: emp.is_orang_asli,
-      voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
-      skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected,
-      epfOver60Contributing: emp.epf_over60_contributing,
-      epfRetireeContract: emp.epf_retiree_contract,
-      manualPcb: pcb[m - 1] || 0,
-      eplDeduction: eplForMonth(m),
-      // Withheld and remitted to PTPTN. Off take-home after the statutory
-      // figures, exactly as a loan instalment is.
-      ptptnDeduction: ptptnForMonth(m),
-      is13thMonth: false,
-      rates,
-      customItems: (customItemsByMonth[m] ?? []).map(toCalcItem),
-      adjustments: adj,
-    });
-  };
-
-  const monthLines: CalcLine[] = current
-    ? MONTHS.map((_, i) => lineForMonth(i + 1, adjInput(i + 1))!).filter(Boolean)
-    : [];
 
   /**
    * What the MTD calculation makes of each month, where nobody has said.
@@ -1155,40 +928,6 @@ export default function PayrollEmployeePage() {
     && (emp.marital_status ?? "").trim().toLowerCase() === "married"
     && (Number(emp.children_under_18) || 0) === 0
     && (Number(emp.children_in_college) || 0) === 0;
-
-  /**
-   * The tax the bonus adds to the year.
-   *
-   * A bonus is additional remuneration: LHDN works the year out without it,
-   * works it out again with it, and the difference is withheld in the month
-   * it is paid. Nothing computed it before, so a thirteenth month withheld
-   * whatever Finance had keyed against it by hand, or nothing at all.
-   *
-   * Unlike the monthly suggestion this is applied. There is no round figure
-   * for anybody to choose here -- the rule has no discretion in it -- and a
-   * figure keyed against the month still wins.
-   *
-   * Safe to read monthLines above: only the thirteenth line consults this,
-   * and the twelve are drawn before it.
-   */
-  const bonusPcbAmount = ((): number => {
-    if (!emp || !thirteenthDue.entitled) return 0;
-    return bonusPcbForYear({
-      emp, payrollCategory, salaryRows: salariesForThirteenth, year,
-      bonusGross: round2(thirteenthDue.base * thirteenthDue.fraction),
-      bonusFraction: thirteenthDue.fraction, customItems,
-      rates, bands, pcbBands, pcbReliefs,
-    });
-  })();
-
-  /**
-   * The thirteen figures everything downstream reads.
-   *
-   * pcbView is memoised before monthLines exists, so the bonus cannot be in
-   * it. It is folded in here instead, and this is what the sheet, the net
-   * and the printed statement are drawn from.
-   */
-  const pcbFinal = pcb.map((v, i) => (i === 12 ? (v || bonusPcbAmount) : v));
 
   /**
    * The same thirteen, with the suggestion attached for display.
@@ -1334,10 +1073,6 @@ export default function PayrollEmployeePage() {
     return line ? figureOf(line, c) : null;
   };
 
-  // Null where no 13th month is due — Orang Asli, a pastor short of twelve
-  // months, anyone short of six. The same function as every other month, so
-  // the sheet and the form can never disagree about what the bonus comes to.
-  const thirteenth: CalcLine | null = lineForMonth(13, adjInput(13));
   const allLines = thirteenth ? [...monthLines, thirteenth] : monthLines;
   // The month is handed to the picker as well as the line, because the gross
   // breakdown needs to know which month it is reading. allLines is the twelve
@@ -1390,76 +1125,6 @@ export default function PayrollEmployeePage() {
   function customColSubTotal(col: { label: string; type: "allowance" | "deduction" }): number {
     return Array.from({ length: 12 }, (_, i) => i + 1).reduce((s, m) => s + customAmt(m, col), 0);
   }
-
-  /**
-   * The gross on a row, in the parts the sheet shows.
-   *
-   * Taken from grossBreakdownForMonth so the increment timing is decided in
-   * one place, then reconciled to the figure the row actually prints — which
-   * is not always the salary record's. Three things move it, and each is put
-   * where it belongs rather than wherever makes the total work:
-   *
-   *  - A 13th month is a fraction of December's wage, so every part of the
-   *    wage is that fraction. Taken from the entitlement, not inferred from
-   *    the ratio of two grosses: that ratio stopped being the fraction the
-   *    moment a custom item joined the bonus.
-   *  - A custom item that is part of the gross is in the printed figure and
-   *    not in the salary record, so it joins Allowances, beside the family
-   *    and secondment ones. It used to land on Basic, as the only part that
-   *    was ever adjusted to make the row add up — which read a basic of 3,200
-   *    plus an 870 salary difference and a 450 cost-of-living allowance as a
-   *    basic of 4,520, on the sheet and in the printed statement's breakdown.
-   *  - Anything still unaccounted for is a correction Finance keyed against
-   *    the month. That does land on Basic, because a correction is a sum of
-   *    money and not a share of one.
-   *
-   * Either way the parts add up to the Gross beside them. Columns that nearly
-   * add up would be worse than no columns.
-   */
-  const grossPartsFor = (m: number, line: CalcLine): GrossBreakdown | null => {
-    const sal = salaryForMonth(m === 13 ? 12 : m) ?? salaryForMonth(m);
-    if (!sal) return null;
-    const is13 = m === 13;
-    // A bonus averaged over the year needs its parts averaged the same way,
-    // or they do not add up to the figure beside them and the balancing step
-    // below puts the whole difference on the basic — which reads as a cut to
-    // somebody's base salary that never happened. Null in the years the bonus
-    // is simply December's pay, where there is nothing to average.
-    const averaged = is13
-      ? thirteenthMonthPartsForYear(
-          salaries,
-          { date_commenced: emp.date_commenced, resigned_date: emp.resigned_date },
-          year, emp.increment_month_override)
-      : null;
-    const base = averaged ?? grossBreakdownForMonth(
-      sal, emp.date_commenced, is13 ? 12 : m, is13, emp.increment_month_override,
-      is13 ? null : monthDays(emp.date_commenced, emp.resigned_date, year, m),
-      { year, effectiveFrom: sal.effective_from },
-    );
-    const fraction = is13 ? thirteenthDue.fraction : 1;
-    const scaled: GrossBreakdown = fraction === 1 ? base : {
-      basic: round2(base.basic * fraction),
-      experience: round2(base.experience * fraction),
-      carried: round2(base.carried * fraction),
-      current: round2(base.current * fraction),
-      allowances: round2(base.allowances * fraction),
-      gross: round2(base.gross * fraction),
-    };
-    // Allowances up, deductions down — the figure calcLine actually moved the
-    // gross by, already at the fraction a 13th month pays.
-    const items = round2(line.customInGross);
-    const withItems: GrossBreakdown = items === 0 ? scaled : {
-      ...scaled,
-      allowances: round2(scaled.allowances + items),
-      gross: round2(scaled.gross + items),
-    };
-    if (round2(line.gross) === round2(withItems.gross)) return withItems;
-    return {
-      ...withItems,
-      basic: round2(withItems.basic + (line.gross - withItems.gross)),
-      gross: round2(line.gross),
-    };
-  };
 
   /** The code on the salary in force, falling back to the one on the person. */
   const qualificationCode = current?.qualification_code ?? emp?.qualification_code ?? null;
