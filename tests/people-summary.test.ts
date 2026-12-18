@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { summaryRow, summaryTotals, summaryCsv,
-         type SummaryArgs, type SummaryRow } from "@/lib/payroll/people-summary";
+         type SummaryArgs, type SummaryRow, pctOf, pctLabel } from "@/lib/payroll/people-summary";
 import type { ContributionBand, RateConfig } from "@/lib/payroll/calc";
 
 const RATES = {
@@ -108,4 +108,48 @@ test("money is written to two decimals, so a spreadsheet reads it as money", () 
   const row = summaryCsv([summaryRow(args({ gross: 2800 }))]).split("\r\n")[1];
   assert.ok(row.includes("2800.00"), row);
   assert.ok(row.includes("13.75"), row);
+});
+
+
+test("a percentage is what was charged over what it was charged on", () => {
+  // EPF past the retirement age: the nominal 4% statutory plus LCM's 3%.
+  assert.equal(pctOf(245, 3500), 7);
+  assert.equal(pctLabel(245, 3500), "7%");
+});
+
+test("a band charge is NOT the rate the scheme is described by", () => {
+  // PERKESO charges 3,500 as though it were the 3,450 band midpoint, so
+  // SKBBK comes to 25.85 -- 0.74% of gross, for a scheme called 0.75%.
+  // Printing 0.75% beside it would be the confident answer and the wrong one.
+  assert.equal(pctOf(25.85, 3500), 0.74);
+});
+
+test("no gross means no percentage, not a division by zero", () => {
+  assert.equal(pctOf(0, 0), null);
+  assert.equal(pctLabel(0, 0), "");
+  assert.equal(pctOf(100, -5), null);
+});
+
+test("nothing charged on a real gross is 0%, not blank", () => {
+  // A pastor past 70 pays no EPF. A column of zeroes with no rate beside
+  // it reads as a figure that failed to load.
+  assert.equal(pctOf(0, 3500), 0);
+  assert.equal(pctLabel(0, 3500), "0%");
+});
+
+test("every statutory figure in the CSV is followed by its own percentage", () => {
+  const rows = [summaryRow(args())];
+  const lines = summaryCsv(rows).split("\r\n");
+  const head = lines[0].split(",");
+  const body = lines[1].split(",");
+  const gross = Number(body[head.indexOf("Gross")]);
+  for (const name of ["EPF (employee)", "EPF (employer)", "SOCSO (employee)",
+                      "SOCSO (employer)", "EIS (employee)", "EIS (employer)", "SKBBK"]) {
+    const i = head.indexOf(name);
+    assert.ok(i > -1, name + " is missing from the CSV");
+    assert.equal(head[i + 1], name + " %", name + " has no percentage beside it");
+    const amount = Number(body[i]);
+    if (amount > 0) assert.equal(Number(body[i + 1]), pctOf(amount, gross),
+      name + " percentage disagrees with the figures either side of it");
+  }
 });

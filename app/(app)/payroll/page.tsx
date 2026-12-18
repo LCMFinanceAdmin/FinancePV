@@ -16,7 +16,7 @@ import {
   TAG_GROUP,
 } from "@/lib/payroll/people-filter";
 import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
-import { summaryRow, summaryTotals, summaryCsv, serviceLabel,
+import { summaryRow, summaryTotals, summaryCsv, serviceLabel, pctLabel,
          type SummaryRow } from "@/lib/payroll/people-summary";
 import { itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
 import { dueFromBalance } from "@/lib/payroll/loan";
@@ -740,16 +740,16 @@ export default function PayrollPage() {
               ? Math.round(ages.reduce((a, b) => a + b, 0) / ages.length) : null;
             const avgService = svc.length
               ? serviceLabel(Math.round(svc.reduce((a, b) => a + b, 0) / svc.length)) : "—";
-            const cols: [string, (r: SummaryRow) => number, number][] = [
-              ["Gross", r => r.gross, t.gross],
-              ["EPF", r => r.epfEe, t.epfEe],
-              ["SOCSO", r => r.socsoEe, t.socsoEe],
-              ["EIS", r => r.eisEe, t.eisEe],
-              ["SKBBK", r => r.skbbk, t.skbbk],
-              ["PCB", r => r.pcb, t.pcb],
-              ["EPL", r => r.epl, t.epl],
-              ["PTPTN", r => r.ptptn, t.ptptn],
-              ["Net", r => r.net, t.net],
+            const cols: [string, (r: SummaryRow) => number, number, boolean][] = [
+              ["Gross", r => r.gross, t.gross, false],
+              ["EPF", r => r.epfEe, t.epfEe, true],
+              ["SOCSO", r => r.socsoEe, t.socsoEe, true],
+              ["EIS", r => r.eisEe, t.eisEe, true],
+              ["SKBBK", r => r.skbbk, t.skbbk, true],
+              ["PCB", r => r.pcb, t.pcb, false],
+              ["EPL", r => r.epl, t.epl, false],
+              ["PTPTN", r => r.ptptn, t.ptptn, false],
+              ["Net", r => r.net, t.net, false],
             ];
             return (
               <div className="border-t border-stone-100">
@@ -781,9 +781,18 @@ export default function PayrollPage() {
                               ? <span className="text-stone-300">—</span>
                               : serviceLabel(r.serviceMonths)}
                           </td>
-                          {cols.map(([h, pick]) => (
+                          {cols.map(([h, pick, , pct]) => (
                             <td key={h} className={`px-3 py-1.5 ${h === "Net" ? "font-semibold text-stone-800" : "text-stone-600"}`}>
-                              {pick(r) === 0 ? <span className="text-stone-300">—</span> : formatCurrency(pick(r))}
+                              {pick(r) === 0
+                                ? <span className="text-stone-300">—</span>
+                                : <>
+                                    {formatCurrency(pick(r))}
+                                    {pct && (
+                                      <span className="block text-[10px] font-normal text-stone-400">
+                                        {pctLabel(pick(r), r.gross)}
+                                      </span>
+                                    )}
+                                  </>}
                             </td>
                           ))}
                         </tr>
@@ -794,7 +803,16 @@ export default function PayrollPage() {
                         <td className="px-3 py-2 text-left">Total · {t.people}</td>
                         <td className="px-3 py-2 font-normal text-stone-500">{avgAge ?? "—"}</td>
                         <td className="px-3 py-2 font-normal text-stone-500 whitespace-nowrap">{avgService}</td>
-                        {cols.map(([h, , total]) => <td key={h} className="px-3 py-2">{formatCurrency(total)}</td>)}
+                        {cols.map(([h, , total, pct]) => (
+                          <td key={h} className="px-3 py-2">
+                            {formatCurrency(total)}
+                            {pct && (
+                              <span className="block text-[10px] font-normal text-stone-500">
+                                {pctLabel(total, t.gross)}
+                              </span>
+                            )}
+                          </td>
+                        ))}
                       </tr>
                     </tfoot>
                   </table>

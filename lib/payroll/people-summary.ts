@@ -163,6 +163,36 @@ export function summaryTotals(rows: readonly SummaryRow[]): SummaryTotals {
   return t;
 }
 
+/**
+ * What a figure came to as a percentage of the gross it was taken on.
+ *
+ * EFFECTIVE, not the published rate, and the two are not the same thing.
+ *
+ * For EPF the published rate is the answer, but WHICH rate depends on the
+ * person: 11 and 16 under the retirement age, nothing and 7 past it, 13 for
+ * an Orang Asli member, a flat RM5 for a foreigner. One figure at the top
+ * of a column would be wrong for most of a mixed group.
+ *
+ * For SOCSO, EIS and SKBBK there IS no percentage. PERKESO charges from a
+ * table keyed on the band midpoint, so a wage of 3,500 is charged as though
+ * it were 3,450, and the result is 0.74% of gross where the scheme is
+ * described as 0.75%. Printing 0.75% beside a figure that is not 0.75% of
+ * anything would be the more confident answer and the wrong one.
+ *
+ * Dividing what was charged by what it was charged on is true in every one
+ * of those cases, and needs no rule of its own to stay true.
+ */
+export function pctOf(amount: number, gross: number): number | null {
+  if (!(gross > 0)) return null;
+  return r2((amount / gross) * 100);
+}
+
+/** The same figure as a label, blank where there is no gross to divide by. */
+export function pctLabel(amount: number, gross: number): string {
+  const p = pctOf(amount, gross);
+  return p === null ? "" : `${p}%`;
+}
+
 export function serviceLabel(months: number | null): string {
   if (months === null) return "";
   const y = Math.floor(months / 12), m = months % 12;
@@ -172,8 +202,10 @@ export function serviceLabel(months: number | null): string {
 
 const CSV_HEADER = ["Emp No", "Name", "Designation", "Posting", "Age",
   "Service", "Service (months)", "Gross",
-  "EPF (employee)", "EPF (employer)", "SOCSO (employee)", "SOCSO (employer)",
-  "EIS (employee)", "EIS (employer)", "SKBBK", "PCB", "EPL", "PTPTN",
+  "EPF (employee)", "EPF (employee) %", "EPF (employer)", "EPF (employer) %",
+  "SOCSO (employee)", "SOCSO (employee) %", "SOCSO (employer)", "SOCSO (employer) %",
+  "EIS (employee)", "EIS (employee) %", "EIS (employer)", "EIS (employer) %",
+  "SKBBK", "SKBBK %", "PCB", "EPL", "PTPTN",
   "Other deductions", "Net pay", "Cost to LCM"];
 
 /** Quoted so a name with a comma in it does not shift every column after it. */
@@ -190,16 +222,26 @@ export function summaryCsv(
   if (heading.length) out.push("");
   out.push(CSV_HEADER.map(cell).join(","));
   for (const r of rows) {
+    const pc = (v: number) => pctOf(v, r.gross) ?? "";
     out.push([r.emp_no, r.name, r.designation, r.posting,
       r.age === null ? "" : r.age, serviceLabel(r.serviceMonths),
       r.serviceMonths === null ? "" : r.serviceMonths,
-      r.gross, r.epfEe, r.epfEr,
-      r.socsoEe, r.socsoEr, r.eisEe, r.eisEr, r.skbbk, r.pcb, r.epl, r.ptptn,
+      r.gross,
+      r.epfEe, pc(r.epfEe), r.epfEr, pc(r.epfEr),
+      r.socsoEe, pc(r.socsoEe), r.socsoEr, pc(r.socsoEr),
+      r.eisEe, pc(r.eisEe), r.eisEr, pc(r.eisEr),
+      r.skbbk, pc(r.skbbk),
+      r.pcb, r.epl, r.ptptn,
       r.otherDeductions, r.net, r.employerCost].map(cell).join(","));
   }
   const t = summaryTotals(rows);
-  out.push(["", `TOTAL (${t.people})`, "", "", "", "", "", t.gross, t.epfEe, t.epfEr, t.socsoEe,
-    t.socsoEr, t.eisEe, t.eisEr, t.skbbk, t.pcb, t.epl, t.ptptn, t.otherDeductions,
+  const tc = (v: number) => pctOf(v, t.gross) ?? "";
+  out.push(["", `TOTAL (${t.people})`, "", "", "", "", "", t.gross,
+    t.epfEe, tc(t.epfEe), t.epfEr, tc(t.epfEr),
+    t.socsoEe, tc(t.socsoEe), t.socsoEr, tc(t.socsoEr),
+    t.eisEe, tc(t.eisEe), t.eisEr, tc(t.eisEr),
+    t.skbbk, tc(t.skbbk),
+    t.pcb, t.epl, t.ptptn, t.otherDeductions,
     t.net, t.employerCost].map(cell).join(","));
   return out.join("\r\n");
 }

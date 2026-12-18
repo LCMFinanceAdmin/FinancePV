@@ -16,6 +16,7 @@ import { pcbForMonth } from "@/lib/payroll/pcb";
 import { suggestPcb, categoryFor, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
 import { bonusPcbForYear } from "@/lib/payroll/bonus-tax";
 import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
+import { pctOf } from "@/lib/payroll/people-summary";
 import { ptptnForYear, recordedBalance, needsAttention, type PtptnRecord, type PtptnDeduction } from "@/lib/payroll/ptptn";
 import { PcbCell } from "@/components/payroll/pcb-cell";
 import { useToast, Toast } from "@/components/ui/toast";
@@ -1488,6 +1489,35 @@ export default function PayrollEmployeePage() {
    * to. Unpaid days is not one either: it and EPL are both money off take-home
    * after the statutory figures, and they wear the same red.
    */
+  /**
+   * The rate a statutory column is actually running at, for its heading.
+   *
+   * Over the months the figure was CHARGED, not over the whole year. SKBBK
+   * began in June 2026, so a year-long average would read 0.44% for a scheme
+   * that is 0.75% -- a true number answering a question nobody asked. The
+   * heading is read as "what rate is this person on", and that is what the
+   * charged months give. Somebody who turns 60 mid-year blends 16% and 7%,
+   * which is the honest answer to the same question.
+   *
+   * Nothing charged all year is 0%, said rather than left blank: a pastor
+   * past 70 pays no EPF, and a column of zeroes with no rate beside it
+   * looks like a figure that failed to load.
+   */
+  function sheetRate(pick: (l: CalcLine) => number): string {
+    const charged = monthLines.filter(l => pick(l) > 0);
+    if (charged.length === 0) {
+      return monthLines.some(l => l.gross > 0) ? " 0%" : "";
+    }
+    const total = charged.reduce((t, l) => t + pick(l), 0);
+    const base = charged.reduce((t, l) => t + l.gross, 0);
+    const pc = pctOf(total, base);
+    return pc === null ? "" : ` ${pc}%`;
+  }
+
+  /** Why the heading says what it says, for anyone checking it against a rate card. */
+  const RATE_NOTE =
+    "The rate this column actually ran at: what was charged, over the gross it was charged on, across the months it applied. SOCSO, EIS and SKBBK come from PERKESO’s band table rather than a percentage, so the figure is what the table took, not a published rate.";
+
   const sheetColumns: SheetColumn[] = [
     { bg: SHEET.month, label: "Month", align: "text-left", width: "w-14" },
     // What the gross is made of, then the gross itself. Asked for because a
@@ -1511,14 +1541,21 @@ export default function PayrollEmployeePage() {
       title: "Family and STM allowances agreed in the salary record. Custom allowances keyed against a month have their own column." },
     { bg: SHEET.gross, label: "Gross", bold: true },
     { bg: SHEET.stat, label: "PCB", rule: true },
-    { bg: SHEET.stat, group: "EPF", label: "Employee", rule: true },
-    { bg: SHEET.stat, group: "EPF", label: "Employer" },
-    { bg: SHEET.stat, group: "SOCSO", label: "Employee", rule: true },
-    { bg: SHEET.skbbk, group: "SOCSO", label: "SKBBK",
-      title: "SKBBK (Lindung 24) — employee only, on top of their SOCSO contribution" },
-    { bg: SHEET.stat, group: "SOCSO", label: "Employer" },
-    { bg: SHEET.stat, group: "EIS", label: "Employee", rule: true },
-    { bg: SHEET.stat, group: "EIS", label: "Employer" },
+    { bg: SHEET.stat, group: `EPF${sheetRate(l => l.epf.ee)}`, label: "Employee", rule: true,
+      title: RATE_NOTE },
+    { bg: SHEET.stat, group: `EPF${sheetRate(l => l.epf.er)}`, label: "Employer",
+      title: RATE_NOTE },
+    { bg: SHEET.stat, group: `SOCSO${sheetRate(l => l.socso.ee)}`, label: "Employee", rule: true,
+      title: RATE_NOTE },
+    { bg: SHEET.skbbk, group: `SOCSO${sheetRate(l => l.skbbk)}`, label: "SKBBK",
+      title: "SKBBK (Lindung 24) — employee only, on top of their SOCSO contribution. "
+        + RATE_NOTE },
+    { bg: SHEET.stat, group: `SOCSO${sheetRate(l => l.socso.er)}`, label: "Employer",
+      title: RATE_NOTE },
+    { bg: SHEET.stat, group: `EIS${sheetRate(l => l.eis.ee)}`, label: "Employee", rule: true,
+      title: RATE_NOTE },
+    { bg: SHEET.stat, group: `EIS${sheetRate(l => l.eis.er)}`, label: "Employer",
+      title: RATE_NOTE },
     { bg: SHEET.deduct, label: "EPL", rule: true },
     // A pair, and only where there is a direction. The deduction, then what
     // our record says is left after it — which is the question the column
