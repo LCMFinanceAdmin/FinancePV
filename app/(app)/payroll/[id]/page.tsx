@@ -5,7 +5,8 @@ import Link from "next/link";
 import { ArrowLeft, Wallet, TrendingUp, TrendingDown, Minus, Clock, Table2, Download, Printer, Plus, X, Share2, ListPlus, Trash2, HandCoins, FolderOpen, User, Receipt, ExternalLink, Scale, Pencil, Repeat, ChevronDown, Church, GraduationCap, AlertTriangle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
-import { calcLine, ageAt, incrementEffectiveMonth, incrementAwardYear, grossForMonth, monthDays, grossBreakdownForMonth, grossPartsAsAt, thirteenthMonthItems, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type GrossPartKey, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
+import { calcLine, ageAt, incrementEffectiveMonth, incrementAwardYear, grossForMonth, monthDays, grossBreakdownForMonth, thirteenthMonthItems, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
+import { makeUpRows, otherInGrossByMonth, type MakeUpRow } from "@/lib/payroll/gross-make-up";
 import { installmentForMonth, outstandingAfter } from "@/lib/payroll/loan";
 import { groupAdjustments, compressMonths } from "@/lib/payroll/adjustment-range";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
@@ -3427,7 +3428,12 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
       #ys-print-area table th div:last-child  { font-size: 18px !important; }
 
       #ys-print-area .ys-head > div:nth-child(1) { font-size: 21px !important; }
-      #ys-print-area .ys-head > div:nth-child(2) { font-size: 30px !important; }
+      /* Fifteen more than the 30 it was set at, now that it carries the name
+         as well as the title. The sheet is laid out at about twice the size
+         it prints at and then scaled to fit, so there is room on the line
+         for both — a long name wraps to a second centred line rather than
+         running off the paper, and the fit step absorbs the height. */
+      #ys-print-area .ys-head > div:nth-child(2) { font-size: 45px !important; }
       #ys-print-area .ys-head > div:nth-child(3) { font-size: 24px !important; }
       #ys-print-area .ys-caption { font-size: 22px !important; }
       #ys-print-area .ys-notes,
@@ -3765,23 +3771,30 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
   const emailBody = `Please find attached the ${year} Yearly Salary Statement for ${emp.full_name}.\n\nAnnual Gross: RM ${num(sum(l => l.gross))}\nAnnual Net:   RM ${num(sum(l => l.net))}\n\nLutheran Church in Malaysia`;
 
   /**
-   * The make-up block: the five figures as they stand, and when each got there.
+   * The make-up block: the figures as they stand, and when each got there.
    *
    * From the shared rule rather than this file's own reading of the salary
    * record, so what is printed from the browser and what Share sends cannot
-   * disagree about why somebody's pay changed.
+   * disagree about why somebody's pay changed. The rule also decides the
+   * order and where the two subtotals fall — see lib/payroll/gross-make-up.
    */
-  const partsAsAt = grossPartsAsAt(grossParts);
-  const startedIn = emp.date_commenced ? emp.date_commenced.slice(0, 4) : null;
-  const makeUpTotal = partsAsAt.reduce((t, p) => t + p.value, 0);
-  /** What each of the five is called on the sheet. */
-  const makeUpLabel = (key: GrossPartKey) => ({
-    basic: "Starting Base Salary",
-    carried: startedIn ? `Increment accumulated (since ${startedIn})` : "Increment accumulated",
-    current: `Increment ${year}`,
-    experience: "Experience",
-    allowances: "Allowances",
-  })[key];
+  const startedIn = emp.date_commenced ? Number(emp.date_commenced.slice(0, 4)) : null;
+  const makeUp = makeUpRows({
+    parts: grossParts,
+    other: otherInGrossByMonth(customItemsByMonth),
+    year,
+    startedIn,
+  });
+  /** Three kinds of row, and every cell has to know which it is reading. */
+  const mkBorder = (r: MakeUpRow) => r.kind === "total" ? "border-stone-300" : "border-stone-200";
+  const mkWhat = (r: MakeUpRow) =>
+    r.kind === "total" ? "font-bold text-stone-800"
+      : r.kind === "subtotal" ? "font-semibold text-stone-700"
+        : "text-stone-600";
+  const mkSum = (r: MakeUpRow) =>
+    r.kind === "total" ? "font-bold text-[#2f5b9c]"
+      : r.kind === "subtotal" ? "font-bold text-stone-700"
+        : "font-semibold text-stone-800";
 
   /**
    * The seven statutory columns, narrower than the rest.
@@ -3923,7 +3936,13 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
         {/* Header */}
         <div className="ys-head text-center mb-4">
           <div className="text-[11px] text-stone-500 uppercase tracking-widest mb-0.5">Lutheran Church in Malaysia</div>
-          <div className="text-xl font-bold text-stone-800">Employee Salary Statement</div>
+          {/* Whose statement it is, on the title line.
+              
+              A stack of these is flipped through by somebody looking for one
+              person, and until now the only name on the front was inside the
+              profile table in 12px type. It is set large and bold for the
+              same reason the year is: both are read at arm's length. */}
+          <div className="text-xl font-bold text-stone-800">Employee Salary Statement — {emp.full_name}</div>
           <div className="text-sm text-stone-500">Year {year}</div>
         </div>
 
@@ -4331,8 +4350,13 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
             month in brackets where a revision or a new contract moved it. It
             used to print a row per span of months, which said the same five
             things over and over; the full month-by-month history is the table
-            above, which is where it belongs. */}
-        {partsAsAt.length > 0 && (
+            above, which is where it belongs.
+
+            The order, and the two lines that add it up, come from
+            lib/payroll/gross-make-up: this year's increment is the last
+            figure, so the block reads as the step from what they were on to
+            what they are on now rather than as five things in a list. */}
+        {makeUp.length > 0 && (
           <div className="ys-makeup ys-keep mt-5 border-t border-stone-200 pt-3">
             <div className="ys-mk-head text-[10px] font-black uppercase tracking-widest text-stone-400 mb-2">
               How the gross is made up
@@ -4344,29 +4368,22 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
                 fragments rather than a sum. */}
             <table className="ys-mk-table border-collapse text-[12px]">
               <tbody>
-                {partsAsAt.map(p => (
-                  <tr key={p.key}>
-                    <td className="ys-mk-what border border-stone-200 px-3 py-1 text-stone-600 whitespace-nowrap">
-                      {makeUpLabel(p.key)}
+                {makeUp.map(r => (
+                  <tr key={r.key ?? r.kind} className={r.kind === "part" ? undefined : "bg-stone-50"}>
+                    <td className={`ys-mk-what border ${mkBorder(r)} px-3 py-1 ${mkWhat(r)} whitespace-nowrap`}>
+                      {r.label}
                     </td>
-                    <td className="ys-mk-sum border border-stone-200 px-3 py-1 text-right font-semibold text-stone-800 tabular-nums">
-                      {num(p.value)}
+                    <td className={`ys-mk-sum border ${mkBorder(r)} px-3 py-1 text-right ${mkSum(r)} tabular-nums`}>
+                      {num(r.value)}
                     </td>
                     {/* The month a revision or a new contract took effect. Only
                         where it moved: a date against a figure that has been the
                         same all year is a revision nobody made. */}
-                    <td className="ys-mk-when border border-stone-200 px-3 py-1 text-[11px] italic text-stone-400 whitespace-nowrap">
-                      {p.changedIn ? `${MONTH_LABELS[p.changedIn - 1]} ${year}` : ""}
+                    <td className={`ys-mk-when border ${mkBorder(r)} px-3 py-1 text-[11px] italic text-stone-400 whitespace-nowrap`}>
+                      {r.changedIn ? `${MONTH_LABELS[r.changedIn - 1]} ${year}` : ""}
                     </td>
                   </tr>
                 ))}
-                <tr className="bg-stone-50">
-                  <td className="ys-mk-what border border-stone-300 px-3 py-1 font-bold text-stone-800 whitespace-nowrap">Gross</td>
-                  <td className="ys-mk-sum border border-stone-300 px-3 py-1 text-right font-bold text-[#2f5b9c] tabular-nums">
-                    {num(makeUpTotal)}
-                  </td>
-                  <td className="border border-stone-300 px-3 py-1" />
-                </tr>
                 {/* The scale point the basic is set against — not a part of the
                     sum, which is why it sits under the total. LCM sets base
                     salary by the qualification held, so this is the line that

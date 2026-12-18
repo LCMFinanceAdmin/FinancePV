@@ -85,6 +85,11 @@ if (!plain) {
     customItemsByMonth[m] = [{
       id: `c${m}`, employee_id: "preview", year: YEAR, month: m,
       label: "COLA", type: "allowance", amount: 250,
+      // Inside the gross, which is the awkward half of the awkward case: an
+      // item in the Gross column that the salary record knows nothing about.
+      // The make-up block has to find it there or stop adding up — see
+      // "Other income" in lib/payroll/gross-make-up.
+      in_gross: true, in_thirteenth: false,
       is_recurring: true, recur_until_year: null, recur_until_month: null,
       created_by: null, created_at: "",
     }];

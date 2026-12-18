@@ -1,8 +1,8 @@
 "use client";
 import { Document, Page, Text, View, StyleSheet } from "@react-pdf/renderer";
 import type { PayrollEmployee, PayrollSalary, PayrollEmployeeCustomItem } from "@/lib/types";
-import { grossPartsAsAt } from "@/lib/payroll/calc";
-import type { CalcLine, GrossBreakdown, GrossPartKey } from "@/lib/payroll/calc";
+import { makeUpRows, otherInGrossByMonth } from "@/lib/payroll/gross-make-up";
+import type { CalcLine, GrossBreakdown } from "@/lib/payroll/calc";
 import { isProbationMonth } from "@/lib/payroll/probation";
 import { SHEET } from "@/lib/payroll/sheet-palette";
 
@@ -53,11 +53,18 @@ const s = StyleSheet.create({
   page: { fontFamily: "Helvetica", fontSize: 7, padding: 22, color: S800, backgroundColor: W },
   hdr: { alignItems: "center", marginBottom: 9 },
   org: { fontSize: 6.5, color: S500, marginBottom: 2, letterSpacing: 1.5 },
-  title: { fontSize: 15, fontFamily: "Helvetica-Bold", color: S800, marginBottom: 2 },
-  // The year is what somebody reads first when a stack of these is being
-  // flipped through, so it is the largest thing on the page rather than a
-  // caption under the title.
-  sub: { fontSize: 22.5, fontFamily: "Helvetica-Bold", color: B, letterSpacing: 0.5 },
+  // Half again on the title, now that it carries whose statement it is. A
+  // stack of these is flipped through looking for one person, and the name
+  // was only ever inside the profile table underneath.
+  title: { fontSize: 22.5, fontFamily: "Helvetica-Bold", color: S800, marginBottom: 2 },
+  // The year used to be the largest thing on the page, because it was what
+  // somebody read first when a stack of these was flipped through. The title
+  // line carries the name now and does that job better, so the year steps
+  // back to the caption it reads as. That is also what paid for the title's
+  // extra height: this document does not scale itself to the paper the way
+  // the printed markup does, and the make-up block beneath it had just grown
+  // by two rows. Two 22.5pt lines stacked put it on a second page.
+  sub: { fontSize: 12, fontFamily: "Helvetica-Bold", color: B, letterSpacing: 0.5 },
   secBar: { backgroundColor: B, color: W, fontSize: 6.5, fontFamily: "Helvetica-Bold", padding: "3 6", textTransform: "uppercase", letterSpacing: 0.8 },
   pRow: { flexDirection: "row", borderBottom: `0.5 solid ${S200}` },
   pLbl: { width: "18%", backgroundColor: S50, padding: "3 6", color: S500, fontSize: 6.5 },
@@ -198,22 +205,21 @@ export function YearlySheetPDF({ emp, year, salary, monthLines, thirteenth, pcbA
     const k = `${ci.label}|${ci.type}`;
     if (!seen.has(k)) { seen.add(k); customCols.push({ label: ci.label, type: ci.type }); }
   }
-  // Sums every matching row, matching the sheet and what calcLine adds. Taking
-  // the first hid a top-up whenever two rows shared a name.
-  const partsAsAt = grossPartsAsAt(grossParts ?? []);
-  const makeUpTotal = partsAsAt.reduce((t, p) => t + p.value, 0);
-  const startedIn = emp.date_commenced ? emp.date_commenced.slice(0, 4) : null;
-  const makeUpLabel = (key: GrossPartKey) => ({
-    basic: "Starting Base Salary",
-    carried: startedIn ? `Increment accumulated (since ${startedIn})` : "Increment accumulated",
-    current: `Increment ${year}`,
-    experience: "Experience",
-    allowances: "Allowances",
-  })[key];
+  // The make-up rows, their order and their two subtotals all come from the
+  // shared rule, so this document and the markup the browser prints cannot
+  // set the same figures out differently.
+  const makeUp = makeUpRows({
+    parts: grossParts ?? [],
+    other: otherInGrossByMonth(customItemsByMonth),
+    year,
+    startedIn: emp.date_commenced ? Number(emp.date_commenced.slice(0, 4)) : null,
+  });
   // The 13th row reads the computed line, not the item rows: only some items
   // earn a thirteenth payment, and those are paid at the fraction of the bonus
   // being paid. Re-deriving it here would put a different figure in the column
   // from the one in the gross beside it.
+  // Sums every matching row, matching the sheet and what calcLine adds. Taking
+  // the first hid a top-up whenever two rows shared a name.
   const cAmt = (mo: number, col: { label: string; type: "allowance" | "deduction" }) =>
     (mo === 13 ? (thirteenth?.customItems ?? []) : (customItemsByMonth[mo] ?? []))
       .filter(i => i.label === col.label && i.type === col.type)
@@ -256,7 +262,7 @@ export function YearlySheetPDF({ emp, year, salary, monthLines, thirteenth, pcbA
         {/* Header */}
         <View style={s.hdr}>
           <Text style={s.org}>LUTHERAN CHURCH IN MALAYSIA</Text>
-          <Text style={s.title}>Employee Salary Statement</Text>
+          <Text style={s.title}>Employee Salary Statement — {emp.full_name}</Text>
           <Text style={s.sub}>Year {year}</Text>
         </View>
 
@@ -446,26 +452,28 @@ export function YearlySheetPDF({ emp, year, salary, monthLines, thirteenth, pcbA
             month in brackets where a revision or a new contract moved it. It
             printed a row per period before, which said the same five
             things over and over; the month-by-month history is the table
-            above, which is where it belongs. */}
-        {partsAsAt.length > 0 && (
+            above, which is where it belongs.
+
+            The order, and the two lines that add it up, come from
+            lib/payroll/gross-make-up — the same rule the printed markup
+            uses. */}
+        {makeUp.length > 0 && (
           <View style={s.mkBox} wrap={false}>
             <Text style={s.mkHd}>HOW THE GROSS IS MADE UP</Text>
-            {partsAsAt.map(p => (
-              <View key={p.key} style={s.mkRow}>
-                <Text style={s.mkWhat}>{makeUpLabel(p.key)}</Text>
-                <Text style={s.mkSum}>{n(p.value)}</Text>
+            {/* A part, or one of the two lines that add the parts up: the
+                gross before this year's increment, and the gross with it.
+                Both carry the rule above them that a total carries. */}
+            {makeUp.map(r => (
+              <View key={r.key ?? r.kind} style={r.kind === "part" ? s.mkRow : [s.mkRow, s.mkTotal]}>
+                <Text style={r.kind === "part" ? s.mkWhat : s.mkWhatB}>{r.label}</Text>
+                <Text style={r.kind === "total" ? s.mkSumB : s.mkSum}>{n(r.value)}</Text>
                 {/* Only where it moved: a date against a figure that has been
                     the same all year is a revision nobody made. */}
                 <Text style={s.mkWhen}>
-                  {p.changedIn ? `(${ML[p.changedIn - 1]} ${year})` : ""}
+                  {r.changedIn ? `(${ML[r.changedIn - 1]} ${year})` : " "}
                 </Text>
               </View>
             ))}
-            <View style={[s.mkRow, s.mkTotal]}>
-              <Text style={s.mkWhatB}>Gross</Text>
-              <Text style={s.mkSumB}>{n(makeUpTotal)}</Text>
-              <Text style={s.mkWhen}> </Text>
-            </View>
             {/* The scale point the basic is set against. Not part of the sum,
                 which is why it sits under the total: LCM sets base salary by
                 the qualification held, so this says where the figure above
