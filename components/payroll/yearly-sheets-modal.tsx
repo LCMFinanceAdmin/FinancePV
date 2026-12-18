@@ -9,14 +9,17 @@
  * looked at -- whatever the filter chips have narrowed it to, in whatever
  * order the list is sorted -- so the stack to print is the list on screen.
  *
- * Every page here is rendered by the same component as the statement on the
- * employee's own page, from the same arithmetic over the same records. There
- * is no second version of the sheet to drift.
+ * Every page here is YearlySheetView, the same component the employee's own
+ * page prints, over the same arithmetic on the same records, under the same
+ * stylesheet. The copy that is filed and the copy that comes off a batch are
+ * one document; there is no second version of the sheet to drift.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, Loader2, Printer, Users, X } from "lucide-react";
 import { loadYearSheets, type YearSheetBundle } from "@/lib/payroll/year-sheet-batch";
-import { YearlySheetPDF, YearlySheetsPDF, type YearlySheetPDFProps } from "@/components/payroll/yearly-sheet-pdf";
+import { YearlySheetView } from "@/components/payroll/yearly-sheet-view";
+import { holdSheetCss, isolateForPrint, releaseFromPrint, fitSheet } from "@/lib/payroll/sheet-print";
+import { a4Landscape } from "@/lib/payroll/fit-to-page";
 import type { PayrollEmployee } from "@/lib/types";
 
 /**
@@ -31,25 +34,19 @@ import type { PayrollEmployee } from "@/lib/types";
 const FIRST_YEAR = 2015;
 const yearCeiling = () => new Date().getFullYear() + 1;
 
-/** Print a rendered PDF without navigating away from the list. */
-function printPdfUrl(url: string) {
-  const frame = document.createElement("iframe");
-  frame.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
-  frame.src = url;
-  frame.onload = () => {
-    try {
-      frame.contentWindow?.focus();
-      frame.contentWindow?.print();
-    } catch {
-      // A browser that will not print from a frame still opens the file, and
-      // its own viewer has a print button.
-      window.open(url, "_blank");
-    }
-  };
-  document.body.appendChild(frame);
-  // Left in place: removing it cancels the print dialog in Chrome. The modal
-  // clears them when it closes.
-  return frame;
+/** The same slack the employee page allows a page that is measured and moves. */
+const FIT_SAFETY_PX = 24;
+const PRINTABLE = a4Landscape(10);
+const MARGIN_PX = (10 / 25.4) * 96;
+const PAPER = { width: PRINTABLE.width + MARGIN_PX * 2, height: PRINTABLE.height + MARGIN_PX * 2 };
+
+/** Run once the fonts have landed; a sheet measured before they do is wrong. */
+function whenReady(run: () => void): () => void {
+  let raf = 0;
+  const ready = (document as Document & { fonts?: FontFaceSet }).fonts?.ready;
+  if (ready) ready.then(() => { raf = requestAnimationFrame(run); });
+  else raf = requestAnimationFrame(run);
+  return () => cancelAnimationFrame(raf);
 }
 
 export function YearlySheetsModal({ employees, filterNote, onClose }: {
@@ -65,16 +62,23 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
    * Held together rather than in two pieces so that changing the year does not
    * need an effect to blank the old answer first -- the records simply stop
    * matching the year being asked about, which is what "loading" means here.
-   * The same trick carries the cursor and the drawn statement.
+   * The same trick carries the cursor and the measured scale.
    */
   const [loaded, setLoaded] = useState<{ year: number; rows: YearSheetBundle[] } | null>(null);
   const [cursor, setCursor] = useState<{ year: number; i: number }>({ year: 0, i: 0 });
   const [failure, setFailure] = useState<{ year: number; message: string } | null>(null);
-  const [drawn, setDrawn] = useState<{ key: string; url: string } | null>(null);
-  const [printingAll, setPrintingAll] = useState(false);
-  const frames = useRef<HTMLIFrameElement[]>([]);
-
-  useEffect(() => () => { for (const f of frames.current) f.remove(); }, []);
+  const [fit, setFit] = useState<{ key: string; scale: number } | null>(null);
+  /** The sheets waiting to be printed, mounted off-screen until they are. */
+  const [printSet, setPrintSet] = useState<YearSheetBundle[] | null>(null);
+  /**
+   * When this batch was produced. Taken once, when the stack is opened, so
+   * every sheet in it carries the same stamp: printing them is one act.
+   */
+  const [producedAt] = useState(() => new Date());
+  const producedStamp = producedAt.toLocaleString("en-MY", {
+    day: "2-digit", month: "short", year: "numeric",
+    hour: "2-digit", minute: "2-digit", hour12: true,
+  });
 
   const bundles = loaded?.year === year ? loaded.rows : null;
   const error = failure?.year === year ? failure.message : null;
@@ -83,23 +87,12 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
   const current = bundles?.[index] ?? null;
   const loading = bundles === null && !error;
   const sheetKey = current ? `${current.emp.id}:${year}` : null;
-  const url = drawn && sheetKey && drawn.key === sheetKey ? drawn.url : null;
+  const scale = fit && sheetKey && fit.key === sheetKey ? fit.scale : null;
   const empty = !!current && current.sheet.monthLines.length === 0;
-  const withFigures = bundles?.filter(b => b.sheet.monthLines.length > 0).length ?? 0;
-  const rendering = !!current && !empty && !url && !error;
+  const printable = bundles?.filter(b => b.sheet.monthLines.length > 0) ?? [];
 
-  const propsFor = useCallback((b: YearSheetBundle): YearlySheetPDFProps => ({
-    emp: b.emp, year,
-    monthLines: b.sheet.monthLines,
-    thirteenth: b.sheet.thirteenth,
-    pcbArr: b.sheet.pcbFinal,
-    customItemsByMonth: b.customItemsByMonth,
-    effMonth: b.effMonth,
-    grossParts: b.sheet.grossParts,
-    qualificationLabel: b.qualificationLabel,
-    qualificationAmount: b.qualificationAmount,
-    ptptnClosing: b.ptptnClosing,
-  }), [year]);
+  // One stylesheet for every sheet on screen, the employee page's included.
+  useEffect(() => holdSheetCss(), []);
 
   const blame = useCallback((y: number, e: unknown) =>
     setFailure({ year: y, message: e instanceof Error ? e.message : String(e) }), []);
@@ -113,22 +106,51 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
     return () => { dead = true; };
   }, [employees, year, blame]);
 
-  // One statement at a time, because rendering eighty-four of them to look at
-  // one is a minute of waiting for nothing. "Print all" builds the stack.
+  /**
+   * Fit the statement on screen to the page it will print on.
+   *
+   * The preview gets exactly what the printer gets: laid out at the page width
+   * the scale implies, zoomed by that scale. What is on screen is then one A4
+   * landscape page, so "does it fit" is a question somebody can answer by
+   * looking at it.
+   */
   useEffect(() => {
-    if (!current || current.sheet.monthLines.length === 0) return;
-    const key = `${current.emp.id}:${year}`;
-    let dead = false;
-    let made: string | null = null;
-    (async () => {
-      const { pdf } = await import("@react-pdf/renderer");
-      const blob = await pdf(<YearlySheetPDF {...propsFor(current)} />).toBlob();
-      if (dead) return;
-      made = URL.createObjectURL(blob);
-      setDrawn({ key, url: made });
-    })().catch((e: unknown) => { if (!dead) blame(year, e); });
-    return () => { dead = true; if (made) URL.revokeObjectURL(made); };
-  }, [current, year, propsFor, blame]);
+    if (!sheetKey || empty) return;
+    return whenReady(() => {
+      const el = document.getElementById("ys-batch-sheet");
+      if (el) setFit({ key: sheetKey, scale: fitSheet(el, PRINTABLE.width, PRINTABLE.height, FIT_SAFETY_PX) });
+    });
+  }, [sheetKey, empty]);
+
+  /**
+   * Print the stack and nothing else.
+   *
+   * Each statement is fitted to its own page first -- they are not the same
+   * length, and one scale for all of them would either waste half of some
+   * pages or push others onto a second sheet. Then everything but the stack is
+   * taken out of the document, which is what makes it paginate as eighty-four
+   * pages rather than as a modal with eighty-four things inside it.
+   */
+  useEffect(() => {
+    if (!printSet) return;
+    return whenReady(() => {
+      const stack = document.getElementById("ys-print-stack");
+      if (!stack) { setPrintSet(null); return; }
+      for (const el of Array.from(stack.querySelectorAll<HTMLElement>(".ys-sheet"))) {
+        const s = fitSheet(el, PRINTABLE.width, PRINTABLE.height, FIT_SAFETY_PX);
+        el.style.zoom = String(s);
+        el.style.width = `${PRINTABLE.width / s}px`;
+        el.style.padding = "0";
+      }
+      isolateForPrint(stack);
+      try {
+        window.print();
+      } finally {
+        releaseFromPrint();
+        setPrintSet(null);
+      }
+    });
+  }, [printSet]);
 
   const step = useCallback((by: number) => {
     setCursor(c => {
@@ -148,47 +170,32 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
     return () => window.removeEventListener("keydown", onKey);
   }, [step, onClose]);
 
-  function printThis() {
-    if (url) frames.current.push(printPdfUrl(url));
-  }
-
-  /**
-   * Everybody, in one file.
-   *
-   * Anybody with no salary on record for the year is left out rather than
-   * printed empty: a statement with twelve blank months is not a statement,
-   * and a blank page in a stack being handed out is a question nobody wants
-   * to answer at the counter.
-   */
-  async function printAll() {
-    if (!bundles) return;
-    setPrintingAll(true);
-    try {
-      const printable = bundles.filter(b => b.sheet.monthLines.length > 0);
-      if (printable.length === 0) {
-        setFailure({ year, message: `Nobody on this list has a salary on record for ${year}.` });
-        return;
-      }
-      const { pdf } = await import("@react-pdf/renderer");
-      const blob = await pdf(
-        <YearlySheetsPDF year={year} sheets={printable.map(propsFor)} />
-      ).toBlob();
-      frames.current.push(printPdfUrl(URL.createObjectURL(blob)));
-    } catch (e: unknown) {
-      blame(year, e);
-    } finally {
-      setPrintingAll(false);
-    }
-  }
+  const sheetProps = (b: YearSheetBundle) => ({
+    emp: b.emp, year,
+    monthLines: b.sheet.monthLines,
+    thirteenth: b.sheet.thirteenth,
+    pcbArr: b.sheet.pcbFinal,
+    customItemsByMonth: b.customItemsByMonth,
+    effMonth: b.effMonth,
+    grossParts: b.sheet.grossParts,
+    qualificationLabel: b.qualificationLabel,
+    qualificationAmount: b.qualificationAmount,
+    ptptnClosing: b.ptptnClosing,
+    adjustments: b.adjustments,
+    loans: b.loans,
+    dateJoined: b.dateJoined,
+    postings: b.postings,
+    producedStamp,
+  });
 
   const years: number[] = [];
   for (let y = yearCeiling(); y >= FIRST_YEAR; y--) years.push(y);
 
   return (
     <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-center justify-center p-3" onClick={onClose}>
-      <div className="bg-white rounded-2xl w-full max-w-6xl h-[94vh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
+      <div className="bg-white rounded-2xl w-full max-w-[1500px] h-[96vh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
 
-        <div className="flex items-start justify-between gap-4 px-5 py-3.5 border-b border-stone-100 shrink-0">
+        <div className="flex items-start justify-between gap-4 px-5 py-3 border-b border-stone-100 shrink-0">
           <div className="min-w-0">
             <h2 className="text-lg font-bold text-stone-800 flex items-center gap-2">
               <Users size={18} className="text-[#4a6da7]" /> Yearly salary statements
@@ -196,8 +203,8 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
             <p className="text-xs text-stone-500 mt-0.5">
               {employees.length} {employees.length === 1 ? "employee" : "employees"}
               {filterNote ? ` · ${filterNote}` : " · the whole directory"}
-              {bundles && withFigures !== employees.length
-                ? ` · ${employees.length - withFigures} with no salary on record for ${year}`
+              {bundles && printable.length !== employees.length
+                ? ` · ${employees.length - printable.length} with no salary on record for ${year}`
                 : ""}
             </p>
           </div>
@@ -247,21 +254,23 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
           </div>
 
           <div className="flex items-center gap-1.5">
-            <button onClick={printThis} disabled={!url || rendering}
+            <button onClick={() => { if (current && !empty) setPrintSet([current]); }}
+              disabled={!current || empty || !!printSet}
               className="flex items-center gap-1.5 border border-stone-200 bg-white text-stone-600 px-3 py-1.5 rounded-lg text-sm font-semibold hover:border-[#4a6da7]/40 hover:text-[#4a6da7] disabled:opacity-35"
               title="Print the statement on screen">
               <Printer size={15} /> Print this sheet
             </button>
-            <button onClick={printAll} disabled={!bundles || printingAll || withFigures === 0}
+            <button onClick={() => { if (printable.length) setPrintSet(printable); }}
+              disabled={!bundles || !!printSet || printable.length === 0}
               className="flex items-center gap-1.5 bg-[#4a6da7] text-white px-3.5 py-1.5 rounded-lg text-sm font-semibold hover:bg-[#3d5c8f] disabled:opacity-40"
-              title={`One file, ${withFigures} page${withFigures === 1 ? "" : "s"}, in the order of the list`}>
-              {printingAll ? <Loader2 size={15} className="animate-spin" /> : <Printer size={15} />}
-              {printingAll ? `Building ${withFigures}…` : `Print all (${withFigures})`}
+              title={`One pass, ${printable.length} page${printable.length === 1 ? "" : "s"}, in the order of the list`}>
+              {printSet && printSet.length > 1 ? <Loader2 size={15} className="animate-spin" /> : <Printer size={15} />}
+              Print all ({printable.length})
             </button>
           </div>
         </div>
 
-        <div className="flex-1 min-h-0 bg-stone-100">
+        <div className="flex-1 min-h-0 overflow-auto bg-stone-200/70">
           {loading ? (
             <div className="h-full flex flex-col items-center justify-center gap-2 text-stone-500">
               <Loader2 size={22} className="animate-spin" />
@@ -275,11 +284,16 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
                 state. They are left out of the printed stack.
               </p>
             </div>
-          ) : url ? (
-            <iframe src={url} title="Salary statement" className="w-full h-full border-0" />
-          ) : rendering ? (
-            <div className="h-full flex items-center justify-center gap-2 text-stone-500">
-              <Loader2 size={20} className="animate-spin" /> <span className="text-sm">Drawing the statement</span>
+          ) : current ? (
+            /* The sheet of paper, drawn at the size it prints. */
+            <div className="flex justify-center p-6">
+              <div className="shrink-0 bg-white shadow-[0_2px_16px_rgba(22,51,94,0.18)]"
+                style={scale ? { width: PAPER.width, height: PAPER.height, padding: MARGIN_PX } : undefined}>
+                <YearlySheetView id="ys-batch-sheet" {...sheetProps(current)}
+                  style={scale
+                    ? { zoom: scale, width: PRINTABLE.width / scale, padding: 0 }
+                    : { maxWidth: 1400, margin: "0 auto" }} />
+              </div>
             </div>
           ) : (
             <div className="h-full flex items-center justify-center text-sm text-stone-400">
@@ -288,6 +302,18 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
           )}
         </div>
       </div>
+
+      {/* Mounted off-screen so each sheet can be measured before the print
+          dialog opens, then brought out by the stylesheet when it does. */}
+      {printSet && (
+        <div id="ys-print-stack" className="ys-stack">
+          {printSet.map(b => (
+            <div key={b.emp.id} className="ys-page">
+              <YearlySheetView {...sheetProps(b)} />
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

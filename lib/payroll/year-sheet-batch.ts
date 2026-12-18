@@ -20,12 +20,20 @@ import { ptptnForYear, type PtptnRecord, type PtptnDeduction } from "@/lib/payro
 import { baseSalaryOn, type QualificationRung, type SalaryPoint } from "@/lib/payroll/qualification-scale";
 import { type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
 import { incrementEffectiveMonth, type ContributionBand } from "@/lib/payroll/calc";
+import type { PostingRow } from "@/lib/church/postings";
 import type {
   PayrollEmployee, PayrollSalary, PayrollEmployeeCustomItem, PayrollAdjustment,
   PayrollUnpaidLeave, EmployeeLoan, LoanRepayment,
 } from "@/lib/types";
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+type PersonRow = { id: string; category: string | null; date_joined: string | null };
+type PostingSource = {
+  person_id: string; start_date: string | null; end_date: string | null;
+  is_primary: boolean | null; role: string | null;
+  congregations: { name: string } | null;
+};
 
 /** One person's statement: the records it came from, and the figures. */
 export interface YearSheetBundle {
@@ -37,6 +45,12 @@ export interface YearSheetBundle {
   qualificationAmount: number | null;
   /** LCM's record of the PTPTN debt at year end, or null where none is advised. */
   ptptnClosing: number | null;
+  /** This year's corrections, and the loans, as the printed sheet lists them. */
+  adjustments: PayrollAdjustment[];
+  loans: EmployeeLoan[];
+  /** When they joined LCM, and where they have served. */
+  dateJoined: string | null;
+  postings: PostingRow[];
 }
 
 /** Group rows by the employee they belong to, in the order they arrived. */
@@ -68,7 +82,7 @@ export async function loadYearSheets(
   const [
     salaryRows, loanRows, itemRows, adjRows, unpaidRows, keyedRows,
     ptptnRows, runRows, rateRows, bandRows, pcbBandRows, reliefRow,
-    rungRows, pointRows, peopleRows,
+    rungRows, pointRows, peopleRows, postingRows,
   ] = await Promise.all([
     chunked(ids, 200, async s => ((await supabase.from("payroll_salary").select("*")
       .in("employee_id", s).order("effective_from", { ascending: false }).order("created_at", { ascending: false })).data ?? []) as PayrollSalary[]),
@@ -98,9 +112,16 @@ export async function loadYearSheets(
     supabase.from("qualification_salary_points").select("qualification_code, base_salary, effective_from")
       .then(r => (r.data ?? []) as SalaryPoint[]),
     personIds.length === 0
-      ? Promise.resolve([] as { id: string; category: string | null }[])
-      : chunked(personIds, 200, async s => ((await supabase.from("people").select("id, category")
-          .in("id", s)).data ?? []) as { id: string; category: string | null }[]),
+      ? Promise.resolve([] as PersonRow[])
+      : chunked(personIds, 200, async s => ((await supabase.from("people").select("id, category, date_joined")
+          .in("id", s)).data ?? []) as PersonRow[]),
+    // The congregation's name is joined here rather than looked up by hand:
+    // the name is the whole of what prints.
+    personIds.length === 0
+      ? Promise.resolve([] as PostingSource[])
+      : chunked(personIds, 200, async s => ((await supabase.from("person_congregations")
+          .select("person_id,start_date,end_date,is_primary,role,congregations(name)")
+          .in("person_id", s)).data ?? []) as unknown as PostingSource[]),
   ]);
 
   // Repayments and deductions hang off the loans and directions just fetched,
@@ -128,7 +149,17 @@ export async function loadYearSheets(
 
   const schedule = scheduleFor(rateRows, bandRows, year);
   const monthOfRun = new Map(runRows.filter(r => r.status !== "DRAFT").map(r => [r.id, r.month]));
-  const categoryOf = new Map(peopleRows.map(p => [p.id, p.category]));
+  const personOf = new Map(peopleRows.map(p => [p.id, p]));
+  const postingsOf = new Map<string, PostingRow[]>();
+  for (const r of postingRows) {
+    const row: PostingRow = {
+      congregation: r.congregations?.name ?? null,
+      role: r.role, start_date: r.start_date, end_date: r.end_date,
+      is_primary: r.is_primary,
+    };
+    const got = postingsOf.get(r.person_id);
+    if (got) got.push(row); else postingsOf.set(r.person_id, [row]);
+  }
   const salaryOf = byEmployee(salaryRows);
   const loanOf = byEmployee(loanRows);
   const itemOf = byEmployee(itemRows);
@@ -176,7 +207,7 @@ export async function loadYearSheets(
     const source: YearSheetSource = {
       emp, salaries, year,
       rates: schedule.rates, bands: schedule.bands,
-      payrollCategory: (emp.person_id ? categoryOf.get(emp.person_id) : null) ?? null,
+      payrollCategory: (emp.person_id ? personOf.get(emp.person_id)?.category : null) ?? null,
       customItems: items, customItemsByMonth,
       adjustments: adjOf.get(emp.id) ?? [],
       loans: (loanOf.get(emp.id) ?? []).map(l => ({ ...l, repayments: repaymentsOf.get(l.id) ?? [] })),
@@ -189,6 +220,10 @@ export async function loadYearSheets(
       emp,
       sheet: yearSheetEngine(source),
       customItemsByMonth,
+      adjustments: source.adjustments as PayrollAdjustment[],
+      loans: source.loans as EmployeeLoan[],
+      dateJoined: (emp.person_id ? personOf.get(emp.person_id)?.date_joined : null) ?? null,
+      postings: (emp.person_id ? postingsOf.get(emp.person_id) : null) ?? [],
       effMonth: incrementEffectiveMonth(emp.date_commenced, emp.increment_month_override),
       qualificationLabel: code ? (rungRows.find(r => r.code === code)?.label ?? code) : null,
       // As at the end of the sheet's year: the scale is revised from time to
