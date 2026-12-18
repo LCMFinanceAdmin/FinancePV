@@ -17,12 +17,12 @@
  * PDF file rather than a printed page, which is why it exists -- but it is
  * drawn separately, and the two have drifted. This one is the printed record.
  */
-import type { CSSProperties } from "react";
-import { num, fmtDate, ageFrom, MONTH_SHORT, monthsLabel } from "@/lib/payroll/sheet-format";
+import { Fragment, type CSSProperties } from "react";
+import { num, MONTH_SHORT, monthsLabel } from "@/lib/payroll/sheet-format";
 import { makeUpRows, otherInGrossByMonth, type MakeUpRow } from "@/lib/payroll/gross-make-up";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
-import { postingHistory, lcmService, involvementFrom, inYears, type PostingRow } from "@/lib/church/postings";
-import { serviceSpan } from "@/lib/payroll/service";
+import { postingHistory, inYears, type PostingRow } from "@/lib/church/postings";
+import { profileRows } from "@/lib/payroll/statement-profile";
 import type { CalcLine, GrossBreakdown } from "@/lib/payroll/calc";
 import type {
   PayrollEmployee, PayrollEmployeeCustomItem, PayrollAdjustment, EmployeeLoan,
@@ -209,8 +209,7 @@ export function YearlySheetView({
    * not an entitlement. Leave is the one thing that does count the whole,
    * including across a break; see `leaveServiceFrom`.
    */
-  const since = involvementFrom(dateJoined, postings);
-  const lcmSince = lcmService(since.from);
+  const profile = profileRows(emp, dateJoined, postings);
   const served = postingHistory(postings);
   return (
     <div id={id} className="ys-sheet px-6 py-5" style={style}>
@@ -239,62 +238,33 @@ export function YearlySheetView({
           <div className="ys-caption bg-[#4a6da7] text-white px-3 py-1.5 text-xs font-bold uppercase tracking-wider">Employee Profile</div>
           <table className="w-full text-[12px] border-collapse">
             <tbody>
-              <tr>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500 w-[18%]">Full Name</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800 w-[32%]">{emp.full_name}</td>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500 w-[18%]">Employee No.</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800 w-[32%]">{emp.emp_no || "—"}</td>
-              </tr>
-              <tr>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">Designation</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{emp.designation}</td>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">IC No.</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{emp.ic_no || "—"}</td>
-              </tr>
-              <tr>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">Posting</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">
-                  {emp.posting_type === "CHURCH" ? emp.church_name : emp.posting_type === "OFFICE" ? "Head Office" : emp.department || "—"}
-                </td>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">Date of Birth</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{fmtDate(emp.dob)}{emp.dob ? ` (age ${ageFrom(emp.dob)})` : ""}</td>
-              </tr>
-              <tr>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">With LCM since</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">
-                  {lcmSince ? lcmSince.label : fmtDate(since.from) || "—"}
-                  {/* The engagement being paid, where it is not the same day.
-                      Both belong here, and they are counted on for different
-                      things: the bonus, the increments and the appreciation
-                      award all run from this one, while the line above is
-                      the record of how long the church has known them. */}
-                  {emp.date_commenced && emp.date_commenced !== since.from && (
-                    <span className="block text-[11px] font-normal text-stone-500">
-                      Current engagement from {fmtDate(emp.date_commenced)} · {serviceSpan(emp).label}
-                      {" — 13th month, increments and the appreciation award count from here"}
-                    </span>
-                  )}
-                  {since.disagreement && (
-                    <span className="block text-[11px] font-normal italic text-amber-700 print:hidden">
-                      {since.disagreement}
-                    </span>
-                  )}
-                </td>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">Marital Status</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{emp.marital_status || "—"}{emp.spouse_working ? " · Spouse working" : ""}</td>
-              </tr>
-              <tr>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">EPF No.</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{emp.epf_no || "—"}</td>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">Bank</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{emp.bank_name ? `${emp.bank_name} · ${emp.bank_acct}` : "—"}</td>
-              </tr>
-              {emp.phone_no && (
-                <tr>
-                  <td className="border border-stone-200 px-3 py-1.5 text-stone-500">WhatsApp / Phone</td>
-                  <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800" colSpan={3}>{emp.phone_no}</td>
+              {/* The rows themselves are lib/payroll/statement-profile, which
+                  the PDF that goes out on WhatsApp reads as well. The two had
+                  drifted -- this one gained the service line, the EPF number
+                  and the bank; the attachment an employee received had none
+                  of them -- and a shared list is the only thing that stops
+                  that happening again. */}
+              {profile.map((cells, i) => (
+                <tr key={i}>
+                  {cells.map(c => (
+                    <Fragment key={c.label}>
+                      <td className="border border-stone-200 px-3 py-1.5 text-stone-500 w-[18%]">{c.label}</td>
+                      <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800 w-[32%]"
+                        colSpan={c.wide ? 3 : undefined}>
+                        {c.value}
+                        {c.note && (
+                          <span className="block text-[11px] font-normal text-stone-500">{c.note}</span>
+                        )}
+                        {c.query && (
+                          <span className="block text-[11px] font-normal italic text-amber-700 print:hidden">
+                            {c.query}
+                          </span>
+                        )}
+                      </td>
+                    </Fragment>
+                  ))}
                 </tr>
-              )}
+              ))}
             </tbody>
           </table>
         </div>

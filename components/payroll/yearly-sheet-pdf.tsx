@@ -1,12 +1,21 @@
 "use client";
 import { Document, Page, Text, View, StyleSheet } from "@react-pdf/renderer";
-import type { PayrollEmployee, PayrollEmployeeCustomItem } from "@/lib/types";
+import type { Style } from "@react-pdf/types";
+import type { PayrollEmployee, PayrollEmployeeCustomItem, PayrollAdjustment, EmployeeLoan } from "@/lib/types";
 import { makeUpRows, otherInGrossByMonth } from "@/lib/payroll/gross-make-up";
+import { profileRows } from "@/lib/payroll/statement-profile";
+import { postingHistory, inYears, type PostingRow } from "@/lib/church/postings";
+import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
+import { monthsLabel, MONTH_SHORT, num } from "@/lib/payroll/sheet-format";
 import type { CalcLine, GrossBreakdown } from "@/lib/payroll/calc";
 import { isProbationMonth } from "@/lib/payroll/probation";
 import { SHEET } from "@/lib/payroll/sheet-palette";
+import { scaleStyles } from "@/lib/payroll/pdf-scale";
 
 const ML = ["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];
+
+const B = "#4a6da7";   // brand blue
+const DB = "#3d5c8f";  // dark blue border
 
 
 
@@ -17,38 +26,49 @@ function fmtDate(s: string | null): string {
   const d = new Date(s);
   return `${String(d.getDate()).padStart(2,"0")} ${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getMonth()]} ${d.getFullYear()}`;
 }
-function ageFrom(dob: string | null): string {
-  if (!dob) return "";
-  const d = new Date(dob); const now = new Date();
-  let age = now.getFullYear() - d.getFullYear();
-  if (now.getMonth() < d.getMonth() || (now.getMonth() === d.getMonth() && now.getDate() < d.getDate())) age--;
-  return String(age);
-}
-function yrsService(c: string | null): string {
-  if (!c) return "";
-  const d = new Date(c); const now = new Date();
-  let y = now.getFullYear() - d.getFullYear();
-  if (now.getMonth() < d.getMonth() || (now.getMonth() === d.getMonth() && now.getDate() < d.getDate())) y--;
-  return `${y} year${y !== 1 ? "s" : ""}`;
-}
 
-const B = "#4a6da7";   // brand blue
-const DB = "#3d5c8f";  // dark blue border
 const S50 = "#fafaf9"; const S100 = "#f5f5f4"; const S200 = "#e7e5e4";
+const S300 = "#d6d3d1";
 const S500 = "#78716c"; const S700 = "#44403c"; const S800 = "#292524";
+// A date nobody has recorded, or a total that is short because of it.
+const AMB = "#b45309";
 const G50 = "#f0fdf4"; const G700 = "#15803d"; const G800 = "#166534";
 const R50 = "#fef2f2"; const R700 = "#b91c1c"; const R800 = "#991b1b";
 const W = "#ffffff";
-// Shared with the yearly sheet on screen, so the page and the paper read the
-// same way. See lib/payroll/sheet-palette.ts for what each one is for.
-const C_STAT = SHEET.stat;
-const C_SKBBK = SHEET.skbbk;
-const C_MONTH = SHEET.month;
-const C_GROSS = SHEET.gross;
-const C_NET = SHEET.net;
-const C_LCM = SHEET.lcm;
+/*
+ * The column headings, as the printed sheet wears them.
+ *
+ * lib/payroll/sheet-palette gives each kind of column a colour of its own --
+ * teal for the statutory schemes, blue for gross, purple for net, slate for
+ * what it costs the church. It was written for both renderings and only this
+ * one ever adopted it, so the attachment an employee received came out in
+ * four colours while the statement on the wall was one band of brand blue.
+ *
+ * The sheet Finance prints is the statement. One band it is, with SKBBK a
+ * shade down inside it -- filed on the same PERKESO return as SOCSO, and
+ * reconciled as its own figure, which is why it keeps a column and a tint.
+ *
+ * The palette is still what the make-up block's total is coloured with, and
+ * still where a figure's colour is decided if these ever diverge on purpose.
+ */
+const C_STAT = B;
+const C_SKBBK = DB;
+const C_MONTH = B;
+const C_GROSS = B;
+const C_NET = B;
+const C_LCM = B;
+/** The rule between header cells: darker than the band, as on the sheet. */
+const HDR_RULE = DB;
 
-const s = StyleSheet.create({
+/**
+ * The stylesheet at its natural size.
+ *
+ * Drawn through stylesFor() rather than used directly, because a statement
+ * that does not fit on one page is drawn again smaller until it does --
+ * which is what the printed sheet has always done in the browser, and what
+ * this document could not do while its sizes were constants.
+ */
+const BASE = {
   page: { fontFamily: "Helvetica", fontSize: 7, padding: 22, color: S800, backgroundColor: W },
   hdr: { alignItems: "center", marginBottom: 9, position: "relative" },
   org: { fontSize: 6.5, color: S500, marginBottom: 2, letterSpacing: 1.5 },
@@ -65,6 +85,34 @@ const s = StyleSheet.create({
   pLbl: { width: "18%", backgroundColor: S50, padding: "3 6", color: S500, fontSize: 6.5 },
   pVal: { width: "32%", padding: "3 6", fontFamily: "Helvetica-Bold", color: S800, fontSize: 6.5 },
   pTable: { border: `1 solid ${S200}`, marginBottom: 7 },
+  // The second line under a value: the engagement being paid, where it is
+  // not the day the church first knew them.
+  pNote: { fontFamily: "Helvetica", fontSize: 5, color: S500 },
+
+  // ── Postings ────────────────────────────────────────────────────────────
+  postBox: { marginBottom: 7 },
+  postHd: { fontSize: 5, fontFamily: "Helvetica-Bold", color: S500, letterSpacing: 1, marginBottom: 2 },
+  postRow: { flexDirection: "row", border: `0.5 solid ${S200}`, borderBottomWidth: 0 },
+  postRowAlt: { flexDirection: "row", border: `0.5 solid ${S200}`, borderBottomWidth: 0, backgroundColor: S50 },
+  postWho: { width: "32%", padding: "2.5 6", fontSize: 6.5, fontFamily: "Helvetica-Bold", color: S800 },
+  postTag: { fontFamily: "Helvetica", fontSize: 5, color: S500 },
+  postRole: { width: "24%", padding: "2.5 6", fontSize: 6.5, color: S500 },
+  postWhen: { width: "32%", padding: "2.5 6", fontSize: 6.5, color: S500 },
+  // A posting entered before there was anywhere to say when it began.
+  postWhenQ: { width: "32%", padding: "2.5 6", fontSize: 6.5, fontFamily: "Helvetica-Oblique", color: AMB },
+  postYrs: { width: "12%", padding: "2.5 6", fontSize: 6.5, color: S500, textAlign: "right" },
+  postTot: { flexDirection: "row", border: `0.5 solid ${S300}`, backgroundColor: S50 },
+  postTotWhat: { width: "88%", padding: "2.5 6", fontSize: 6.5, fontFamily: "Helvetica-Bold", color: S800 },
+  postTotYrs: { width: "12%", padding: "2.5 6", fontSize: 6.5, fontFamily: "Helvetica-Bold", color: S800, textAlign: "right" },
+  postCaveat: { marginTop: 1.5, fontSize: 5, fontFamily: "Helvetica-Oblique", color: AMB },
+
+  // ── Revisions this year ─────────────────────────────────────────────────
+  revBox: { border: `0.5 solid ${S300}`, borderRadius: 2, padding: "3 6", marginBottom: 7 },
+  revHd: { fontSize: 5, fontFamily: "Helvetica-Bold", color: S500, letterSpacing: 1, marginBottom: 2 },
+  revLine: { flexDirection: "row", alignItems: "baseline", marginBottom: 1 },
+  revLab: { width: 42, fontSize: 5, fontFamily: "Helvetica-Bold", color: S500, letterSpacing: 0.5 },
+  revText: { flex: 1, fontSize: 6, color: S700 },
+  revB: { fontFamily: "Helvetica-Bold", color: S800 },
   tbl: { border: `1 solid ${S200}` },
   thr: { flexDirection: "row" },
   tr: { flexDirection: "row", borderBottom: `0.5 solid ${S200}` },
@@ -73,17 +121,17 @@ const s = StyleSheet.create({
   trAnn: { flexDirection: "row", backgroundColor: B },
   // One header style per kind of column. `th` stays as the statutory one
   // because that is what most of them are.
-  th: { backgroundColor: C_STAT, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${W}` },
-  thGross: { backgroundColor: C_GROSS, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${W}` },
-  thNet: { backgroundColor: C_NET, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${W}` },
-  thLcm: { backgroundColor: C_LCM, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${W}` },
+  th: { backgroundColor: C_STAT, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${HDR_RULE}` },
+  thGross: { backgroundColor: C_GROSS, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${HDR_RULE}` },
+  thNet: { backgroundColor: C_NET, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${HDR_RULE}` },
+  thLcm: { backgroundColor: C_LCM, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${HDR_RULE}` },
   // The scheme each pair of columns belongs to, above them.
-  thGrp: { backgroundColor: C_STAT, color: W, fontSize: 6.5, fontFamily: "Helvetica-Bold", padding: "2 2", textAlign: "center", borderRight: `0.5 solid ${W}`, borderBottom: `0.5 solid ${W}`, letterSpacing: 0.6 },
+  thGrp: { backgroundColor: C_STAT, color: W, fontSize: 6.5, fontFamily: "Helvetica-Bold", padding: "2 2", textAlign: "center", borderRight: `0.5 solid ${HDR_RULE}`, borderBottom: `0.5 solid ${W}`, letterSpacing: 0.6 },
   thGrpBlank: { backgroundColor: S100, padding: "2 2", borderRight: `0.5 solid ${S200}`, borderBottom: `0.5 solid ${S200}` },
-  thSk: { backgroundColor: C_SKBBK, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${W}` },
-  thL: { backgroundColor: C_MONTH, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 3", textAlign: "left", borderRight: `0.5 solid ${W}` },
-  thR: { backgroundColor: R800, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${W}` },
-  thG: { backgroundColor: G800, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${W}` },
+  thSk: { backgroundColor: C_SKBBK, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${HDR_RULE}` },
+  thL: { backgroundColor: C_MONTH, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 3", textAlign: "left", borderRight: `0.5 solid ${HDR_RULE}` },
+  thR: { backgroundColor: R800, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${HDR_RULE}` },
+  thG: { backgroundColor: G800, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${HDR_RULE}` },
   td: { fontSize: 6, padding: "2.5 2", textAlign: "right", borderRight: `0.5 solid ${S200}` },
   tdL: { fontSize: 6, padding: "2.5 3", textAlign: "left", fontFamily: "Helvetica-Bold", color: S700, borderRight: `0.5 solid ${S200}` },
   tdB: { fontSize: 6, padding: "2.5 2", textAlign: "right", fontFamily: "Helvetica-Bold", borderRight: `0.5 solid ${S200}` },
@@ -114,7 +162,9 @@ const s = StyleSheet.create({
   mkWhat: { flex: 1, fontSize: 5.5, color: S500 },
   mkWhatB: { flex: 1, fontSize: 5.5, fontFamily: "Helvetica-Bold", color: S800 },
   mkSum: { width: 54, fontSize: 5.5, fontFamily: "Helvetica-Bold", color: S800, textAlign: "right" },
-  mkSumB: { width: 54, fontSize: 5.5, fontFamily: "Helvetica-Bold", color: C_GROSS, textAlign: "right" },
+  // The gross the block adds up to, in the palette's own blue — which is
+  // the colour the printed sheet gives that one figure too.
+  mkSumB: { width: 54, fontSize: 5.5, fontFamily: "Helvetica-Bold", color: SHEET.gross, textAlign: "right" },
   // The month a revision took effect, in italics beside the figure.
   mkWhen: { width: 54, fontSize: 5, fontFamily: "Helvetica-Oblique", color: S500, paddingLeft: 4 },
   mkTotal: { borderTop: `0.5 solid ${S200}`, paddingTop: 1.5, marginTop: 1 },
@@ -133,7 +183,28 @@ const s = StyleSheet.create({
   sigLine: { borderBottom: `0.75 solid ${S500}`, marginBottom: 4, paddingBottom: 10 },
   sigLbl: { fontSize: 6.5, color: S700 },
   sigDate: { fontSize: 6, color: S500, marginTop: 3 },
-});
+} satisfies Record<string, Style>;
+
+/**
+ * The stylesheet at a given scale, built once per scale.
+ *
+ * The page rule is left alone: its padding is the paper's margin, and the
+ * table's columns are fixed widths that should still fill the page at any
+ * scale. What gives the height back is the type and the spacing between the
+ * rows, not how wide the columns are.
+ */
+type SheetStyles = Record<keyof typeof BASE, Style>;
+const STYLE_CACHE = new Map<number, SheetStyles>();
+function stylesFor(scale: number): SheetStyles {
+  const k = Math.round(scale * 1000) / 1000;
+  let got = STYLE_CACHE.get(k);
+  if (!got) {
+    got = StyleSheet.create(
+      scaleStyles(BASE as unknown as Record<string, Record<string, unknown>>, k, ["page"]) as unknown as SheetStyles);
+    STYLE_CACHE.set(k, got);
+  }
+  return got;
+}
 
 // Fixed column widths (pt). A4 landscape usable ≈ 796pt; these sum to 590 leaving ~206pt for custom cols.
 // A heavier rule where one scheme ends and the next begins. SKBBK is not a
@@ -179,6 +250,24 @@ export interface YearlySheetPDFProps {
    * statement about their own debt is read as fact.
    */
   ptptnClosing?: number | null;
+  /**
+   * How much to shrink the statement by, where it will not fit on one page
+   * at its natural size. 1 is natural size; lib/payroll/pdf-scale finds the
+   * largest value that comes to a single page and draws it at that.
+   */
+  scale?: number;
+  /**
+   * The service record and this year's revisions.
+   *
+   * On the attachment because they are on the sheet Finance prints, and an
+   * employee comparing the copy they were sent against the copy on the wall
+   * should not find them different documents. Optional only so that a caller
+   * with nothing to say about postings still renders.
+   */
+  dateJoined?: string | null;
+  postings?: PostingRow[];
+  adjustments?: PayrollAdjustment[];
+  loans?: EmployeeLoan[];
 }
 
 /**
@@ -189,7 +278,20 @@ export interface YearlySheetPDFProps {
  * single pass -- eighty-four pages handed out at once beats eighty-four
  * windows -- and it has to be this page, not a second rendering of it.
  */
-export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing }: YearlySheetPDFProps) {
+export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, dateJoined = null, postings = [], adjustments = [], loans = [], scale = 1 }: YearlySheetPDFProps) {
+  const s = stylesFor(scale);
+  const profile = profileRows(emp, dateJoined, postings);
+  const served = postingHistory(postings);
+  /** This year's corrections, in the three groups the printed sheet lists. */
+  const statRevisions = statutoryRevisions(adjustments);
+  const otherRevisions = [...payRevisions(adjustments), ...itemRevisions(customItemsByMonth)];
+  const loanRevisions = loans
+    .map(l => ({ id: l.id, rev: loanRevision(l) }))
+    .filter((r): r is { id: string; rev: NonNullable<ReturnType<typeof loanRevision>> } => r.rev !== null);
+  const hasRevisions = statRevisions.length > 0 || otherRevisions.length > 0 || loanRevisions.length > 0;
+  /** "Mar 2025" — a loan runs across years, so the year has to be said. */
+  const ym = (d: { year: number; month: number }) => `${MONTH_SHORT[d.month - 1]} ${d.year}`;
+
   const customCols: { label: string; type: "allowance" | "deduction" }[] = [];
   const seen = new Set<string>();
   for (let m = 1; m <= 13; m++) for (const ci of customItemsByMonth[m] ?? []) {
@@ -228,7 +330,6 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
   // somebody will query and nobody will be able to answer.
   const unpaidAnn = sum(l=>Number(l.unpaidLeave?.amount ?? 0));
   const hasUnpaid = unpaidAnn>0;
-  const posting = emp.posting_type==="CHURCH"?emp.church_name:emp.posting_type==="OFFICE"?"Head Office":emp.department||"—";
 
   const noRight = { borderRight: 0 } as const;
 
@@ -251,26 +352,57 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
         <Text style={s.title}>Yearly Salary Statement — {year}</Text>
       </View>
 
-      {/* Employee profile */}
+      {/* Employee profile.
+
+          The rows are lib/payroll/statement-profile, which the printed sheet
+          reads as well. This document used to carry a date commenced and
+          nothing else while the sheet on the wall carried the service line,
+          the EPF number and the bank -- the same statement saying different
+          things depending on how somebody came by it. */}
       <Text style={s.secBar}>Employee Profile</Text>
       <View style={s.pTable}>
-        <View style={s.pRow}>
-          <Text style={s.pLbl}>Full Name</Text><Text style={s.pVal}>{emp.full_name}</Text>
-          <Text style={s.pLbl}>Employee No.</Text><Text style={s.pVal}>{emp.emp_no||"—"}</Text>
-        </View>
-        <View style={s.pRow}>
-          <Text style={s.pLbl}>Designation</Text><Text style={s.pVal}>{emp.designation}</Text>
-          <Text style={s.pLbl}>IC No.</Text><Text style={s.pVal}>{emp.ic_no||"—"}</Text>
-        </View>
-        <View style={s.pRow}>
-          <Text style={s.pLbl}>Posting</Text><Text style={s.pVal}>{posting}</Text>
-          <Text style={s.pLbl}>Date of Birth</Text><Text style={s.pVal}>{fmtDate(emp.dob)}{emp.dob?` (age ${ageFrom(emp.dob)})`:""}</Text>
-        </View>
-        <View style={[s.pRow, { borderBottomWidth: 0 }]}>
-          <Text style={s.pLbl}>Date Commenced</Text><Text style={s.pVal}>{fmtDate(emp.date_commenced)}{emp.date_commenced?` · ${yrsService(emp.date_commenced)} service`:""}</Text>
-          <Text style={s.pLbl}>Marital Status</Text><Text style={s.pVal}>{emp.marital_status||"—"}{emp.spouse_working?" · Spouse working":""}</Text>
-        </View>
+        {profile.map((cells, i) => (
+          <View key={i} style={i === profile.length - 1 ? [s.pRow, { borderBottomWidth: 0 }] : s.pRow}>
+            {cells.flatMap(c => [
+              <Text key={`${c.label}-l`} style={s.pLbl}>{c.label}</Text>,
+              <Text key={`${c.label}-v`} style={c.wide ? [s.pVal, { width: "82%" }] : s.pVal}>
+                {c.value}
+                {c.note ? <Text style={s.pNote}>{"\n"}{c.note}</Text> : null}
+              </Text>,
+            ])}
+          </View>
+        ))}
       </View>
+
+      {/* Postings -- where they have served, and for how long.
+
+          On the statement because the appreciation for long service is
+          counted across the whole of somebody's time with LCM, and a pastor
+          moved three times is not three people with short careers. A posting
+          with no dates is printed saying so rather than quietly skipped,
+          which would look complete while being short by years. */}
+      {served.postings.length > 0 && (
+        <View style={s.postBox} wrap={false}>
+          <Text style={s.postHd}>POSTINGS</Text>
+          {served.postings.map((sp, i) => (
+            <View key={i} style={i % 2 === 0 ? s.postRow : s.postRowAlt}>
+              <Text style={s.postWho}>
+                {sp.row.congregation || "—"}
+                {sp.row.is_primary && served.postings.length > 1
+                  ? <Text style={s.postTag}>  primary</Text> : null}
+              </Text>
+              <Text style={s.postRole}>{sp.row.role || ""}</Text>
+              <Text style={sp.months === null ? s.postWhenQ : s.postWhen}>{sp.period}</Text>
+              <Text style={s.postYrs}>{sp.months === null ? "" : inYears(sp.months)}</Text>
+            </View>
+          ))}
+          <View style={s.postTot}>
+            <Text style={s.postTotWhat}>Across the postings on record</Text>
+            <Text style={s.postTotYrs}>{inYears(served.countedMonths)}</Text>
+          </View>
+          {served.caveat ? <Text style={s.postCaveat}>{served.caveat}</Text> : null}
+        </View>
+      )}
 
       {/* The special / non-statutory band used to sit here: family and STM
           allowance, the experience bonus, EPL, PTPTN, unpaid leave and any
@@ -413,6 +545,47 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
         </View>
       </View>
 
+      {/* Revisions this year -- what was changed on this year, in the same
+          three groups the printed sheet lists. The figures themselves are in
+          the table above, in the cells the correction moved. */}
+      {hasRevisions && (
+        <View style={s.revBox} wrap={false}>
+          <Text style={s.revHd}>REVISIONS THIS YEAR</Text>
+          {statRevisions.length > 0 && (
+            <View style={s.revLine}>
+              <Text style={s.revLab}>STATUTORY</Text>
+              <Text style={s.revText}>
+                {statRevisions.map(r => `${r.bucket} (${monthsLabel(r.months)})`).join("  \u00b7  ")}
+              </Text>
+            </View>
+          )}
+          {otherRevisions.map(r => (
+            <View key={`${r.kind}-${r.label}`} style={s.revLine}>
+              <Text style={s.revLab}>
+                {r.kind === "allowance" ? "ALLOWANCE" : r.kind === "deduction" ? "DEDUCTION" : "PAY"}
+              </Text>
+              <Text style={s.revText}>
+                <Text style={s.revB}>{r.label}</Text>
+                {" \u00b7 "}
+                {r.amount === null ? "varies by month" : `RM ${num(r.amount)}${r.months.length > 1 ? " each" : ""}`}
+                {" \u00b7 "}{monthsLabel(r.months)}
+              </Text>
+            </View>
+          ))}
+          {loanRevisions.map(({ id, rev }) => (
+            <View key={id} style={s.revLine}>
+              <Text style={s.revLab}>LOAN</Text>
+              <Text style={s.revText}>
+                RM {num(rev.principal)} from <Text style={s.revB}>{ym(rev.start)}</Text>
+                {" \u00b7 "}RM {num(rev.monthly)}/month
+                {" \u00b7 "}final RM {num(rev.final.amount)} in <Text style={s.revB}>{ym(rev.final)}</Text>
+                {rev.total !== rev.principal ? `  \u00b7  RM ${num(rev.total)} repayable` : ""}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
+
       {/* The make-up and the notes, side by side.
           
           The make-up is a narrow list and the notes are a few short lines,
@@ -520,21 +693,6 @@ export function YearlySheetPDF(props: YearlySheetPDFProps) {
   return (
     <Document title={`${props.emp.full_name} — Salary Sheet ${props.year}`} author="Lutheran Church in Malaysia">
       <YearlySheetPage {...props} />
-    </Document>
-  );
-}
-
-/**
- * Everybody's statements, in one file, in the order they were handed in.
- *
- * The order is the directory's own -- whatever the list was filtered and
- * sorted to -- because somebody printing a stack is going to work down it
- * against the list on screen.
- */
-export function YearlySheetsPDF({ sheets, year }: { sheets: YearlySheetPDFProps[]; year: number }) {
-  return (
-    <Document title={`Salary Statements ${year}`} author="Lutheran Church in Malaysia">
-      {sheets.map((p, i) => <YearlySheetPage key={`${p.emp.id}-${i}`} {...p} />)}
     </Document>
   );
 }

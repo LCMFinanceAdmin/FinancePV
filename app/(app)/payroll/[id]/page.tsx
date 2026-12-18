@@ -40,6 +40,7 @@ import { ADJUSTMENT_CATEGORIES, adjustmentLabel } from "@/lib/types";
 import { YearlySheetPDF } from "@/components/payroll/yearly-sheet-pdf";
 import { chooseScale, a4Landscape } from "@/lib/payroll/fit-to-page";
 import { holdSheetCss, isolateForPrint, releaseFromPrint } from "@/lib/payroll/sheet-print";
+import { renderOnOnePage } from "@/lib/payroll/pdf-scale";
 import { payslipParts, payslipDept } from "@/lib/payroll/payslip-lines";
 import { openPayslip } from "@/components/payroll/payslip-html";
 import { EmployeeDocuments } from "@/components/payroll/employee-documents";
@@ -3178,14 +3179,20 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
   async function handleWhatsApp() {
     setGeneratingPdf(true);
     try {
-      const { pdf } = await import("@react-pdf/renderer");
-      const blob = await pdf(
+      // Drawn at whatever scale lands it on one page, the way the printed
+      // sheet fits itself in the browser. A long service record and a
+      // corrected year used to push it onto a second sheet carrying nothing
+      // but the signature block.
+      const { blob } = await renderOnOnePage(scale => (
         <YearlySheetPDF emp={emp} year={year} monthLines={monthLines}
           thirteenth={thirteenth} pcbArr={pcbArr} customItemsByMonth={customItemsByMonth}
           effMonth={effMonth} grossParts={grossParts}
           qualificationLabel={qualificationLabel} qualificationAmount={qualificationAmount}
-          ptptnClosing={ptptnClosing} />
-      ).toBlob();
+          ptptnClosing={ptptnClosing}
+          dateJoined={dateJoined} postings={postings}
+          adjustments={adjustments} loans={loans}
+          scale={scale} />
+      ));
       const fileName = `${emp.full_name.replace(/\s+/g, "_")}_${year}_Salary.pdf`;
       const file = new File([blob], fileName, { type: "application/pdf" });
 

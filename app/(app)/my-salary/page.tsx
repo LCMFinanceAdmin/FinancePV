@@ -222,11 +222,12 @@ function MySalaryInner() {
     if (!sheet) return;
     setBuildingYear(year);
     try {
-      const [{ pdf }, { YearlySheetPDF }] = await Promise.all([
-        import("@react-pdf/renderer"),
+      const [{ renderOnOnePage }, { YearlySheetPDF }] = await Promise.all([
+        import("@/lib/payroll/pdf-scale"),
         import("@/components/payroll/yearly-sheet-pdf"),
       ]);
-      const blob = await pdf(
+      // Shrunk to one page where it has to be, as the printed sheet is.
+      const { blob } = await renderOnOnePage(scale => (
         <YearlySheetPDF
           emp={emp}
           year={year}
@@ -236,8 +237,9 @@ function MySalaryInner() {
           customItemsByMonth={sheet.customItemsByMonth}
           effMonth={sheet.effMonth}
           grossParts={sheet.grossParts}
+          scale={scale}
         />
-      ).toBlob();
+      ));
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
