@@ -58,6 +58,9 @@ export interface SummaryArgs {
   ptptn: number;
   /** What stands against this month: the keyed figure, else the standing one. */
   pcb: number;
+  /** Whole years today, and whole months served. Null where undated. */
+  age: number | null;
+  serviceMonths: number | null;
   customItems: readonly SummaryItem[];
   year: number;
   month: number;
@@ -71,6 +74,8 @@ export interface SummaryRow {
   name: string;
   designation: string;
   posting: string;
+  age: number | null;
+  serviceMonths: number | null;
   gross: number;
   epfEe: number; epfEr: number;
   socsoEe: number; socsoEr: number;
@@ -114,6 +119,7 @@ export function summaryRow(a: SummaryArgs): SummaryRow {
   return {
     id: p.id, emp_no: p.emp_no, name: p.full_name,
     designation: p.designation || "", posting: p.posting || "",
+    age: a.age, serviceMonths: a.serviceMonths,
     gross: line.gross,
     epfEe: line.epf.ee, epfEr: line.epf.er,
     socsoEe: line.socso.ee, socsoEr: line.socso.er,
@@ -138,7 +144,8 @@ function ageAt(dob: string | null, year: number, month: number): number {
   return a;
 }
 
-export type SummaryTotals = Omit<SummaryRow, "id" | "emp_no" | "name" | "designation" | "posting">
+export type SummaryTotals =
+  Omit<SummaryRow, "id" | "emp_no" | "name" | "designation" | "posting" | "age" | "serviceMonths">
   & { people: number };
 
 export function summaryTotals(rows: readonly SummaryRow[]): SummaryTotals {
@@ -156,7 +163,15 @@ export function summaryTotals(rows: readonly SummaryRow[]): SummaryTotals {
   return t;
 }
 
-const CSV_HEADER = ["Emp No", "Name", "Designation", "Posting", "Gross",
+export function serviceLabel(months: number | null): string {
+  if (months === null) return "";
+  const y = Math.floor(months / 12), m = months % 12;
+  if (y === 0) return `${m}m`;
+  return m === 0 ? `${y}y` : `${y}y ${m}m`;
+}
+
+const CSV_HEADER = ["Emp No", "Name", "Designation", "Posting", "Age",
+  "Service", "Service (months)", "Gross",
   "EPF (employee)", "EPF (employer)", "SOCSO (employee)", "SOCSO (employer)",
   "EIS (employee)", "EIS (employer)", "SKBBK", "PCB", "EPL", "PTPTN",
   "Other deductions", "Net pay", "Cost to LCM"];
@@ -175,12 +190,15 @@ export function summaryCsv(
   if (heading.length) out.push("");
   out.push(CSV_HEADER.map(cell).join(","));
   for (const r of rows) {
-    out.push([r.emp_no, r.name, r.designation, r.posting, r.gross, r.epfEe, r.epfEr,
+    out.push([r.emp_no, r.name, r.designation, r.posting,
+      r.age === null ? "" : r.age, serviceLabel(r.serviceMonths),
+      r.serviceMonths === null ? "" : r.serviceMonths,
+      r.gross, r.epfEe, r.epfEr,
       r.socsoEe, r.socsoEr, r.eisEe, r.eisEr, r.skbbk, r.pcb, r.epl, r.ptptn,
       r.otherDeductions, r.net, r.employerCost].map(cell).join(","));
   }
   const t = summaryTotals(rows);
-  out.push(["", `TOTAL (${t.people})`, "", "", t.gross, t.epfEe, t.epfEr, t.socsoEe,
+  out.push(["", `TOTAL (${t.people})`, "", "", "", "", "", t.gross, t.epfEe, t.epfEr, t.socsoEe,
     t.socsoEr, t.eisEe, t.eisEr, t.skbbk, t.pcb, t.epl, t.ptptn, t.otherDeductions,
     t.net, t.employerCost].map(cell).join(","));
   return out.join("\r\n");

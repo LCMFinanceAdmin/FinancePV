@@ -26,6 +26,7 @@ const args = (o: Partial<SummaryArgs> = {}): SummaryArgs => ({
     epf_retiree_contract: false, skbbk_opted_out: false, epf_voluntary_ee_amount: null,
   },
   gross: 2800, payrollCategory: null, epl: 0, ptptn: 0, pcb: 0,
+  age: 40, serviceMonths: 50,
   customItems: [], year: 2027, month: 1, rates: RATES, bands: BANDS, ...o });
 
 test("the row is priced off PERKESO's schedule, not a percentage", () => {
@@ -87,6 +88,8 @@ test("the CSV has a header, every row, and a total line", () => {
   const lines = csv.split("\r\n");
   assert.equal(lines[0], "LCM payroll summary");
   assert.ok(lines[2].startsWith("Emp No,Name"), lines[2]);
+  assert.ok(lines[2].includes("Age,Service,Service (months)"), lines[2]);
+  assert.ok(lines[3].includes("4y 2m"), "50 months reads as 4y 2m — " + lines[3]);
   assert.ok(lines[3].includes("EMP-177"), lines[3]);
   assert.ok(lines[lines.length - 1].includes("TOTAL (1)"), lines[lines.length - 1]);
 });

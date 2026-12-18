@@ -14,7 +14,25 @@
  */
 
 export type PeopleTag =
-  | "PASTOR" | "STAFF" | "CONTRACT" | "OFFICE" | "CHURCH" | "RETIREE" | "RESIGNED";
+  | "PASTOR" | "STAFF" | "CONTRACT" | "OFFICE" | "CHURCH" | "RETIREE" | "NO_EPF"
+  | "RESIGNED";
+
+/**
+ * Chips in the same group ask the same question, so they widen each other;
+ * chips in different groups narrow.
+ *
+ * "Pastor and Staff" means both rolls -- one question, two answers. "Pastor
+ * and No EPF" means the pastors who are also past contributing: two
+ * questions, and only the people answering both. Plain OR across everything
+ * could not say the second, and plain AND could not say the first.
+ */
+export const TAG_GROUP: Record<PeopleTag, string> = {
+  PASTOR: "roll", STAFF: "roll",
+  CONTRACT: "terms", RETIREE: "terms",
+  NO_EPF: "epf",
+  RESIGNED: "status",
+  OFFICE: "posting", CHURCH: "posting",
+};
 
 /** Both ends optional: "over 3,000" and "under 50" are ranges too. */
 export interface NumRange { min: number | null; max: number | null }
@@ -46,6 +64,17 @@ export interface PersonFacts {
   serviceMonths: number | null;
   /** Everything the search box looks through, already lowercased. */
   haystack: string;
+  /**
+   * False where the employee half of EPF has stopped.
+   *
+   * Not a column: it is the EPF rule's own answer, which is that somebody
+   * is retired once they hold a retired pastor's contract OR have reached
+   * their own retirement age -- 70 for a ministry role, 60 otherwise --
+   * unless they have elected to keep contributing. Four people here are
+   * past it on age and one on the contract alone, and nothing short of
+   * running the rule separates them from the rest.
+   */
+  contributesEpf: boolean | null;
 }
 
 export interface PeopleFilter {
@@ -114,22 +143,41 @@ export function inRange(value: number | null, r: NumRange): boolean {
   return true;
 }
 
-/** True where the person carries any of the selected tags. */
-export function hasAnyTag(p: FilterablePerson, tags: readonly PeopleTag[]): boolean {
+/** Does one chip describe this person? */
+function tagHolds(p: FilterablePerson, facts: PersonFacts, t: PeopleTag): boolean {
+  if (t === "PASTOR") return p.is_pastor;
+  if (t === "STAFF") return p.is_staff;
+  if (t === "CONTRACT") return p.employment_type === "CONTRACT";
+  if (t === "OFFICE") return p.posting_type === "OFFICE";
+  if (t === "CHURCH") return p.posting_type === "CHURCH";
+  // There is no RETIRED status in the schema; a retiree here is somebody
+  // engaged on a retired pastor's contract -- migration 304, the flag EPF
+  // reads. One person holds it, and they are 69: under the pastoral
+  // retirement age, which is the whole reason the flag exists.
+  if (t === "RETIREE") return p.epf_retiree_contract;
+  if (t === "NO_EPF") return facts.contributesEpf === false;
+  if (t === "RESIGNED") return p.status === "RESIGNED";
+  return false;
+}
+
+/**
+ * Tags match by group: any within one, all across them. Groups nobody has
+ * selected from do not filter at all.
+ */
+export function matchesTags(
+  p: FilterablePerson, facts: PersonFacts, tags: readonly PeopleTag[],
+): boolean {
   if (tags.length === 0) return true;
-  return tags.some(t =>
-    t === "PASTOR"   ? p.is_pastor
-    : t === "STAFF"  ? p.is_staff
-    : t === "CONTRACT" ? p.employment_type === "CONTRACT"
-    : t === "OFFICE" ? p.posting_type === "OFFICE"
-    : t === "CHURCH" ? p.posting_type === "CHURCH"
-    // There is no RETIRED status in the schema; a retiree here is somebody
-    // engaged on a retired pastor's contract -- migration 304, the flag EPF
-    // reads. Calling it "Retired" without that qualification would suggest
-    // the church holds a retirement register, and it does not.
-    : t === "RETIREE" ? p.epf_retiree_contract
-    : t === "RESIGNED" ? p.status === "RESIGNED"
-    : false);
+  const byGroup = new Map<string, PeopleTag[]>();
+  for (const t of tags) {
+    const g = TAG_GROUP[t];
+    const cur = byGroup.get(g);
+    if (cur) cur.push(t); else byGroup.set(g, [t]);
+  }
+  for (const group of byGroup.values()) {
+    if (!group.some(t => tagHolds(p, facts, t))) return false;
+  }
+  return true;
 }
 
 export function matchesFilter(
@@ -140,7 +188,7 @@ export function matchesFilter(
   const wantsResigned = f.tags.includes("RESIGNED");
   if (f.status !== "ALL" && !wantsResigned && p.status !== f.status) return false;
   if (f.employerId && p.employer_id !== f.employerId) return false;
-  if (!hasAnyTag(p, f.tags)) return false;
+  if (!matchesTags(p, facts, f.tags)) return false;
   if (f.missingOnly && !missingDetails) return false;
   if (!inRange(facts.gross, f.salary)) return false;
   if (!inRange(facts.age, f.age)) return false;

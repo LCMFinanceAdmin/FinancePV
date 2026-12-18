@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { matchesFilter, hasAnyTag, inRange, ageYearsAt, serviceMonthsAt,
+import { matchesFilter, matchesTags, inRange, ageYearsAt, serviceMonthsAt,
          describeFilter, EMPTY_FILTER, ANY,
          type FilterablePerson, type PersonFacts, type PeopleFilter } from "@/lib/payroll/people-filter";
 
@@ -8,7 +8,8 @@ const who = (o: Partial<FilterablePerson> = {}): FilterablePerson => ({
   status: "ACTIVE", employer_id: "lcm", is_pastor: false, is_staff: true,
   employment_type: "PERMANENT", posting_type: "OFFICE", epf_retiree_contract: false, ...o });
 const facts = (o: Partial<PersonFacts> = {}): PersonFacts =>
-  ({ gross: 3000, age: 40, serviceMonths: 60, haystack: "someone emp-001", ...o });
+  ({ gross: 3000, age: 40, serviceMonths: 60, haystack: "someone emp-001",
+    contributesEpf: true, ...o });
 const f = (o: Partial<PeopleFilter> = {}): PeopleFilter => ({ ...EMPTY_FILTER, ...o });
 const ON = new Date("2026-12-18T00:00:00");
 
@@ -50,23 +51,46 @@ test("ranges are inclusive at both ends", () => {
 });
 
 test("no tags selected means the tags do not filter", () => {
-  assert.equal(hasAnyTag(who({ is_pastor: false, is_staff: false }), []), true);
+  assert.equal(matchesTags(who({ is_pastor: false, is_staff: false }), facts(), []), true);
 });
 
-test("several tags select ANY of them, not all", () => {
-  // "either retired, resigned, Contract, Pastor, Staff" -- a contract pastor
-  // and a permanent staff member are both wanted by Pastor + Staff.
+test("tags in the SAME group widen each other", () => {
+  // "Pastor and Staff" is one question with two answers: both rolls.
   const pastor = who({ is_pastor: true, is_staff: false });
   const staff = who({ is_pastor: false, is_staff: true });
-  for (const p of [pastor, staff]) assert.equal(hasAnyTag(p, ["PASTOR", "STAFF"]), true);
-  assert.equal(hasAnyTag(who({ is_pastor: false, is_staff: false }), ["PASTOR", "STAFF"]), false);
+  for (const p of [pastor, staff])
+    assert.equal(matchesTags(p, facts(), ["PASTOR", "STAFF"]), true);
+  assert.equal(matchesTags(who({ is_pastor: false, is_staff: false }), facts(),
+    ["PASTOR", "STAFF"]), false);
 });
 
-test("retiree is the retired-contract flag, not a status", () => {
-  // There is no RETIRED status in the schema. Migration 304's flag is what
-  // EPF reads, and it is what this tag means.
-  assert.equal(hasAnyTag(who({ epf_retiree_contract: true }), ["RETIREE"]), true);
-  assert.equal(hasAnyTag(who({ epf_retiree_contract: false }), ["RETIREE"]), false);
+test("tags in DIFFERENT groups narrow each other", () => {
+  // The question this was built for: the pastors who have stopped paying
+  // EPF. Plain OR answered it with every pastor AND everybody retired.
+  const pastorNoEpf = who({ is_pastor: true });
+  const pastorPaying = who({ is_pastor: true });
+  const staffNoEpf = who({ is_pastor: false, is_staff: true });
+  const tags = ["PASTOR", "NO_EPF"] as const;
+  assert.equal(matchesTags(pastorNoEpf, facts({ contributesEpf: false }), tags), true);
+  assert.equal(matchesTags(pastorPaying, facts({ contributesEpf: true }), tags), false,
+    "a pastor still contributing is not wanted");
+  assert.equal(matchesTags(staffNoEpf, facts({ contributesEpf: false }), tags), false,
+    "and neither is a non-pastor who has stopped");
+});
+
+test("a retiree contract and the EPF question are different chips", () => {
+  // One person holds the flag and is 69 — under the pastoral retirement
+  // age — while four others have simply passed 70. Both stop paying EPF;
+  // only one of them is on a retiree contract.
+  const flagged = who({ epf_retiree_contract: true });
+  const justOld = who({ epf_retiree_contract: false });
+  assert.equal(matchesTags(flagged, facts({ contributesEpf: false }), ["RETIREE"]), true);
+  assert.equal(matchesTags(justOld, facts({ contributesEpf: false }), ["RETIREE"]), false);
+  assert.equal(matchesTags(justOld, facts({ contributesEpf: false }), ["NO_EPF"]), true);
+});
+
+test("an unknown age does not count as having stopped paying EPF", () => {
+  assert.equal(matchesTags(who(), facts({ contributesEpf: null }), ["NO_EPF"]), false);
 });
 
 test("ticking Resigned shows former staff even while the toggle says Active", () => {

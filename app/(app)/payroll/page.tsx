@@ -13,14 +13,17 @@ import { openEaForms } from "@/components/payroll/ea-form-html";
 import {
   matchesFilter, ageYearsAt, serviceMonthsAt, describeFilter, rangeIsSet, ANY,
   type PeopleTag, type NumRange, type PeopleFilter,
+  TAG_GROUP,
 } from "@/lib/payroll/people-filter";
 import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
-import { summaryRow, summaryTotals, summaryCsv, type SummaryRow } from "@/lib/payroll/people-summary";
+import { summaryRow, summaryTotals, summaryCsv, serviceLabel,
+         type SummaryRow } from "@/lib/payroll/people-summary";
 import { itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
 import { dueFromBalance } from "@/lib/payroll/loan";
 import { ptptnDue } from "@/lib/payroll/ptptn";
 import { pcbForMonth } from "@/lib/payroll/pcb";
-import type { ContributionBand } from "@/lib/payroll/calc";
+import { epfRetirementAge, type ContributionBand, type RateConfig } from "@/lib/payroll/calc";
+import { ratesForYear } from "@/lib/payroll/statutory-year";
 
 // LCM and the Trustees of the Lutheran Church in Malaysia Registered (194).
 // Separate employers, separate EPF/SOCSO/LHDN registrations, separate runs.
@@ -66,7 +69,10 @@ const TAGS: { key: PeopleTag; label: string; hint: string }[] = [
   { key: "PASTOR",   label: "Pastor",   hint: "on the pastoral roll" },
   { key: "STAFF",    label: "Staff",    hint: "on the staff roll" },
   { key: "CONTRACT", label: "Contract", hint: "engaged on a contract rather than permanent terms" },
-  { key: "RETIREE",  label: "Retiree",  hint: "engaged on a retired pastor’s contract — the flag EPF reads" },
+  { key: "RETIREE",  label: "Retiree contract",
+    hint: "engaged on a retired pastor’s contract — migration 304’s flag. One person holds it, and they are 69: under the pastoral retirement age, which is why it exists" },
+  { key: "NO_EPF",   label: "No EPF",
+    hint: "the employee half has stopped — on a retiree contract, or past their own retirement age (70 for a ministry role, 60 otherwise) without electing to keep contributing" },
   { key: "RESIGNED", label: "Resigned", hint: "has left — shown even while the toggle says Active" },
   { key: "OFFICE",   label: "Office",   hint: "posted to the office" },
   { key: "CHURCH",   label: "Church",   hint: "posted to a church" },
@@ -86,6 +92,9 @@ export default function PayrollPage() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [employees, setEmployees] = useState<PayrollEmployee[]>([]);
   const [salaryByEmp, setSalaryByEmp] = useState<Record<string, number>>({}); // emp_id -> latest gross
+  /** Ministry or not, which sets the retirement age EPF steps at. */
+  const [categoryByPerson, setCategoryByPerson] = useState<Record<string, string | null>>({});
+  const [epfRates, setEpfRates] = useState<RateConfig | undefined>(undefined);
   /**
    * How the list is ordered. Eighty-one people is past the point where
    * scanning works, and the question is rarely "where is this person" — the
@@ -158,10 +167,18 @@ export default function PayrollPage() {
 
   const loadEmployees = useCallback(async () => {
     setLoading(true);
-    const [{ data: emps }, { data: empr }] = await Promise.all([
+    const [{ data: emps }, { data: empr }, { data: ppl }, { data: rateRows }] = await Promise.all([
       supabase.from("payroll_employees").select("*").order("emp_no"),
       supabase.from("payroll_employers").select("*").eq("active", true).order("sort_order"),
+      supabase.from("people").select("id,category"),
+      supabase.from("payroll_statutory_rates").select("*"),
     ]);
+    const cats: Record<string, string | null> = {};
+    for (const r of (ppl as { id: string; category: string | null }[]) ?? []) cats[r.id] = r.category;
+    setCategoryByPerson(cats);
+    // Only the step-down ages are read here, but they are policy and live in
+    // the rates row, so they are taken from there rather than assumed.
+    setEpfRates(ratesForYear((rateRows as RateRow[]) ?? [], new Date().getFullYear()));
     const list = (emps as PayrollEmployee[]) ?? [];
     setEmployees(list);
     setEmployers((empr as Employer[]) ?? []);
@@ -274,6 +291,8 @@ export default function PayrollPage() {
           epf_voluntary_ee_amount: e.epf_voluntary_ee_amount,
         },
         gross: salaryByEmp[e.id] ?? 0,
+        age: ageYearsAt(e.dob, asOf),
+        serviceMonths: serviceMonthsAt(e.date_commenced, asOf),
         payrollCategory: e.person_id ? catBy[e.person_id] ?? null : null,
         epl: loans.filter(l => l.employee_id === e.id)
           .reduce((t, l) => t + dueFromBalance(l, repayments, year, month).amount, 0),
@@ -325,7 +344,25 @@ export default function PayrollPage() {
     serviceMonths: serviceMonthsAt(e.date_commenced, asOf),
     haystack: [e.full_name, e.emp_no, e.designation, e.ic_no, postingLabel(e)]
       .join(" ").toLowerCase(),
+    contributesEpf: contributesEpf(e),
   });
+
+  /**
+   * Does the employee half of EPF still come off?
+   *
+   * The rule calc.ts applies, asked directly: retired once they hold a
+   * retired pastor's contract or have reached their own retirement age,
+   * unless they elected to keep contributing. A pastor retires at 70 and
+   * everybody else at 60, which is why this cannot be read off the age
+   * column -- a pastor of 65 pays full EPF and no SOCSO at all.
+   */
+  function contributesEpf(e: PayrollEmployee): boolean | null {
+    const age = ageYearsAt(e.dob, asOf);
+    if (age === null) return null;
+    const category = e.person_id ? categoryByPerson[e.person_id] ?? null : null;
+    const retired = !!e.epf_retiree_contract || age >= epfRetirementAge(category, epfRates);
+    return !retired || !!e.epf_over60_contributing;
+  }
 
   const filter: PeopleFilter = {
     search, status: showStatus, employerId: employerFilter, tags, missingOnly,
@@ -553,16 +590,23 @@ export default function PayrollPage() {
               {emp.short_name || emp.name}
             </button>
           ))}
-          {TAGS.map(t => {
+          {TAGS.map((t, i) => {
             const on = tags.includes(t.key);
+            // A hairline where the group changes. Chips either side of one
+            // narrow each other; chips between two widen. Without the mark
+            // the row looks like eight chips that all behave the same way.
+            const newGroup = i > 0 && TAG_GROUP[t.key] !== TAG_GROUP[TAGS[i - 1].key];
             return (
-              <button key={t.key} title={t.hint}
+              <span key={t.key} className="flex items-center gap-1.5">
+                {newGroup && <span className="h-4 w-px bg-stone-200" aria-hidden />}
+              <button title={t.hint}
                 onClick={() => setTags(cur => on ? cur.filter(x => x !== t.key) : [...cur, t.key])}
                 className={`text-xs font-semibold px-2.5 py-1 rounded-full border transition-colors ${
                   on ? "bg-[#4a6da7] text-white border-transparent"
                      : "bg-white text-stone-500 border-stone-200 hover:border-[#4a6da7]/40"}`}>
                 {t.label}
               </button>
+              </span>
             );
           })}
           {missingOnly && (
@@ -671,7 +715,8 @@ export default function PayrollPage() {
               <p className="text-sm font-bold text-stone-800">Payroll summary</p>
               <p className="text-[11px] text-stone-400">
                 What these {filtered.length} cost on the salaries they are on now —
-                gross, EPF, SOCSO, EIS, PCB, EPL and PTPTN.
+                age, service, gross, EPF, SOCSO, EIS, PCB, EPL and PTPTN — in the
+                order the list is sorted.
               </p>
             </div>
             {summary && (
@@ -680,7 +725,7 @@ export default function PayrollPage() {
                 <Download size={14} /> Export CSV
               </button>
             )}
-            <button onClick={() => (summary ? setSummary(null) : buildSummary(filtered))}
+            <button onClick={() => (summary ? setSummary(null) : buildSummary(sorted))}
               disabled={summaryBusy}
               className="shrink-0 rounded-xl border border-stone-200 px-3 py-2 text-sm font-semibold text-stone-600 transition-colors hover:bg-stone-50 disabled:opacity-40">
               {summaryBusy ? "Working…" : summary ? "Hide" : "Show summary"}
@@ -688,6 +733,13 @@ export default function PayrollPage() {
           </div>
           {summary && (() => {
             const t = summaryTotals(summary);
+            // Averaged, not totalled. Nobody wants the sum of 84 ages.
+            const ages = summary.map(r => r.age).filter((v): v is number => v !== null);
+            const svc = summary.map(r => r.serviceMonths).filter((v): v is number => v !== null);
+            const avgAge = ages.length
+              ? Math.round(ages.reduce((a, b) => a + b, 0) / ages.length) : null;
+            const avgService = svc.length
+              ? serviceLabel(Math.round(svc.reduce((a, b) => a + b, 0) / svc.length)) : "—";
             const cols: [string, (r: SummaryRow) => number, number][] = [
               ["Gross", r => r.gross, t.gross],
               ["EPF", r => r.epfEe, t.epfEe],
@@ -709,6 +761,8 @@ export default function PayrollPage() {
                     <thead className="sticky top-0 bg-stone-50 text-[10px] uppercase tracking-wider text-stone-500">
                       <tr>
                         <th className="px-3 py-2 text-left font-bold">Employee</th>
+                        <th className="px-3 py-2 font-bold">Age</th>
+                        <th className="px-3 py-2 font-bold">Service</th>
                         {cols.map(([h]) => <th key={h} className="px-3 py-2 font-bold">{h}</th>)}
                       </tr>
                     </thead>
@@ -718,6 +772,14 @@ export default function PayrollPage() {
                           <td className="px-3 py-1.5 text-left">
                             <span className="font-semibold text-stone-700">{r.name}</span>
                             <span className="ml-1.5 font-mono text-[10px] text-stone-400">{r.emp_no}</span>
+                          </td>
+                          <td className="px-3 py-1.5 text-stone-500">
+                            {r.age === null ? <span className="text-stone-300">—</span> : r.age}
+                          </td>
+                          <td className="px-3 py-1.5 text-stone-500 whitespace-nowrap">
+                            {r.serviceMonths === null
+                              ? <span className="text-stone-300">—</span>
+                              : serviceLabel(r.serviceMonths)}
                           </td>
                           {cols.map(([h, pick]) => (
                             <td key={h} className={`px-3 py-1.5 ${h === "Net" ? "font-semibold text-stone-800" : "text-stone-600"}`}>
@@ -730,6 +792,8 @@ export default function PayrollPage() {
                     <tfoot className="sticky bottom-0 bg-stone-100 font-bold text-stone-800">
                       <tr>
                         <td className="px-3 py-2 text-left">Total · {t.people}</td>
+                        <td className="px-3 py-2 font-normal text-stone-500">{avgAge ?? "—"}</td>
+                        <td className="px-3 py-2 font-normal text-stone-500 whitespace-nowrap">{avgService}</td>
                         {cols.map(([h, , total]) => <td key={h} className="px-3 py-2">{formatCurrency(total)}</td>)}
                       </tr>
                     </tfoot>
