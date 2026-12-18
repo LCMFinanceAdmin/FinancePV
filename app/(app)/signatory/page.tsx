@@ -29,6 +29,18 @@ interface BudgetSummary {
   pending: number;
 }
 
+// A change to a budget already in force. The ministry cannot make it itself
+// once its budget is approved -- the page turns the edit into one of these --
+// and it sits here until one of the officers decides it.
+interface BudgetChangeRequest {
+  id: string;
+  ministry: string;
+  change_type: string;
+  proposed_data: Record<string, unknown> | null;
+  requested_by: string;
+  requested_at: string;
+}
+
 interface PinModal { pvIds: string[]; action: "APPROVED" | "REJECTED"; }
 interface MinistryPopup { ministry: string; pvAmount: number; }
 interface BulkRun { id: string; group_name: string; pv_ids: string[]; total_amount: number; is_master?: boolean; child_group_names?: string[]; }
@@ -94,6 +106,7 @@ export default function SignatoryPage() {
   const [toastOk, setToastOk] = useState(true);
   const [ministryPopup, setMinistryPopup] = useState<MinistryPopup | null>(null);
   const [budgetRows, setBudgetRows] = useState<BudgetSummary[]>([]);
+  const [budgetRequests, setBudgetRequests] = useState<BudgetChangeRequest[]>([]);
   const [budgetLoading, setBudgetLoading] = useState(false);
   const [currentUser, setCurrentUser] = useState<{ email: string; role: string } | null>(null);
   const [reverting, setReverting] = useState<string | null>(null);
@@ -125,7 +138,8 @@ export default function SignatoryPage() {
   const load = useCallback(async () => {
     try {
       setLoading(true);
-      const [{ data: { user: authUser } }, { data: pvData }, { data: bulkData }] = await Promise.all([
+      const [{ data: { user: authUser } }, { data: pvData }, { data: bulkData },
+             { data: changeReqs }] = await Promise.all([
         supabase.auth.getUser(),
         supabase
           .from("pvs")
@@ -133,7 +147,19 @@ export default function SignatoryPage() {
           .in("status", ["PENDING_SIGNATORY", "REVIEWED", "MINISTRY_VERIFIED", "APPROVED", "PAID", "GM_REVIEW", "REJECTED", "REJECTED_HEAD", "CANCELLED"])
           .order("submitted_at", { ascending: false }),
         supabase.from("bulk_pv_runs").select("id,group_name,pv_ids,total_amount,is_master,child_group_names"),
+        // Budget changes waiting on an officer. Asked for here because the
+        // board is told once, by notification, and after that a request was
+        // only findable by opening the one ministry's budget page -- so a
+        // notification cleared or missed left the ministry waiting on a
+        // decision nobody could see was outstanding. RLS already limits these
+        // to people who may decide them, so no role test is needed to fetch.
+        supabase
+          .from("budget_change_requests")
+          .select("id,ministry,change_type,proposed_data,requested_by,requested_at")
+          .eq("status", "pending")
+          .order("requested_at", { ascending: true }),
       ]);
+      setBudgetRequests((changeReqs ?? []) as BudgetChangeRequest[]);
 
       if (authUser) {
         const [{ data: profile }, { data: security }] = await Promise.all([
@@ -745,6 +771,59 @@ export default function SignatoryPage() {
       </div>
 
       <ApprovalPath currentIndex={isGM ? 0 : 2} />
+
+      {/* Budget changes waiting on an officer.
+          A ministry may rewrite its own budget freely while that budget is
+          still a draft. Once it is in force the page turns the same edit into
+          a request, because an approved budget is the board's decision and not
+          the ministry's to revise alone. This is where those requests surface:
+          the board is notified when one is raised, but a notification is a
+          moment, and before this there was no list of what was still waiting.
+          Deliberately a signpost and not a second place to decide -- every
+          budget decision must cite a resolution from the EXCO register, and
+          that picker belongs with the full request on the budget page rather
+          than duplicated into a banner. */}
+      {budgetRequests.length > 0 && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3">
+          <div className="mb-2 flex items-center gap-2">
+            <Wallet size={14} className="text-amber-700" />
+            <span className="text-[11px] font-bold uppercase tracking-[.14em] text-amber-800">
+              Budget {budgetRequests.length === 1 ? "change" : "changes"} awaiting a decision
+            </span>
+            <span className="rounded-full bg-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+              {budgetRequests.length}
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {budgetRequests.map(r => {
+              const d = (r.proposed_data ?? {}) as Record<string, unknown>;
+              const line = String(d.project_name ?? "").trim();
+              const figure = Number(d.estimated_expenses ?? d.estimated_income ?? 0);
+              const verb = r.change_type === "add" ? "add a line to"
+                         : r.change_type === "delete" ? "remove a line from"
+                         : "change a line in";
+              return (
+                <Link key={r.id}
+                  href={`/budget?ministry=${encodeURIComponent(r.ministry)}`}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white px-3 py-2 transition-colors hover:border-amber-400">
+                  <div className="min-w-0">
+                    <div className="truncate text-[13px] font-semibold text-stone-800">
+                      {r.ministry}
+                      <span className="font-normal text-stone-500"> — asked to {verb} this budget</span>
+                    </div>
+                    <div className="truncate text-[11px] text-stone-500">
+                      {line || "an unnamed line"}
+                      {figure ? ` · ${formatCurrency(figure)}` : ""}
+                      {` · by ${r.requested_by}`}
+                    </div>
+                  </div>
+                  <span className="shrink-0 text-[11px] font-semibold text-amber-700">Review →</span>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Search, filter, tabs and count read as one control strip. Kept apart
           they collected 16px of page gap between each, which is a lot of height
