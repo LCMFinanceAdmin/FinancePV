@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { formatCurrency, formatDate, computedBadgeStatus } from "@/lib/utils";
 import { BudgetImpact } from "@/components/budget/budget-impact";
 import { SignaturePad } from "@/components/ui/signature-pad";
-import { expandMinistries } from "@/lib/ministries";
+import { expandMinistries, coveringMinistries } from "@/lib/ministries";
 import { loadMyVerifierScopes, coveredByScope, scopedMinistries, type VerifierScope } from "@/lib/verifiers";
 import type { PV, PurchaseRequest } from "@/lib/types";
 import { statusLabel } from "@/lib/pr-progress";
@@ -94,6 +94,8 @@ export default function ExcoPage() {
   // Payment Requests awaiting this committee's verification — the first
   // constitutional gate, before anything reaches the finance desk.
   const [pendingRequests, setPendingRequests] = useState<PurchaseRequest[]>([]);
+  /** Requests in the list only because their stage has nobody in it. */
+  const [emptySeats, setEmptySeats] = useState<Set<string>>(new Set());
   const [reqActing, setReqActing] = useState<string | null>(null);
   const [reqSelected, setReqSelected] = useState<PurchaseRequest | null>(null);
   // Verification must be signed — the signature is affixed to the payment
@@ -215,7 +217,59 @@ export default function ExcoPage() {
       setPendingPvs((pendingRes.data ?? []).filter(inScope));
       setMyPvs(myRes.data ?? []);
       setMinistryPvs((ministryRes.data ?? []).filter(inScope));
-      setPendingRequests(((requestsRes.data ?? []) as PurchaseRequest[]).filter(inScope));
+      const inScopeRequests = ((requestsRes.data ?? []) as PurchaseRequest[]).filter(inScope);
+
+      // ── An empty seat, as opposed to a slow one ──────────────────────────
+      //
+      // Five ministries have no portfolio holder and no named representative:
+      // Bishop, Building Asset Management, Finance and Development, LCM
+      // Congregation and Property. A request booked to one of them waits at
+      // SUBMITTED for somebody who does not exist. It is not refused and
+      // nobody is notified -- submit-pr tells that ministry's EXCO and no one
+      // else -- so it simply never arrives, which is what happened to
+      // PR-2026-007 and, before it, to PR-2026-002.
+      //
+      // pr-action has allowed the General Manager to take such a stage for
+      // some time (gmActingForVacancy); nothing ever showed it to him, so the
+      // right existed and could not be used. This is that missing half.
+      //
+      // Only a vacancy. A ministry that HAS somebody still goes through them:
+      // asked of an empty seat this is coping, asked of a staffed committee it
+      // would be a general power to skip verification, which is a different
+      // thing entirely and not his to hold.
+      let vacant: PurchaseRequest[] = [];
+      if (myRole === "GENERAL_MANAGER") {
+        const { data: everySubmitted } = await supabase
+          .from("purchase_requests").select("*")
+          .eq("status", "SUBMITTED")
+          .order("submitted_at", { ascending: true });
+        const alreadyListed = new Set(inScopeRequests.map(r => r.id));
+        const candidates = ((everySubmitted ?? []) as PurchaseRequest[])
+          .filter(r => !alreadyListed.has(r.id));
+
+        // Asked once per stage rather than once per request: a ministry with
+        // nine requests on it is still one question. Keyed on the budget line
+        // too, since a representative can be scoped to a single one.
+        const seatEmpty = new Map<string, boolean>();
+        for (const r of candidates) {
+          const key = `${r.ministry ?? ""}|${r.project ?? ""}`;
+          if (!seatEmpty.has(key)) {
+            const { data: staffed, error: staffedErr } = await supabase.rpc(
+              "ministry_has_verifier",
+              { p_ministries: coveringMinistries(r.ministry ?? ""), p_project: r.project || null },
+            );
+            // On an error, treat the seat as filled. Showing him a request
+            // that is somebody else's is worse than showing him nothing: the
+            // first invites him to take a stage he has no business taking,
+            // and pr-action would refuse him anyway.
+            seatEmpty.set(key, !staffedErr && staffed !== true);
+          }
+        }
+        vacant = candidates.filter(r => seatEmpty.get(`${r.ministry ?? ""}|${r.project ?? ""}`));
+      }
+
+      setEmptySeats(new Set(vacant.map(r => r.id)));
+      setPendingRequests([...inScopeRequests, ...vacant]);
 
       // What this person raised themselves. Requests, not vouchers: see myRole.
       const { data: mineRes } = await supabase.from("purchase_requests").select("*")
@@ -280,7 +334,14 @@ export default function ExcoPage() {
 
   // Verify a Payment Request on behalf of the ministry. This is the gate that
   // keeps ministerial expenses from reaching the finance desk unexamined.
-  async function actOnRequest(prId: string, action: "EXCO_VERIFY" | "REJECT") {
+  // GM_APPROVE is here for one case only: the General Manager clearing a stage
+  // that has nobody in it. He does not verify in the committee's place -- that
+  // is what pr-action refuses, and rightly, since a voucher would then carry a
+  // verification the committee never gave. He approves straight THROUGH the
+  // empty stage, and pr-action writes why onto the approval: "Approved without
+  // <ministry> EXCO verification -- no member in office", with
+  // no_exco_in_office set on the row. The record says what happened.
+  async function actOnRequest(prId: string, action: "EXCO_VERIFY" | "GM_APPROVE" | "REJECT") {
     if (action === "REJECT" && !remarks.trim()) { showMsg("Remarks are required when rejecting", false); return; }
     // Only verification carries a signature onto the voucher; a rejection
     // never reaches one.
@@ -454,8 +515,12 @@ export default function ExcoPage() {
                       action at the bottom, under a budget panel and a list of
                       attachments, so the one thing the page exists for was the
                       last thing on it. */}
-                  <div className="flex items-center gap-1.5 rounded-t-[inherit] bg-amber-50 px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-700">
-                    <ShieldCheck size={12} /> Awaiting your verification
+                  <div className={`flex items-center gap-1.5 rounded-t-[inherit] px-4 py-1.5 text-[11px] font-bold uppercase tracking-wider ${
+                    emptySeats.has(pr.id) ? "bg-rose-50 text-rose-700" : "bg-amber-50 text-amber-700"}`}>
+                    <ShieldCheck size={12} />
+                    {emptySeats.has(pr.id)
+                      ? "No committee to verify this \u2014 acting for an empty seat"
+                      : "Awaiting your verification"}
                   </div>
                   <div className="px-4 py-4 space-y-3">
                     <div className="flex items-start justify-between gap-3">
@@ -589,7 +654,19 @@ export default function ExcoPage() {
                           value={remarks} onChange={e => setRemarks(e.target.value)} />
 
                         {/* Signed verification — this signature is printed on
-                            the resulting payment voucher. */}
+                            the resulting payment voucher. Not asked for on an
+                            empty seat: the signature attests that the ministry
+                            verified the expense, and on a vacancy no ministry
+                            did. pr-action records the absence instead. */}
+                        {emptySeats.has(pr.id) ? (
+                          <p className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-[11px] text-rose-700">
+                            <span className="font-semibold">{pr.ministry}</span> has no EXCO member and
+                            nobody named to verify for it, so this request cannot be verified by a committee
+                            and has been waiting on one since it was raised. Approving it sends it to Finance
+                            with the absence recorded on the approval — no signature is taken for a
+                            verification that did not happen.
+                          </p>
+                        ) : (
                         <div>
                           <div className="mb-1 flex items-center justify-between">
                             <span className="text-xs font-semibold text-stone-600">
@@ -605,15 +682,24 @@ export default function ExcoPage() {
                             {savedExcoSig ? " Re-draw to update it." : " It is saved for future verifications."}
                           </p>
                         </div>
+                        )}
 
                         <div className="flex gap-2">
-                          <Button size="sm" className="flex-1 bg-green-600 hover:bg-green-700"
-                            loading={reqActing === pr.id}
-                            disabled={!reqSigDraft}
-                            title={!reqSigDraft ? "Draw your signature to verify" : undefined}
-                            onClick={() => actOnRequest(pr.id, "EXCO_VERIFY")}>
-                            <CheckCircle size={13} /> Verify &amp; send to GM
-                          </Button>
+                          {emptySeats.has(pr.id) ? (
+                            <Button size="sm" className="flex-1 bg-rose-600 hover:bg-rose-700"
+                              loading={reqActing === pr.id}
+                              onClick={() => actOnRequest(pr.id, "GM_APPROVE")}>
+                              <CheckCircle size={13} /> Approve &amp; send to Finance
+                            </Button>
+                          ) : (
+                            <Button size="sm" className="flex-1 bg-green-600 hover:bg-green-700"
+                              loading={reqActing === pr.id}
+                              disabled={!reqSigDraft}
+                              title={!reqSigDraft ? "Draw your signature to verify" : undefined}
+                              onClick={() => actOnRequest(pr.id, "EXCO_VERIFY")}>
+                              <CheckCircle size={13} /> Verify &amp; send to GM
+                            </Button>
+                          )}
                           <Button size="sm" variant="secondary" className="flex-1"
                             loading={reqActing === pr.id}
                             onClick={() => actOnRequest(pr.id, "REJECT")}>
