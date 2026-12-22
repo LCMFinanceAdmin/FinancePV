@@ -177,15 +177,19 @@ Deno.serve(async (req) => {
             gms.map((g: { email: string }) => ({
               recipient_email: g.email,
               type: "PR_REVIEW", pv_no: request_no, pv_id: pr.id,
-              message: `Payment Request ${request_no} submitted by ${submitterName} for ${ministry} — ${title} (${amountLabel}). ${ministry} has no EXCO to verify it, so it needs your approval directly.`,
+              message: `Payment Request ${request_no} submitted by ${submitterName} for ${ministry} — ${title} (${amountLabel}). ${ministry} has no EXCO to verify it, so it cannot advance on its own and needs you.`,
               read: false, created_at: now,
             }))
           );
         }
+        // /payment-requests, not /pr-queue. That redirects to /gm-claims, which
+        // reads the gm_claims table alone -- and a gm_claims row is created
+        // when the EXCO verifies, which by definition has not happened here.
+        // /payment-requests is the one page in the app that lists this request.
         await sendPushToRoles(db, ["GENERAL_MANAGER"], {
           title: "Payment Request With No Verifier",
           body: `${request_no} — ${title} (${amountLabel}) · ${ministry} has no EXCO`,
-          url: "/pr-queue",
+          url: "/payment-requests",
         });
       }
 
