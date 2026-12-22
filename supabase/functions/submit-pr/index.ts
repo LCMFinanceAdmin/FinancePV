@@ -145,6 +145,50 @@ Deno.serve(async (req) => {
         .not("is_test_account", "is", true)
         .overlaps("ministries", coveringMinistries(ministry));
 
+      // Whether this stage has anybody in it at all. Asked the way pr-action
+      // asks it, project included, so the two cannot disagree: that function
+      // lets the GM approve a request whose stage is vacant
+      // (gmActingForVacancy), and it would be worse than useless to tell him a
+      // request is his to move if his own check then says it is somebody
+      // else's — or to stay silent about one that is.
+      //
+      // Travel claims and personal entitlements are the ordinary way to get
+      // here: both start at Head Quarters, which is the church centre and not
+      // a ministry with a standing committee, so there is no EXCO to verify
+      // them and never will be. Before this, the notification above simply did
+      // not fire and the push below reached nobody, so the request sat at
+      // SUBMITTED in silence -- visible to the GM and Finance if they happened
+      // to scroll the list, announced to no one. PR-2026-007 sat that way for
+      // thirteen days.
+      //
+      // The status stays SUBMITTED. The verification genuinely has not
+      // happened, and stamping EXCO_VERIFIED to move things along would put a
+      // verification on the record that nobody performed.
+      const { data: stageStaffed } = await db.rpc("ministry_has_verifier", {
+        p_ministries: coveringMinistries(ministry),
+        p_project: project || null,
+      });
+      const nobodyToVerify = stageStaffed !== true;
+
+      if (nobodyToVerify) {
+        const { data: gms } = await db.from("user_roles").select("email").eq("role", "GENERAL_MANAGER");
+        if (gms?.length) {
+          await db.from("notifications").insert(
+            gms.map((g: { email: string }) => ({
+              recipient_email: g.email,
+              type: "PR_REVIEW", pv_no: request_no, pv_id: pr.id,
+              message: `Payment Request ${request_no} submitted by ${submitterName} for ${ministry} — ${title} (${amountLabel}). ${ministry} has no EXCO to verify it, so it needs your approval directly.`,
+              read: false, created_at: now,
+            }))
+          );
+        }
+        await sendPushToRoles(db, ["GENERAL_MANAGER"], {
+          title: "Payment Request With No Verifier",
+          body: `${request_no} — ${title} (${amountLabel}) · ${ministry} has no EXCO`,
+          url: "/pr-queue",
+        });
+      }
+
       if (excoMembers?.length) {
         await db.from("notifications").insert(
           excoMembers.map((m: { email: string }) => ({
