@@ -36,10 +36,12 @@ const norm = (s: string) => (s ?? "").trim().toLowerCase();
  * position to give. These go straight to Finance, then the GM, then the
  * signatories.
  *
- * Three spellings because three exist in the data. "HQ" is the name in the
- * ministries table and the only one a new voucher can now be booked to;
- * the other two are on vouchers raised in August, before the list settled.
- * All three are here so the rule reads the same backwards and forwards.
+ * Three spellings because three exist in the data. "Head Quarters (HQ)" is the
+ * one the frontend offers and the one the ministries register now holds --
+ * migration 312 renamed it from the bare "HQ" it had been, which matched no
+ * record ever booked to HQ and so could never be reached from one. The other
+ * two are on vouchers raised in August, before the list settled. All three are
+ * here so the rule reads the same backwards and forwards.
  */
 const HQ_OFFICE_MINISTRIES = [
   "hq",
