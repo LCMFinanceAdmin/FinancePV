@@ -1,7 +1,8 @@
 import { corsHeaders } from "../_shared/cors.ts";
+import { claimFromRequest } from "../_shared/claims.ts";
 import { getServiceClient, getUserClient, getProfileByEmail, nextPrNo } from "../_shared/supabase.ts";
 import { sendPushToMinistryHeads, sendPushToRoles } from "../_shared/push.ts";
-import { expandMinistries, coveringMinistries } from "../_shared/ministries.ts";
+import { expandMinistries, coveringMinistries, isHqOffice } from "../_shared/ministries.ts";
 import { isExcoRole, EXCO_APPROVAL_ROLE, EXCO_ROLE_FILTER } from "../_shared/roles.ts";
 
 // Raises a Payment Request. Ministerial expenses must be verified by the
@@ -12,6 +13,20 @@ import { isExcoRole, EXCO_APPROVAL_ROLE, EXCO_ROLE_FILTER } from "../_shared/rol
 // Exception: when an EXCO member raises a request for a ministry they already
 // head, the verification has effectively happened at source, so the request is
 // stamped EXCO_VERIFIED (with their own signature) and goes straight to the GM.
+//
+// Exception: Head Quarters answers to no EXCO. It is the church office itself,
+// not a committee spending its own budget -- there is no standing body above it
+// and never has been, so there is nobody to ask. submit-pv has worked this way
+// throughout (isHqOffice), the printed voucher drops the "Verified by" box
+// rather than print one nobody can sign, and the checker panel leaves HQ out of
+// the ministries wanting a checker. This path was the one place the rule was
+// not applied: an HQ request waited at SUBMITTED for a committee the system
+// knows does not exist. That is what happened to PR-2026-007, Joel Liew's
+// travel claim to attend an EXCO meeting, which sat for seventeen days.
+//
+// Travel claims and personal entitlements both start at Head Quarters by
+// design -- an entitlement is given by LCM rather than by a committee -- so
+// this is the ordinary route for them, not an edge case.
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
@@ -57,6 +72,17 @@ Deno.serve(async (req) => {
     const selfRaisedByExco =
       isExcoRole(profile?.role ?? "") && ministries.includes(ministry) && !!savedExcoSignature;
 
+    // No committee to ask, by rule rather than by vacancy. The two are not the
+    // same thing and must not be conflated: a vacancy is a seat that ought to
+    // be filled and is not, which the General Manager covers and the record
+    // notes; this is a stage that does not exist for HQ at all.
+    const hqOffice = isHqOffice(ministry);
+
+    // Nothing is stamped as verified-by-somebody here. Mirrors submit-pv, which
+    // writes no EXCO approval entry for an HQ voucher and lets the absence
+    // stand: the rule is re-derived from the ministry wherever it is needed, so
+    // a name and a signature invented at submission would be a claim nobody
+    // made rather than a record of anything.
     const excoSignature = selfRaisedByExco ? savedExcoSignature : null;
 
     const approvals = selfRaisedByExco
@@ -101,7 +127,13 @@ Deno.serve(async (req) => {
         recurrence_frequency: is_recurring ? (recurrence_frequency || "MONTHLY") : null,
         recurrence_start: is_recurring ? (recurrence_start || null) : null,
         recurrence_end: is_recurring ? (recurrence_end || null) : null,
-        status: selfRaisedByExco ? "EXCO_VERIFIED" : "SUBMITTED",
+        // The stage AFTER verification, since for HQ there is no verification
+        // stage to sit at -- which puts it in front of the General Manager,
+        // who accepts the claim and instructs Finance. exco_verified_by and
+        // exco_signature stay null on this route: pr-action and submit-pv both
+        // re-derive the exemption from the ministry, so neither needs a name
+        // here, and the printed voucher asks for no signature it cannot get.
+        status: (selfRaisedByExco || hqOffice) ? "EXCO_VERIFIED" : "SUBMITTED",
         approvals,
         exco_verified_by: selfRaisedByExco ? submitterName : null,
         exco_verified_at: selfRaisedByExco ? now : null,
@@ -114,17 +146,55 @@ Deno.serve(async (req) => {
 
     if (insertErr) return json({ error: insertErr.message }, 500);
 
+    // A request that arrives already past the verification stage has to arrive
+    // in the General Manager's inbox too.
+    //
+    // /gm-claims is the ONLY page that can approve a request -- it is where
+    // GM_APPROVE is invoked from, and it reads the gm_claims table alone.
+    // Without a row here the request is verified, waiting on him, and nowhere
+    // he can act on it: /ministry queries SUBMITTED only, and
+    // /payment-requests lists it without an approval control. pr-action has
+    // created this row on verification all along; this path never did. That
+    // was invisible while nobody held a saved EXCO signature, since the
+    // self-raised branch could not fire -- and HQ requests would have walked
+    // straight into it.
+    if (pr.status === "EXCO_VERIFIED") {
+      const { data: claimNo } = await db.rpc("next_claim_no");
+      const { data: claim, error: claimErr } = await db.from("gm_claims").insert({
+        // excoName is deliberately empty for HQ: claimFromRequest leaves both
+        // exco_verified_by and exco_verified_at null when there is no verifier,
+        // and a date in that column is what a reader takes as proof the
+        // committee signed.
+        ...claimFromRequest(
+          pr, user.email!, claimNo as string,
+          selfRaisedByExco ? submitterName : "", now, excoSignature,
+        ),
+        gm_status: "AWAITING_GM",
+        notes: hqOffice
+          ? `Auto-created from Payment Request ${request_no}. ${ministry} answers to no EXCO, so no committee verification was required.`
+          : `Auto-created from Payment Request ${request_no}, verified at source by ${submitterName} (${ministry} EXCO).`,
+      }).select().single();
+      if (claimErr) {
+        return json({ error: `Could not add this to GM Claims: ${claimErr.message}` }, 500);
+      }
+      await db.from("purchase_requests")
+        .update({ gm_claim_id: claim.id, updated_at: now })
+        .eq("id", pr.id);
+    }
+
     const amountLabel = formatRM(Number(estimated_amount || 0));
 
-    if (selfRaisedByExco) {
-      // Already verified — the GM is the next authority in the chain.
+    if (selfRaisedByExco || hqOffice) {
+      // Nothing further is owed at the verification stage — the GM is next.
       const { data: gms } = await db.from("user_roles").select("email").eq("role", "GENERAL_MANAGER");
       if (gms?.length) {
         await db.from("notifications").insert(
           gms.map((g: { email: string }) => ({
             recipient_email: g.email,
             type: "PR_REVIEW", pv_no: request_no, pv_id: pr.id,
-            message: `Payment Request ${request_no} raised by ${submitterName} (EXCO, ${ministry}) — ${title} (${amountLabel}). Verified at source; awaiting your approval.`,
+            message: hqOffice
+              ? `Payment Request ${request_no} raised by ${submitterName} for ${ministry} — ${title} (${amountLabel}). Head Quarters answers to no EXCO, so it needs no committee verification; awaiting your approval.`
+              : `Payment Request ${request_no} raised by ${submitterName} (EXCO, ${ministry}) — ${title} (${amountLabel}). Verified at source; awaiting your approval.`,
             read: false, created_at: now,
           }))
         );
