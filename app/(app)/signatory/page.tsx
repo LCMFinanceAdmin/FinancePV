@@ -162,11 +162,23 @@ export default function SignatoryPage() {
       setBudgetRequests((changeReqs ?? []) as BudgetChangeRequest[]);
 
       if (authUser) {
-        const [{ data: profile }, { data: security }] = await Promise.all([
-          supabase.from("user_roles").select("role").eq("email", authUser.email!).single(),
-          supabase.rpc("get_my_security_context").single(),
-        ]);
-        const role = profile?.role ?? "STAFF";
+        // The role comes from get_my_security_context, not from a user_roles
+        // lookup on the address typed at the login screen.
+        //
+        // Somebody may be on the directory under two addresses -- an office one
+        // and their own. The lookup this replaced matched user_roles.email
+        // against the raw login address, found nothing when they used the other
+        // one, and fell back to "STAFF". On this page that is not a cosmetic
+        // wrong label: STAFF is not in SIGNATORY_ROLES, so a Bishop, Treasurer
+        // or Secretary arriving by their second address was shown a page with
+        // none of their own approvals on it and no way to sign.
+        //
+        // get_my_security_context resolves the address (migration 316) and
+        // already returns role alongside has_pin and saved_signatures, so this
+        // is one query fewer as well. lib/user-profile has resolved all along;
+        // this page was the one that did not.
+        const { data: security } = await supabase.rpc("get_my_security_context").single();
+        const role = (security as { role?: string } | null)?.role ?? "STAFF";
         setCurrentUser({ email: authUser.email!, role });
         setStatusFilter(role === "GENERAL_MANAGER" ? "pending" : "pending_signatory");
         setHasPin(!!(security as { has_pin?: boolean } | null)?.has_pin);
