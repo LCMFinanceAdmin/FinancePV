@@ -206,16 +206,21 @@ export async function beneficiaryRole(
   db: ReturnType<typeof getServiceClient>,
   pv: { applicant_email?: string | null; submitted_by_email?: string | null },
 ): Promise<string | null> {
-  const emails = (await Promise.all(
-    [pv.applicant_email, pv.submitted_by_email].map((e) => accountFor(db, e)),
-  )).filter(Boolean);
-  if (!emails.length) return null;
-  const { data } = await db.from("user_roles").select("email,role").in("email", emails);
-  for (const e of emails) {
-    const hit = (data ?? []).find((r: { email: string; role: string }) => r.email.toLowerCase() === e);
-    if (hit && OFFICER_ROLES.includes(hit.role)) return hit.role;
-  }
-  return null;
+  // The applicant is the record of who is paid; the submitter is only who
+  // keyed it in. Both were consulted here, which meant a Treasurer who raised
+  // a voucher for somebody else was read as its beneficiary and struck from
+  // its own signature plan -- a signature requirement quietly changing because
+  // of who did the typing.
+  //
+  // The submitter is still the answer when no applicant is recorded, which is
+  // what the older vouchers look like and is the conservative reading.
+  const paid = (await accountFor(db, pv.applicant_email))
+    || (await accountFor(db, pv.submitted_by_email));
+  if (!paid) return null;
+  // ilike, not in(): accountFor lowercases, user_roles.email does not have to.
+  const { data } = await db.from("user_roles").select("email,role").ilike("email", paid);
+  const hit = (data ?? [])[0] as { email: string; role: string } | undefined;
+  return hit && OFFICER_ROLES.includes(hit.role) ? hit.role : null;
 }
 
 /** Whether this caller is the person the voucher pays. */
@@ -224,13 +229,21 @@ export async function isBeneficiary(
   email: string,
   pv: { applicant_email?: string | null; submitted_by_email?: string | null },
 ): Promise<boolean> {
-  const [me, applicant, submitter] = await Promise.all([
-    accountFor(db, email),
-    accountFor(db, pv.applicant_email),
-    accountFor(db, pv.submitted_by_email),
-  ]);
+  const me = await accountFor(db, email);
   if (!me) return false;
-  return [applicant, submitter].some((e) => e === me);
+  // Same rule as beneficiaryRole, and for the same reason. This used to be
+  // true if the caller matched EITHER the applicant or the submitter, which
+  // does not match what this function is called or what the dialog it drives
+  // says. Finance raises nearly every voucher from a claim, so on each of them
+  // it told the Finance Executive "This voucher pays you" about a payment to
+  // somebody else -- reported on LCM-2026-029, which pays Joel Liew.
+  //
+  // Whether keying a voucher should bar you from approving it is a real
+  // question, but it is segregation of duties and not self-payment, and it
+  // would want its own check and its own wording.
+  const paid = (await accountFor(db, pv.applicant_email))
+    || (await accountFor(db, pv.submitted_by_email));
+  return !!paid && paid === me;
 }
 
 
