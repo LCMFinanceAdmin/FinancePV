@@ -1,5 +1,5 @@
 import { corsHeaders } from "../_shared/cors.ts";
-import { isHqOffice } from "../_shared/ministries.ts";
+import { isHqOffice, expandMinistries } from "../_shared/ministries.ts";
 import { mayVerifyFor } from "../_shared/verifiers.ts";
 import { getServiceClient, getUserClient, getLOATier, nextPvNo, nextBamPvNo, nextLscPvNo, nextHlePvNo, nextLgbPvNo, getProfileByEmail, insertPvWithNumber } from "../_shared/supabase.ts";
 import { sendPushToRoles, sendPushToMinistryHeads, sendPushToEmails } from "../_shared/push.ts";
@@ -341,12 +341,65 @@ Deno.serve(async (req) => {
       checkerMayVerify = allowed;
     }
 
-    const needsCheck = !!checkerEmail && !raisedByChecker && !hqOffice && !excoAlreadyVerified;
+    // ── Would the applicant be the one verifying it? ──────────────────
+    //
+    // `isApplicantHead` above asks the DEPARTMENTS table, and the EXCO queue
+    // asks the MINISTRIES one. An EXCO member raising a claim under their own
+    // ministry, in a department somebody else heads, therefore passed that
+    // test and landed in their own queue: they submitted it, then had to open
+    // it and verify it. Two actions, one person, one opinion.
+    //
+    // So ask the question the queue asks. `mayVerifyFor` is the same function
+    // the checker's delegation goes through and the same one the queue filters
+    // on, which is the point — anything it says this person could verify is
+    // something they should not be asked to verify for themselves.
+    //
+    // It is NOT a control being dropped. The voucher still passes Finance,
+    // the General Manager and the signatories; what goes is a signature the
+    // same hand had already given by submitting. And it is recorded rather
+    // than skipped: the ministry verification is stamped at submission with
+    // the reason on it, so the voucher says who verified it and why, instead
+    // of arriving at Finance with the step silently missing.
+    let applicantIsOwnVerifier = false;
+    if (!hqOffice && !excoAlreadyVerified && ministry) {
+      const applicantProfile = applicantEmail === (user.email ?? "").toLowerCase().trim()
+        ? profile
+        : await getProfileByEmail(db, applicantEmail, "ministries");
+      const { allowed } = await mayVerifyFor(
+        db, applicantEmail, applicantProfile?.ministries ?? [], ministry, d.project || null,
+      );
+      applicantIsOwnVerifier = allowed;
+
+      // Unless somebody else could do it. A ministry with two EXCO members
+      // has a real second pair of eyes available, and sending one member's
+      // claim to the other is not the double work this is here to remove —
+      // it is the check working as intended. Only where the applicant is the
+      // ONLY person who could verify is the step a formality, and only then
+      // is it given on submission.
+      //
+      // One ministry on the register has two members today. The rule is
+      // written for the question rather than for that count, so it keeps
+      // being right as the register changes.
+      if (applicantIsOwnVerifier) {
+        const { data: everyone } = await db.from("user_roles").select("email,ministries");
+        const anotherVerifier = (everyone ?? []).some((u: { email?: string | null; ministries?: string[] | null }) =>
+          (u.email ?? "").toLowerCase().trim() !== applicantEmail
+          && expandMinistries(u.ministries ?? []).includes(ministry));
+        if (anotherVerifier) applicantIsOwnVerifier = false;
+      }
+    }
+
+    const needsCheck = !!checkerEmail && !raisedByChecker && !hqOffice && !excoAlreadyVerified
+      // Nor is there a check to ask for when the person who raised it is the
+      // one the ministry answers to.
+      && !applicantIsOwnVerifier;
     const goesToExco = !excoAlreadyVerified && !hqOffice && hasDeptHead && !isApplicantHead
       // A voucher the checker raised on a line delegated to them is already
       // verified for the ministry — asking the EXCO to say so again is asking
       // for a signature that adds nothing.
-      && !(raisedByChecker && checkerMayVerify);
+      && !(raisedByChecker && checkerMayVerify)
+      // And the same is true of the EXCO member's own claim.
+      && !applicantIsOwnVerifier;
 
     const initialStatus = needsCheck ? "PENDING_CHECK" : (goesToExco ? "PENDING_HEAD" : "PENDING");
     const amount = amountFrom(d);
@@ -381,6 +434,27 @@ Deno.serve(async (req) => {
         }]
       : [];
 
+    // The EXCO member's own claim, verified by the act of raising it.
+    //
+    // Written onto the voucher's history rather than left as a gap. A step
+    // that is skipped and says nothing looks, to whoever reads the voucher at
+    // Finance or at the General Manager's desk, exactly like a step that was
+    // missed — and the printed PV would carry a blank where every other
+    // voucher carries a name. This says who, and why there was nobody else to
+    // ask.
+    const selfVerifiedEntry = applicantIsOwnVerifier && !excoAlreadyVerified
+      ? [{
+          role: "MINISTRY_HEAD",
+          email: applicantEmail,
+          name: d.applicant_name || profile?.full_name || applicantEmail,
+          action: "VERIFIED",
+          timestamp: now,
+          remarks: "Verified on submission — raised by the ministry's own EXCO member, "
+                 + "who would otherwise be verifying their own claim",
+          ...(d.exco_signature_data ? { signature_data: d.exco_signature_data } : {}),
+        }]
+      : [];
+
     const pvRow = {
       pv_no:                 pvNo,
       pv_type:               "LCM",
@@ -410,9 +484,10 @@ Deno.serve(async (req) => {
       checked_at:            raisedByChecker ? now : null,
       // And where the EXCO delegated this budget line to them, that same act
       // is the ministry's verification.
-      ministry_verified:     raisedByChecker && checkerMayVerify ? "YES" : "NO",
-      ministry_verified_by:  raisedByChecker && checkerMayVerify ? (profile?.full_name || user.email) : "",
-      ministry_verified_at:  raisedByChecker && checkerMayVerify ? now : null,
+      ministry_verified:     (raisedByChecker && checkerMayVerify) || applicantIsOwnVerifier ? "YES" : "NO",
+      ministry_verified_by:  (raisedByChecker && checkerMayVerify) || applicantIsOwnVerifier
+                               ? (d.applicant_name || profile?.full_name || applicantEmail) : "",
+      ministry_verified_at:  (raisedByChecker && checkerMayVerify) || applicantIsOwnVerifier ? now : null,
       payee_name:            d.payee_name || "",
       payment_method:        d.payment_method || "",
       payee_bank_name:       d.payee_bank_name || "",
@@ -430,7 +505,7 @@ Deno.serve(async (req) => {
       sig_applicant_confirm:    "YES",
       applicant_signature_data: d.applicant_signature_data || null,
       admin_comment:            "",
-      approvals:                [...excoApprovalEntry, ...financeApprovalEntry],
+      approvals:                [...excoApprovalEntry, ...selfVerifiedEntry, ...financeApprovalEntry],
       signed_pdf_url:           "",
       finance_verified_by:      d.finance_signature_data ? (profile?.full_name || user.email) : "",
       finance_verified_at:      d.finance_signature_data ? now : null,

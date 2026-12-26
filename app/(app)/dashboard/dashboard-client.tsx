@@ -242,7 +242,7 @@ export default function DashboardPage({ profile }: { profile?: UserProfile | nul
           sent through, what she has already paid, and what is in the bank. She
           does not approve, so a queue of things to decide would be noise. */}
       {isAccountsExec ? (
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-4 gap-2 sm:gap-3">
         <AttentionCard
           icon={<CheckCircle2 size={20} className="text-emerald-500" />}
           label="Ready to Pay"
@@ -277,7 +277,7 @@ export default function DashboardPage({ profile }: { profile?: UserProfile | nul
         />
       </div>
       ) : (
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="grid grid-cols-4 gap-2 sm:gap-3">
         <AttentionCard
           icon={<Clock size={20} className="text-amber-500" />}
           label="In Progress"
@@ -385,8 +385,17 @@ export default function DashboardPage({ profile }: { profile?: UserProfile | nul
              The full feature directory used to sit below this: the sidebar
              already lists every page this person can open, and a second copy
              of it was the longest thing on a page meant for the day's work. */}
+      {/* The to-do list takes two columns of the three. It is the only thing
+          on this page somebody WRITES to — everything else reports what the
+          system already knows — and it was the narrowest panel here. What is
+          beside it reads fine in a single column; a list of tasks with dates,
+          owners and attachments does not. */}
       <div className="grid gap-4 lg:grid-cols-3">
-        {profile && <TodoList userEmail={profile.email} />}
+        {profile && (
+          <div className="lg:col-span-2">
+            <TodoList userEmail={profile.email} />
+          </div>
+        )}
 
         {profile && (
           <RecentUpdates
@@ -487,12 +496,22 @@ function AttentionCard({ icon, label, value, sub, href, accent }: {
     stone:   "bg-stone-50   border-stone-100",
   }[accent];
 
+  // Four of these sit in one row on a phone now, where there used to be two
+  // rows of two. The icon and the figure share a line — they were stacked,
+  // which cost a line of height each and said nothing the figure did not —
+  // and the sub-label only appears where there is room for it to read as a
+  // sentence rather than as three words broken over three lines.
+  //
+  // The height this gives back goes to the to-do list underneath, which is
+  // the part of this page somebody actually works from.
   const inner = (
-    <div className={`rounded-xl border p-2.5 ${bg} ${href ? "cursor-pointer hover:shadow-sm transition-shadow" : ""}`}>
-      <div className="mb-0.5 [&>svg]:h-4 [&>svg]:w-4">{icon}</div>
-      <div className="text-lg font-bold leading-none text-stone-800">{value}</div>
-      <div className="text-[10px] font-semibold text-stone-600 mt-0.5 leading-tight">{label}</div>
-      <div className="text-[9px] text-stone-400 leading-tight">{sub}</div>
+    <div className={`rounded-xl border px-2 py-2 ${bg} ${href ? "cursor-pointer hover:shadow-sm transition-shadow" : ""}`}>
+      <div className="flex items-baseline gap-1.5">
+        <span className="[&>svg]:h-3.5 [&>svg]:w-3.5 shrink-0 self-center">{icon}</span>
+        <span className="text-lg font-bold leading-none text-stone-800 tabular-nums">{value}</span>
+      </div>
+      <div className="mt-1 text-[10px] font-semibold leading-tight text-stone-600">{label}</div>
+      <div className="hidden text-[9px] leading-tight text-stone-400 sm:block">{sub}</div>
     </div>
   );
   return href ? <Link href={href}>{inner}</Link> : inner;
