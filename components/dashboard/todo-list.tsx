@@ -19,6 +19,8 @@ import { Modal } from "@/components/ui/modal";
 import { Plus, Trash2, Users, CalendarClock, ListChecks, Check } from "lucide-react";
 import { PersonPicker, PeoplePicker } from "@/components/ui/person-picker";
 import { TaskAttachments } from "@/components/dashboard/task-attachments";
+import { TodoExport } from "@/components/dashboard/todo-export";
+import type { ExportTask, ExportAttachment } from "@/lib/tasks-export";
 import { urgencyOf, dueWords, dueDateLabel, byUrgency, type Urgency } from "@/lib/tasks";
 
 interface Task {
@@ -58,8 +60,8 @@ export function TodoList({ userEmail }: { userEmail: string }) {
   const [showDone, setShowDone] = useState(false);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
-  /** How many files hang off each task, so the strip can say so unopened. */
-  const [fileCounts, setFileCounts] = useState<Record<string, number>>({});
+  /** The files on each task — a count for the strip, the rest for the export. */
+  const [filesByTask, setFilesByTask] = useState<Record<string, ExportAttachment[]>>({});
   /**
    * The task being ticked, for the half-second it takes to fade.
    *
@@ -82,13 +84,21 @@ export function TodoList({ userEmail }: { userEmail: string }) {
     setLoading(false);
   }, [supabase]);
 
+  /**
+   * Every attachment, grouped by task.
+   *
+   * The strip beside each task only needs a count, but the export needs the
+   * names and sizes, and asking twice for the same rows is how the printed
+   * sheet comes to disagree with the screen about how many files there are.
+   */
   const loadCounts = useCallback(async () => {
-    const { data } = await supabase.from("task_attachments").select("task_id");
-    const counts: Record<string, number> = {};
-    for (const r of (data ?? []) as { task_id: string }[]) {
-      counts[r.task_id] = (counts[r.task_id] ?? 0) + 1;
+    const { data } = await supabase.from("task_attachments")
+      .select("task_id,path,file_name,mime_type,size_bytes").order("created_at");
+    const byTask: Record<string, ExportAttachment[]> = {};
+    for (const r of (data ?? []) as (ExportAttachment & { task_id: string })[]) {
+      (byTask[r.task_id] ??= []).push(r);
     }
-    setFileCounts(counts);
+    setFilesByTask(byTask);
   }, [supabase]);
 
   useEffect(() => { load(); void loadCounts(); }, [load, loadCounts]);
@@ -143,6 +153,18 @@ export function TodoList({ userEmail }: { userEmail: string }) {
   const done = useMemo(() => tasks.filter(t => t.done), [tasks]);
   const shown = showDone ? [...open, ...done] : open;
 
+  /**
+   * The list as the document wants it: names rather than addresses, and the
+   * files already attached to each task. Built from the same rows on screen,
+   * so a printed sheet and the list it came from cannot disagree.
+   */
+  const forExport: ExportTask[] = useMemo(() => [...open, ...done].map(t => ({
+    id: t.id, description: t.description, task_date: t.task_date,
+    due_date: t.due_date, done: t.done,
+    assigned_to: nameOf(t.assigned_to), created_by: nameOf(t.created_by),
+    done_by: nameOf(t.done_by), attachments: filesByTask[t.id] ?? [],
+  })), [open, done, filesByTask, nameOf]);
+
   // A hairline, like the two panels beside it. The heavy blue border this wore
   // was right while the list stood alone in a side column; in a row of three it
   // reads as the other two being broken rather than as this one mattering more.
@@ -159,10 +181,15 @@ export function TodoList({ userEmail }: { userEmail: string }) {
             </span>
           )}
         </div>
-        <button onClick={() => setAdding(true)}
-          className="flex items-center gap-1 rounded-lg bg-[#2f5b9c] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#254a80]">
-          <Plus size={12} /> Add
-        </button>
+        <div className="flex items-center gap-1">
+          {tasks.length > 0 && (
+            <TodoExport preparedFor={nameOf(userEmail) || userEmail} tasks={forExport} />
+          )}
+          <button onClick={() => setAdding(true)}
+            className="flex items-center gap-1 rounded-lg bg-[#2f5b9c] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#254a80]">
+            <Plus size={12} /> Add
+          </button>
+        </div>
       </div>
 
       {err && <p className="mb-2 text-[11px] font-medium text-red-600" role="alert">{err}</p>}
@@ -236,7 +263,7 @@ export function TodoList({ userEmail }: { userEmail: string }) {
                   </div>
 
                   <TaskAttachments taskId={t.id} userEmail={userEmail}
-                    count={fileCounts[t.id] ?? 0} onChanged={() => void loadCounts()} />
+                    count={(filesByTask[t.id] ?? []).length} onChanged={() => void loadCounts()} />
                 </div>
                 {/* Only the author may delete — being shown a task is not
                     permission to take it off everybody else's list. */}
