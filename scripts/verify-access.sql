@@ -789,6 +789,33 @@ BEGIN
                      WHERE lower(claimant_email) = %L AND pv_id IS NOT NULL) $q$, claimant),
     'edit the voucher paying their own claim', 'SELECT 0');
 
+  -- ── Favourites ──────────────────────────────────────────────────────
+  --
+  -- A saved starting point for a voucher belongs to one person. The table
+  -- carried no policies at all until migration 320 and was reachable only by
+  -- the service role; these probes are what say it is now reachable by the
+  -- right person and nobody else.
+  --
+  -- The second probe is the one worth having. A policy that lets anybody
+  -- insert a row under somebody else's address does not fail loudly: the row
+  -- lands, and turns up in a colleague's favourites list next time they file
+  -- a voucher.
+  PERFORM pg_temp.try_insert('favourites', finance, 'Finance Executive',
+    format($q$INSERT INTO favourites(name, owner_email, payee)
+              VALUES ('_probe', %L, '_probe')$q$, finance),
+    'save a favourite of their own', true);
+
+  PERFORM pg_temp.try_insert('favourites', finance, 'Finance Executive',
+    format($q$INSERT INTO favourites(name, owner_email, payee)
+              VALUES ('_probe', %L, '_probe')$q$, coalesce(exco, 'someone@else')),
+    'save one under somebody else''s name', false);
+
+  -- And a blank owner, which would belong to nobody and be read by nobody.
+  PERFORM pg_temp.try_insert('favourites', finance, 'Finance Executive',
+    $q$INSERT INTO favourites(name, owner_email, payee)
+       VALUES ('_probe', '', '_probe')$q$,
+    'save one with no owner at all', false);
+
 END $probe$;
 
 INSERT INTO result(seq, area, who, attempt, got, expected, verdict)

@@ -3,6 +3,8 @@ import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
+import { FavouritesBar } from "@/components/pv/favourites-bar";
+import type { FavouriteForm } from "@/lib/favourites";
 import { bankOptionGroups } from "@/lib/banks";
 import { formatCurrency, getLOATier } from "@/lib/utils";
 import {
@@ -289,6 +291,8 @@ export default function SubmitPVPage() {
     return "LCM";
   });
   const [userRole, setUserRole] = useState("");
+  /** Whose favourites to show. The signed-in address, not the applicant. */
+  const [signedInEmail, setSignedInEmail] = useState("");
   const [userMinistries, setUserMinistries] = useState<string[]>([]);
   const [projects, setProjects] = useState<string[]>([]);
   const [earlierPvs, setEarlierPvs] = useState<EarlierPv[]>([]);
@@ -419,6 +423,7 @@ export default function SubmitPVPage() {
   useEffect(() => {
     supabase.auth.getUser().then(({ data: { user } }) => {
       if (!user) return;
+      setSignedInEmail((user.email ?? "").toLowerCase());
       Promise.all([
         supabase.from("user_roles").select("full_name,role,ministries").eq("email", user.email).single(),
         supabase.rpc("get_my_security_context").single(),
@@ -700,6 +705,28 @@ export default function SubmitPVPage() {
   // correcting or following one. Everybody else has a payment request and no PV
   // to relate it to.
   const canReferencePv = isFinanceAdmin;
+
+  /**
+   * The form reduced to what a favourite can carry.
+   *
+   * Built here rather than inside the bar so that the bar never sees the
+   * fields it must not save — the date, the applicant, the signature, the
+   * reference to an earlier voucher. What it cannot reach, it cannot keep.
+   */
+  const favouriteForm: FavouriteForm = {
+    payee_name: form.payee_name, payment_method: form.payment_method,
+    payee_bank_name: form.payee_bank_name, payee_bank_acct: form.payee_bank_acct,
+    biller_code: form.biller_code, ref_no: form.ref_no,
+    dept: form.dept, ministry: form.ministry, project: form.project,
+    purpose: form.purpose, line_items: form.line_items,
+  };
+  const favourites = (
+    <FavouritesBar
+      ownerEmail={signedInEmail}
+      form={favouriteForm}
+      onApply={next => setForm(f => ({ ...f, ...next }))}
+    />
+  );
 
   function setField<K extends keyof FormData>(key: K, value: FormData[K]) {
     setForm(f => ({ ...f, [key]: value }));
@@ -1342,6 +1369,7 @@ export default function SubmitPVPage() {
 
     // 1: Payee & Payment
     <div key="s1" className="space-y-4">
+      {favourites}
       <div>
         <label className={mLabel}>Payable To <span className="text-red-400">*</span></label>
         <input className={mInput} value={form.payee_name}
@@ -2060,6 +2088,8 @@ export default function SubmitPVPage() {
               <input className={uline} type="email" value={form.applicant_email}
                 onChange={e => setField("applicant_email", e.target.value)} placeholder="applicant@lcm.org.my" required />
             </Row>
+
+            <div className="pb-1"><div className="pl-1">{favourites}</div></div>
 
             <Row label="Payable to 付给" sublabel="Person or company to be paid">
               <input className={uline} value={form.payee_name}
