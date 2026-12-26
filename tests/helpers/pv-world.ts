@@ -13,7 +13,14 @@ export const pvWorld: {
   delegations: { email: string; ministry: string; project?: string | null }[];
   notifications: Row[];
   push: { to: string[]; title: string }[];
-} = { tables: {}, user: null, delegations: [], notifications: [], push: [] };
+  /**
+   * A second address to the account behind it, as resolve_role_email answers.
+   *
+   * Empty in almost every fixture, which is the ordinary case: an address is
+   * its own account. Set it where a test is about somebody with two.
+   */
+  aliases: Record<string, string>;
+} = { tables: {}, user: null, delegations: [], notifications: [], push: [], aliases: {} };
 
 export function resetPv() {
   pvWorld.tables = {};
@@ -21,6 +28,7 @@ export function resetPv() {
   pvWorld.delegations = [];
   pvWorld.notifications = [];
   pvWorld.push = [];
+  pvWorld.aliases = {};
 }
 
 const norm = (v: unknown) => String(v ?? "").trim().toLowerCase();
@@ -95,8 +103,11 @@ export function pvQuery(table: string) {
         const held = Array.isArray(r[c]) ? (r[c] as unknown[]) : [];
         return vs.every(v => held.some(h => norm(h) === norm(v)));
       }) &&
-      // Only the prefix form the voucher series uses, which is all it needs.
-      likes.every(([c, pattern]) => norm(r[c]).startsWith(norm(pattern.replace(/%$/, "")))) &&
+      // A trailing % is the prefix form the voucher series uses; without one
+      // the pattern is the whole value, which is how an address is matched.
+      likes.every(([c, pattern]) => pattern.endsWith("%")
+        ? norm(r[c]).startsWith(norm(pattern.slice(0, -1)))
+        : norm(r[c]) === norm(pattern)) &&
       inLists.every(([c, vs]) => vs.some(v => norm(v) === norm(r[c]))) &&
       orGroups.every(terms => terms.some(t => orTermMatches(r, t))) &&
       isNull.every(c => r[c] === null || r[c] === undefined));
@@ -128,6 +139,11 @@ export function pvQuery(table: string) {
     in: (c: string, vs: unknown[]) => { inLists.push([c, vs]); return q; },
     or: (expr: string) => { orGroups.push(expr.split(",")); return q; },
     like: (c: string, pattern: string) => { likes.push([c, pattern]); return q; },
+    // ilike: the same, and `norm` has been lowercasing both sides all along,
+    // so the difference postgres draws between them does not arise here.
+    // Added because the beneficiary's role is looked up with one -- the
+    // address has been lowercased by then and user_roles.email need not be.
+    ilike: (c: string, pattern: string) => { likes.push([c, pattern]); return q; },
     is: (c: string, v: unknown) => { if (v === null) isNull.push(c); return q; },
     limit: (n: number) => { limit = n; return q; },
     upsert: (rowsIn: Row | Row[]) => { inserted = Array.isArray(rowsIn) ? rowsIn : [rowsIn]; return q; },
@@ -165,8 +181,21 @@ export function pvQuery(table: string) {
 export function pvClient() {
   return {
     from: pvQuery,
-    // is_delegated_verifier: has the EXCO handed this budget line to them?
     rpc: async (name: string, args: Record<string, unknown>) => {
+      // resolve_role_email: which account is behind this address?
+      //
+      // The directory answers it so that a person's second address does not
+      // look like a different person to the guards that ask "is the signer
+      // the payee?". The stub has no alias table: every address is its own
+      // account, which is what the fixtures mean and what the guards then
+      // compare. Without this the function threw, and three tests about who
+      // may not sign reported a 500 rather than the 403 they were checking.
+      if (name === "resolve_role_email") {
+        const login = String(args.p_login ?? "").trim().toLowerCase();
+        const alias = pvWorld.aliases?.[login];
+        return { data: alias ? alias.trim().toLowerCase() : login };
+      }
+      // is_delegated_verifier: has the EXCO handed this budget line to them?
       if (name !== "is_delegated_verifier") {
         throw new Error(`the stub knows nothing of the function "${name}"`);
       }
