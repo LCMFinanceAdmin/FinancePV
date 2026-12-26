@@ -21,7 +21,8 @@ import { PersonPicker, PeoplePicker } from "@/components/ui/person-picker";
 import { TaskAttachments } from "@/components/dashboard/task-attachments";
 import { TodoExport } from "@/components/dashboard/todo-export";
 import type { ExportTask, ExportAttachment } from "@/lib/tasks-export";
-import { urgencyOf, dueWords, dueDateLabel, byUrgency, type Urgency } from "@/lib/tasks";
+import { urgencyOf, dueWords, dueDateLabel, byUrgency, needingReminder, SOON_DAYS,
+  type Urgency } from "@/lib/tasks";
 
 interface Task {
   id: string;
@@ -154,6 +155,17 @@ export function TodoList({ userEmail }: { userEmail: string }) {
   const shown = showDone ? [...open, ...done] : open;
 
   /**
+   * What the nightly reminder would write about tonight.
+   *
+   * The same function the job reads — `fn_task_deadline_reminders` applies
+   * the identical window in SQL — so the line on the panel and the
+   * notification in the bell cannot disagree about which tasks are pressing.
+   * That was the whole reason for putting the rule in lib/tasks.ts rather
+   * than writing it twice.
+   */
+  const pressing = useMemo(() => needingReminder(open), [open]);
+
+  /**
    * The list as the document wants it: names rather than addresses, and the
    * files already attached to each task. Built from the same rows on screen,
    * so a printed sheet and the list it came from cannot disagree.
@@ -191,6 +203,18 @@ export function TodoList({ userEmail }: { userEmail: string }) {
           </button>
         </div>
       </div>
+
+      {pressing.length > 0 && (
+        <p className="mb-2 flex items-center gap-1 text-[11px] text-stone-500">
+          <CalendarClock size={11} className="text-amber-500" />
+          <span>
+            <span className="font-semibold text-stone-700">{pressing.length}</span>
+            {pressing.length === 1 ? " task needs" : " tasks need"} attention
+            {" "}— due within {SOON_DAYS} days or already past.
+            {" "}A reminder goes out each morning until they are ticked.
+          </span>
+        </p>
+      )}
 
       {err && <p className="mb-2 text-[11px] font-medium text-red-600" role="alert">{err}</p>}
 
