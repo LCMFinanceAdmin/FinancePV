@@ -39,7 +39,7 @@ import {
   type ContributionBand, type RateConfig, type SalaryComponents,
 } from "@/lib/payroll/calc";
 import { inForceOrEarliest } from "@/lib/payroll/salary-in-force";
-import { THIRTEENTH_RULES_FROM_YEAR } from "@/lib/payroll/thirteenth-month";
+import { BONUS_PCB_FROM_YEAR } from "@/lib/payroll/thirteenth-month";
 import { itemsForRun, toCalcItem, type ItemPeriod } from "@/lib/payroll/custom-items";
 import { bonusPcb, categoryFor, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
 
@@ -136,9 +136,9 @@ export function yearOfOrdinaryPay(
 export function bonusPcbForYear(args: BonusTaxArgs): number {
   const { emp, bonusGross, pcbBands, pcbReliefs, customItems } = args;
   // 2026 and earlier withhold what was keyed against the month and nothing
-  // else -- see THIRTEENTH_RULES_FROM_YEAR for whose decision that is. Both
+  // else -- see BONUS_PCB_FROM_YEAR for whose decision that is. Both
   // the sheet and the run come through here, so the boundary holds for both.
-  if (args.year < THIRTEENTH_RULES_FROM_YEAR) return 0;
+  if (args.year < BONUS_PCB_FROM_YEAR) return 0;
   if (!pcbReliefs || pcbBands.length === 0) return 0;
   if (!(bonusGross > 0)) return 0;
 

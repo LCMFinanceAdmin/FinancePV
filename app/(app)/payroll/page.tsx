@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Building2, CalendarClock, CheckCircle2, ChevronRight, Church, FileText, HandCoins, Pencil, Percent, Plus, Search, Trash2, UserX, Users, Wallet, X, GraduationCap } from "lucide-react";
+  AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Building2, CalendarClock, CheckCircle2, ChevronRight, Church, Download, FileText, HandCoins, Pencil, Percent, Plus, Printer, Search, SlidersHorizontal, Table2, Trash2, UserX, Users, Wallet, X, GraduationCap } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
 import { logPayrollAudit } from "@/lib/payroll/audit";
@@ -10,6 +10,20 @@ import type { UserProfile, PayrollEmployee } from "@/lib/types";
 import { buildEaForm, type EaEmployer, type EaEmployee } from "@/lib/payroll/ea-form";
 import type { StoredLine } from "@/lib/payroll/sheet-from-lines";
 import { openEaForms } from "@/components/payroll/ea-form-html";
+import {
+  matchesFilter, ageYearsAt, serviceMonthsAt, describeFilter, rangeIsSet, ANY,
+  type PeopleTag, type NumRange, type PeopleFilter,
+  TAG_GROUP,
+} from "@/lib/payroll/people-filter";
+import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
+import { summaryRow, summaryTotals, summaryCsv, serviceLabel, pctLabel,
+         type SummaryRow } from "@/lib/payroll/people-summary";
+import { itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
+import { dueFromBalance } from "@/lib/payroll/loan";
+import { ptptnDue } from "@/lib/payroll/ptptn";
+import { pcbForMonth } from "@/lib/payroll/pcb";
+import { epfRetirementAge, type ContributionBand, type RateConfig } from "@/lib/payroll/calc";
+import { ratesForYear } from "@/lib/payroll/statutory-year";
 
 // LCM and the Trustees of the Lutheran Church in Malaysia Registered (194).
 // Separate employers, separate EPF/SOCSO/LHDN registrations, separate runs.
@@ -40,11 +54,31 @@ function postingLabel(e: PayrollEmployee): string {
 
 
 import { EmployeeModal } from "@/components/payroll/employee-modal";
+import { YearlySheetsModal } from "@/components/payroll/yearly-sheets-modal";
 
 
 // ─── Directory page ───────────────────────────────────────────────────────────
 
 type SortKey = "name" | "salary" | "service" | "age";
+
+/**
+ * The chips, and what each one asks for. Several may be on at once and they
+ * read as ANY rather than ALL -- somebody asking for pastors and staff wants
+ * both groups, not the handful who are somehow both.
+ */
+const TAGS: { key: PeopleTag; label: string; hint: string }[] = [
+  { key: "PASTOR",   label: "Pastor",   hint: "on the pastoral roll" },
+  { key: "STAFF",    label: "Staff",    hint: "on the staff roll" },
+  { key: "CONTRACT", label: "Contract", hint: "engaged on a contract rather than permanent terms" },
+  { key: "RETIREE",  label: "Retiree contract",
+    hint: "engaged on a retired pastor’s contract — migration 304’s flag. One person holds it, and they are 69: under the pastoral retirement age, which is why it exists" },
+  { key: "NO_EPF",   label: "No EPF",
+    hint: "the employee half has stopped — on a retiree contract, or past their own retirement age (70 for a ministry role, 60 otherwise) without electing to keep contributing" },
+  { key: "RESIGNED", label: "Resigned", hint: "has left — shown even while the toggle says Active" },
+  { key: "OFFICE",   label: "Office",   hint: "posted to the office" },
+  { key: "CHURCH",   label: "Church",   hint: "posted to a church" },
+];
+
 
 /** Label, and what the two arrows mean for this column. */
 const SORTS: { key: SortKey; label: string; up: string; down: string }[] = [
@@ -59,6 +93,9 @@ export default function PayrollPage() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [employees, setEmployees] = useState<PayrollEmployee[]>([]);
   const [salaryByEmp, setSalaryByEmp] = useState<Record<string, number>>({}); // emp_id -> latest gross
+  /** Ministry or not, which sets the retirement age EPF steps at. */
+  const [categoryByPerson, setCategoryByPerson] = useState<Record<string, string | null>>({});
+  const [epfRates, setEpfRates] = useState<RateConfig | undefined>(undefined);
   /**
    * How the list is ordered. Eighty-one people is past the point where
    * scanning works, and the question is rarely "where is this person" — the
@@ -70,8 +107,32 @@ export default function PayrollPage() {
   const [sortAsc, setSortAsc] = useState(true);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
+  /**
+   * The list whose statements are being printed, as it stood when the button
+   * was pressed.
+   *
+   * A snapshot rather than the live list: the modal loads a year's records for
+   * everybody on it, and handing it an array rebuilt on every keystroke would
+   * have it start again each time. It is also the honest answer to "which
+   * people did I print?" -- the stack is the list that was on screen.
+   */
+  const [sheetList, setSheetList] = useState<PayrollEmployee[] | null>(null);
   const [showStatus, setShowStatus] = useState<"ACTIVE" | "RESIGNED" | "ALL">("ACTIVE");
-  const [tagFilter, setTagFilter] = useState<"" | "PASTOR" | "STAFF" | "CONTRACT" | "OFFICE" | "CHURCH">("");
+  /**
+   * Several at once. One chip at a time could not answer the questions the
+   * directory is actually asked -- "the pastors and the contract staff", "who
+   * has left" -- and the old single value silently replaced the last choice.
+   */
+  const [tags, setTags] = useState<PeopleTag[]>([]);
+  /** Gross per month, whole years of age, and MONTHS of service. */
+  const [salaryRange, setSalaryRange] = useState<NumRange>(ANY);
+  const [ageRange, setAgeRange] = useState<NumRange>(ANY);
+  const [serviceRange, setServiceRange] = useState<NumRange>(ANY);
+  const [showRanges, setShowRanges] = useState(false);
+  /** The costing panel. Its data is fetched only when it is opened. */
+  const [summary, setSummary] = useState<SummaryRow[] | null>(null);
+  const [summaryBusy, setSummaryBusy] = useState(false);
+  const [summaryNote, setSummaryNote] = useState("");
   // More than one employer since 194 — LCM and the Trustees. Empty means "all".
   const [employers, setEmployers] = useState<Employer[]>([]);
   const [employerFilter, setEmployerFilter] = useState("");
@@ -80,7 +141,12 @@ export default function PayrollPage() {
 
   // Any change to what's being filtered should start from the first page,
   // otherwise a narrower result set can leave you on an empty page.
-  useEffect(() => { setPage(1); }, [search, showStatus, tagFilter, missingOnly, employerFilter]);
+  // A narrower result set can leave you on an empty page, and a summary
+  // built for the old set would keep showing totals for people no longer
+  // listed — the worse of the two, because it still looks like an answer.
+  useEffect(() => { setPage(1); setSummary(null); setSummaryNote(""); },
+    [search, showStatus, tags, missingOnly, employerFilter,
+     salaryRange, ageRange, serviceRange]);
   const [runs, setRuns] = useState<PayrollRunLite[]>([]);
   const [lastRunCount, setLastRunCount] = useState<number | null>(null);
   const [modalEmp, setModalEmp] = useState<PayrollEmployee | null>(null);
@@ -112,10 +178,18 @@ export default function PayrollPage() {
 
   const loadEmployees = useCallback(async () => {
     setLoading(true);
-    const [{ data: emps }, { data: empr }] = await Promise.all([
+    const [{ data: emps }, { data: empr }, { data: ppl }, { data: rateRows }] = await Promise.all([
       supabase.from("payroll_employees").select("*").order("emp_no"),
       supabase.from("payroll_employers").select("*").eq("active", true).order("sort_order"),
+      supabase.from("people").select("id,category"),
+      supabase.from("payroll_statutory_rates").select("*"),
     ]);
+    const cats: Record<string, string | null> = {};
+    for (const r of (ppl as { id: string; category: string | null }[]) ?? []) cats[r.id] = r.category;
+    setCategoryByPerson(cats);
+    // Only the step-down ages are read here, but they are policy and live in
+    // the rates row, so they are taken from there rather than assumed.
+    setEpfRates(ratesForYear((rateRows as RateRow[]) ?? [], new Date().getFullYear()));
     const list = (emps as PayrollEmployee[]) ?? [];
     setEmployees(list);
     setEmployers((empr as Employer[]) ?? []);
@@ -163,23 +237,150 @@ export default function PayrollPage() {
     loadEmployees();
   }
 
+  /**
+   * Price whoever is on screen.
+   *
+   * The church's standing position, not a payroll run: the salary each
+   * person is on now, through the same calculator and the same PERKESO
+   * schedule a run uses, with the loan and PTPTN instalments currently
+   * falling due. It answers what a group costs -- a budget question, asked
+   * of people nobody has run payroll for yet.
+   *
+   * Fetched on opening rather than with the page, because none of it is
+   * needed to list eighty-four names and most visits never ask for it.
+   */
+  async function buildSummary(people: PayrollEmployee[]) {
+    setSummaryBusy(true);
+    setSummaryNote("");
+    try {
+      const year = asOf.getFullYear(), month = asOf.getMonth() + 1;
+      const ids = people.map(e => e.id);
+      const [{ data: rateRows }, { data: bandRows }, { data: pcbRows },
+             { data: loanRows }, { data: repayRows }, { data: ptptnRows },
+             { data: ptptnTakenRows }, { data: itemRows }, { data: peopleRows }] = await Promise.all([
+        supabase.from("payroll_statutory_rates").select("*"),
+        supabase.from("payroll_contribution_bands").select("*").order("wage_from"),
+        supabase.from("payroll_sheet_pcb").select("employee_id,amount").eq("year", year).eq("month", month),
+        supabase.from("employee_loans").select("*").eq("status", "ACTIVE"),
+        supabase.from("loan_repayments").select("loan_id,amount,payroll_run_id"),
+        supabase.from("employee_ptptn").select("*").eq("status", "ACTIVE"),
+        supabase.from("ptptn_deductions").select("ptptn_id,year,month,amount,payroll_run_id"),
+        supabase.from("payroll_employee_custom_items").select("*").in("employee_id", ids),
+        supabase.from("people").select("id,category"),
+      ]);
+      // A year nobody has keyed computes on the last one that was, exactly as
+      // the sheet and the run do — see lib/payroll/statutory-year.
+      const sched = scheduleFor((rateRows as RateRow[]) ?? [],
+        (bandRows as (ContributionBand & { year: number })[]) ?? [], year);
+      if (sched.inheritedFrom) {
+        setSummaryNote(`No PERKESO schedule is recorded for ${year}; these figures use the `
+          + `${sched.inheritedFrom} schedule, the latest one entered.`);
+      }
+      const catBy: Record<string, string | null> = {};
+      for (const r of (peopleRows as { id: string; category: string | null }[]) ?? []) catBy[r.id] = r.category;
+      const keyedPcb: Record<string, number> = {};
+      for (const r of (pcbRows as { employee_id: string; amount: number }[]) ?? []) keyedPcb[r.employee_id] = Number(r.amount);
+      type LoanRow = Parameters<typeof dueFromBalance>[0] & { employee_id: string };
+      const loans = (loanRows as LoanRow[]) ?? [];
+      const repayments = (repayRows as { loan_id: string; amount: number; payroll_run_id?: string | null }[]) ?? [];
+      type PtptnRow = Parameters<typeof ptptnDue>[0] & { employee_id: string };
+      const ptptns = (ptptnRows as PtptnRow[]) ?? [];
+      const ptptnTaken = (ptptnTakenRows as Parameters<typeof ptptnDue>[1]) ?? [];
+      type ItemRow = Parameters<typeof itemsForRun>[0][number]
+        & Parameters<typeof toCalcItem>[0] & { employee_id: string };
+      const items = (itemRows as ItemRow[]) ?? [];
+
+      const rows = people.map(e => summaryRow({
+        person: {
+          id: e.id, emp_no: e.emp_no, full_name: e.full_name,
+          designation: e.designation, posting: postingLabel(e), dob: e.dob,
+          is_orang_asli: !!e.is_orang_asli, is_foreigner: !!e.is_foreigner,
+          epf_foreigner_elected: !!e.epf_foreigner_elected,
+          epf_over60_contributing: !!e.epf_over60_contributing,
+          epf_retiree_contract: !!e.epf_retiree_contract,
+          skbbk_opted_out: !!e.skbbk_opted_out,
+          epf_voluntary_ee_amount: e.epf_voluntary_ee_amount,
+        },
+        gross: salaryByEmp[e.id] ?? 0,
+        age: ageYearsAt(e.dob, asOf),
+        serviceMonths: serviceMonthsAt(e.date_commenced, asOf),
+        payrollCategory: e.person_id ? catBy[e.person_id] ?? null : null,
+        epl: loans.filter(l => l.employee_id === e.id)
+          .reduce((t, l) => t + dueFromBalance(l, repayments, year, month).amount, 0),
+        ptptn: ptptns.filter(d => d.employee_id === e.id)
+          .reduce((t, d) => t + ptptnDue(d, ptptnTaken, year, month).amount, 0),
+        pcb: pcbForMonth(month, null, keyedPcb[e.id] ?? null, e.fixed_pcb).amount,
+        customItems: itemsForRun(items.filter(i => i.employee_id === e.id), year, month).map(toCalcItem),
+        year, month, rates: sched.rates, bands: sched.bands,
+      }));
+      setSummary(rows);
+    } finally {
+      setSummaryBusy(false);
+    }
+  }
+
+  /** Downloaded rather than opened: this goes into a spreadsheet, not a page. */
+  function exportSummary(rows: SummaryRow[]) {
+    const bits = describeFilter(filter);
+    const heading = [
+      "LCM payroll summary — standing position, not a payroll run",
+      `As at ${asOf.toLocaleDateString("en-MY", { day: "numeric", month: "long", year: "numeric" })}`,
+      `${rows.length} ${rows.length === 1 ? "person" : "people"}`
+        + (tags.length ? " · " + tags.join(", ").toLowerCase() : "")
+        + (bits.length ? " · " + bits.join(" · ") : ""),
+    ];
+    if (summaryNote) heading.push(summaryNote);
+    const blob = new Blob(["\uFEFF" + summaryCsv(rows, heading)],
+      { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `lcm-payroll-summary-${asOf.toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
   const canEdit = user && user.isFinanceAdmin; // Finance Executive / Accounts Executive edit; GM read-only
 
-  const filtered = employees.filter(e => {
-    if (showStatus !== "ALL" && e.status !== showStatus) return false;
-    if (employerFilter && e.employer_id !== employerFilter) return false;
-    if (tagFilter === "PASTOR" && !e.is_pastor) return false;
-    if (tagFilter === "STAFF" && !e.is_staff) return false;
-    if (tagFilter === "CONTRACT" && e.employment_type !== "CONTRACT") return false;
-    if (tagFilter === "OFFICE" && e.posting_type !== "OFFICE") return false;
-    if (tagFilter === "CHURCH" && e.posting_type !== "CHURCH") return false;
-    if (missingOnly && !missingDetails(e)) return false;
-    if (!search) return true;
-    const q = search.toLowerCase();
-    return e.full_name.toLowerCase().includes(q) || e.emp_no.toLowerCase().includes(q)
-      || e.designation.toLowerCase().includes(q) || e.ic_no.toLowerCase().includes(q)
-      || postingLabel(e).toLowerCase().includes(q);
+  /**
+   * One clock reading for the whole session, so a list cannot re-sort itself
+   * mid-scroll and nobody's age ticks over between the filter and the export.
+   */
+  const [asOf] = useState(() => new Date());
+
+  /** What the ranges measure. Left unmemoized: the compiler does it better. */
+  const factsFor = (e: PayrollEmployee) => ({
+    gross: salaryByEmp[e.id] ?? null,
+    age: ageYearsAt(e.dob, asOf),
+    serviceMonths: serviceMonthsAt(e.date_commenced, asOf),
+    haystack: [e.full_name, e.emp_no, e.designation, e.ic_no, postingLabel(e)]
+      .join(" ").toLowerCase(),
+    contributesEpf: contributesEpf(e),
   });
+
+  /**
+   * Does the employee half of EPF still come off?
+   *
+   * The rule calc.ts applies, asked directly: retired once they hold a
+   * retired pastor's contract or have reached their own retirement age,
+   * unless they elected to keep contributing. A pastor retires at 70 and
+   * everybody else at 60, which is why this cannot be read off the age
+   * column -- a pastor of 65 pays full EPF and no SOCSO at all.
+   */
+  function contributesEpf(e: PayrollEmployee): boolean | null {
+    const age = ageYearsAt(e.dob, asOf);
+    if (age === null) return null;
+    const category = e.person_id ? categoryByPerson[e.person_id] ?? null : null;
+    const retired = !!e.epf_retiree_contract || age >= epfRetirementAge(category, epfRates);
+    return !retired || !!e.epf_over60_contributing;
+  }
+
+  const filter: PeopleFilter = {
+    search, status: showStatus, employerId: employerFilter, tags, missingOnly,
+    salary: salaryRange, age: ageRange, service: serviceRange,
+  };
+  const anyRange = rangeIsSet(salaryRange) || rangeIsSet(ageRange) || rangeIsSet(serviceRange);
+  const filtered = employees.filter(e => matchesFilter(e, factsFor(e), filter, missingDetails(e)));
 
   /**
    * Ordered before paging, so the sort runs over everybody rather than over
@@ -343,7 +544,7 @@ export default function PayrollPage() {
 
       {/* ── Stat cards ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <button onClick={() => { setShowStatus("ACTIVE"); setTagFilter(""); setMissingOnly(false); }}
+        <button onClick={() => { setShowStatus("ACTIVE"); setTags([]); setMissingOnly(false); }}
           className="bg-white border border-stone-200 rounded-2xl px-4 py-3.5 text-left hover:border-[#4a6da7]/40 hover:shadow-sm transition-all">
           <div className="flex items-center gap-2 text-xs font-semibold text-stone-400 mb-1"><Users size={13} className="text-[#4a6da7]" /> Employees</div>
           <div className="text-2xl font-bold text-stone-800">{activeEmps.length}</div>
@@ -361,7 +562,7 @@ export default function PayrollPage() {
           <div className="text-2xl font-bold text-stone-800">{lastRunCount ?? "—"}</div>
           <div className="text-[11px] text-stone-400 mt-0.5">in last finalized run</div>
         </Link>
-        <button onClick={() => { setMissingOnly(m => !m); setShowStatus("ACTIVE"); setTagFilter(""); }}
+        <button onClick={() => { setMissingOnly(m => !m); setShowStatus("ACTIVE"); setTags([]); }}
           className={`bg-white border rounded-2xl px-4 py-3.5 text-left hover:shadow-sm transition-all ${
             missingOnly ? "border-red-400 ring-1 ring-red-200" : missingList.length > 0 ? "border-red-200" : "border-stone-200 hover:border-[#4a6da7]/40"}`}>
           <div className="flex items-center gap-2 text-xs font-semibold text-stone-400 mb-1">
@@ -400,13 +601,25 @@ export default function PayrollPage() {
               {emp.short_name || emp.name}
             </button>
           ))}
-          {([["PASTOR", "Pastor"], ["STAFF", "Staff"], ["CONTRACT", "Contract"], ["OFFICE", "Office"], ["CHURCH", "Church"]] as const).map(([val, label]) => (
-            <button key={val} onClick={() => setTagFilter(t => t === val ? "" : val)}
-              className={`text-xs font-semibold px-2.5 py-1 rounded-full border transition-colors ${
-                tagFilter === val ? "bg-[#4a6da7] text-white border-transparent" : "bg-white text-stone-500 border-stone-200 hover:border-[#4a6da7]/40"}`}>
-              {label}
-            </button>
-          ))}
+          {TAGS.map((t, i) => {
+            const on = tags.includes(t.key);
+            // A hairline where the group changes. Chips either side of one
+            // narrow each other; chips between two widen. Without the mark
+            // the row looks like eight chips that all behave the same way.
+            const newGroup = i > 0 && TAG_GROUP[t.key] !== TAG_GROUP[TAGS[i - 1].key];
+            return (
+              <span key={t.key} className="flex items-center gap-1.5">
+                {newGroup && <span className="h-4 w-px bg-stone-200" aria-hidden />}
+              <button title={t.hint}
+                onClick={() => setTags(cur => on ? cur.filter(x => x !== t.key) : [...cur, t.key])}
+                className={`text-xs font-semibold px-2.5 py-1 rounded-full border transition-colors ${
+                  on ? "bg-[#4a6da7] text-white border-transparent"
+                     : "bg-white text-stone-500 border-stone-200 hover:border-[#4a6da7]/40"}`}>
+                {t.label}
+              </button>
+              </span>
+            );
+          })}
           {missingOnly && (
             <button onClick={() => setMissingOnly(false)}
               className="flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full bg-red-50 text-red-600 border border-red-200 hover:bg-red-100 transition-colors">
@@ -432,8 +645,69 @@ export default function PayrollPage() {
                 </button>
               );
             })}
+            <button onClick={() => setShowRanges(v => !v)}
+              title="Narrow by salary, age or length of service"
+              className={`flex items-center gap-1 text-xs font-semibold px-2.5 py-1 rounded-full border transition-colors ${
+                showRanges || anyRange ? "bg-stone-800 text-white border-transparent"
+                  : "bg-white text-stone-500 border-stone-200 hover:border-stone-400"}`}>
+              <SlidersHorizontal size={11} /> Ranges
+              {anyRange && <span className="ml-0.5 rounded-full bg-white/25 px-1 text-[10px]">on</span>}
+            </button>
           </span>
         </div>
+
+        {/* The ranges sit under the sorts they belong to: Salary, Service and
+            Age each order the list already, and this is the same column said
+            as a band rather than an order. Blank means no bound. */}
+        {(showRanges || anyRange) && (
+          <div className="grid gap-2 sm:grid-cols-3 rounded-xl border border-stone-200 bg-white px-3 py-3">
+            {([
+              ["salary", "Salary", "RM / month", salaryRange, setSalaryRange, 1] as const,
+              ["service", "Service", "years", serviceRange, setServiceRange, 12] as const,
+              ["age", "Age", "years", ageRange, setAgeRange, 1] as const,
+            ]).map(([key, label, unit, range, set, mult]) => (
+              <div key={key} className="space-y-1">
+                <div className="flex items-baseline justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-stone-500">{label}</span>
+                  <span className="text-[10px] text-stone-400">{unit}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {([0, 1] as const).map(endIdx => (
+                    <div key={endIdx} className="flex-1 flex items-center gap-1.5">
+                      {endIdx === 1 && <span className="text-stone-300 text-xs">to</span>}
+                      <input type="number" inputMode="decimal" min={0}
+                        step={key === "salary" ? 100 : key === "service" ? 0.5 : 1}
+                        placeholder={endIdx === 0 ? "min" : "max"}
+                        value={(() => { const v = endIdx === 0 ? range.min : range.max;
+                          return v === null ? "" : String(mult === 12 ? v / 12 : v); })()}
+                        onChange={ev => {
+                          const raw = ev.target.value.trim();
+                          const num = raw === "" ? null : Number(raw);
+                          const val = num === null || Number.isNaN(num) ? null : Math.round(num * mult);
+                          set(cur => endIdx === 0 ? { ...cur, min: val } : { ...cur, max: val });
+                        }}
+                        className="w-full min-w-0 rounded-lg border border-stone-200 px-2 py-1.5 text-sm outline-none focus:border-[#4a6da7]" />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <div className="sm:col-span-3 flex items-center justify-between gap-2 pt-0.5">
+              <p className="text-[11px] text-stone-400">
+                {anyRange
+                  ? "Showing " + describeFilter(filter).join(", ")
+                    + ". Anybody whose record is blank is left out of a range."
+                  : "Leave a box empty for no bound — a minimum alone reads as “and above”."}
+              </p>
+              {anyRange && (
+                <button onClick={() => { setSalaryRange(ANY); setAgeRange(ANY); setServiceRange(ANY); }}
+                  className="shrink-0 text-[11px] font-semibold text-stone-500 hover:text-stone-800">
+                  Clear ranges
+                </button>
+              )}
+            </div>
+          </div>
+        )}
         {sortBy !== "name" && (
           <p className="text-[11px] text-stone-400">
             Ordered by {SORTS.find(s => s.key === sortBy)!.label.toLowerCase()},{" "}
@@ -443,11 +717,146 @@ export default function PayrollPage() {
         )}
       </div>
 
+      {/* ── Costing for whoever is on screen ── */}
+      {!loading && filtered.length > 0 && (
+        <div className="rounded-2xl border border-stone-200 bg-white">
+          <div className="flex items-center gap-2 px-4 py-3">
+            <Table2 size={15} className="text-[#4a6da7] shrink-0" />
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-bold text-stone-800">Payroll summary</p>
+              <p className="text-[11px] text-stone-400">
+                What these {filtered.length} cost on the salaries they are on now —
+                age, service, gross, EPF, SOCSO, EIS, PCB, EPL and PTPTN — in the
+                order the list is sorted.
+              </p>
+            </div>
+            {summary && (
+              <button onClick={() => exportSummary(summary)}
+                className="flex items-center gap-1.5 rounded-xl bg-[#4a6da7] px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#3d5c8f]">
+                <Download size={14} /> Export CSV
+              </button>
+            )}
+            {/* Beside the summary because both answer for the same list: one
+                says what it costs, the other hands everybody their statement. */}
+            <button onClick={() => setSheetList(sorted)}
+              disabled={sorted.length === 0}
+              title={`Yearly salary statements for ${sorted.length === employees.length ? "every employee" : `these ${sorted.length}`}`}
+              className="shrink-0 flex items-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2 text-sm font-semibold text-stone-600 transition-colors hover:bg-blue-50/50 hover:border-[#4a6da7]/40 hover:text-[#4a6da7] disabled:opacity-40">
+              <Printer size={14} /> Print statements
+            </button>
+            <button onClick={() => (summary ? setSummary(null) : buildSummary(sorted))}
+              disabled={summaryBusy}
+              className="shrink-0 rounded-xl border border-stone-200 px-3 py-2 text-sm font-semibold text-stone-600 transition-colors hover:bg-stone-50 disabled:opacity-40">
+              {summaryBusy ? "Working…" : summary ? "Hide" : "Show summary"}
+            </button>
+          </div>
+          {summary && (() => {
+            const t = summaryTotals(summary);
+            // Averaged, not totalled. Nobody wants the sum of 84 ages.
+            const ages = summary.map(r => r.age).filter((v): v is number => v !== null);
+            const svc = summary.map(r => r.serviceMonths).filter((v): v is number => v !== null);
+            const avgAge = ages.length
+              ? Math.round(ages.reduce((a, b) => a + b, 0) / ages.length) : null;
+            const avgService = svc.length
+              ? serviceLabel(Math.round(svc.reduce((a, b) => a + b, 0) / svc.length)) : "—";
+            const cols: [string, (r: SummaryRow) => number, number, boolean][] = [
+              ["Gross", r => r.gross, t.gross, false],
+              ["EPF", r => r.epfEe, t.epfEe, true],
+              ["SOCSO", r => r.socsoEe, t.socsoEe, true],
+              ["EIS", r => r.eisEe, t.eisEe, true],
+              ["SKBBK", r => r.skbbk, t.skbbk, true],
+              ["PCB", r => r.pcb, t.pcb, false],
+              ["EPL", r => r.epl, t.epl, false],
+              ["PTPTN", r => r.ptptn, t.ptptn, false],
+              ["Net", r => r.net, t.net, false],
+            ];
+            return (
+              <div className="border-t border-stone-100">
+                {summaryNote && (
+                  <p className="px-4 py-2 text-[11px] text-amber-700 bg-amber-50 border-b border-amber-100">{summaryNote}</p>
+                )}
+                <div className="max-h-[22rem] overflow-auto">
+                  <table className="w-full text-right text-xs tabular-nums">
+                    <thead className="sticky top-0 bg-stone-50 text-[10px] uppercase tracking-wider text-stone-500">
+                      <tr>
+                        <th className="px-3 py-2 text-left font-bold">Employee</th>
+                        <th className="px-3 py-2 font-bold">Age</th>
+                        <th className="px-3 py-2 font-bold">Service</th>
+                        {cols.map(([h]) => <th key={h} className="px-3 py-2 font-bold">{h}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-100">
+                      {summary.map(r => (
+                        <tr key={r.id} className="hover:bg-blue-50/40">
+                          <td className="px-3 py-1.5 text-left">
+                            <span className="font-semibold text-stone-700">{r.name}</span>
+                            <span className="ml-1.5 font-mono text-[10px] text-stone-400">{r.emp_no}</span>
+                          </td>
+                          <td className="px-3 py-1.5 text-stone-500">
+                            {r.age === null ? <span className="text-stone-300">—</span> : r.age}
+                          </td>
+                          <td className="px-3 py-1.5 text-stone-500 whitespace-nowrap">
+                            {r.serviceMonths === null
+                              ? <span className="text-stone-300">—</span>
+                              : serviceLabel(r.serviceMonths)}
+                          </td>
+                          {cols.map(([h, pick, , pct]) => (
+                            <td key={h} className={`px-3 py-1.5 ${h === "Net" ? "font-semibold text-stone-800" : "text-stone-600"}`}>
+                              {pick(r) === 0
+                                ? <span className="text-stone-300">—</span>
+                                : <>
+                                    {formatCurrency(pick(r))}
+                                    {pct && (
+                                      <span className="block text-[10px] font-normal text-stone-400">
+                                        {pctLabel(pick(r), r.gross)}
+                                      </span>
+                                    )}
+                                  </>}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot className="sticky bottom-0 bg-stone-100 font-bold text-stone-800">
+                      <tr>
+                        <td className="px-3 py-2 text-left">Total · {t.people}</td>
+                        <td className="px-3 py-2 font-normal text-stone-500">{avgAge ?? "—"}</td>
+                        <td className="px-3 py-2 font-normal text-stone-500 whitespace-nowrap">{avgService}</td>
+                        {cols.map(([h, , total, pct]) => (
+                          <td key={h} className="px-3 py-2">
+                            {formatCurrency(total)}
+                            {pct && (
+                              <span className="block text-[10px] font-normal text-stone-500">
+                                {pctLabel(total, t.gross)}
+                              </span>
+                            )}
+                          </td>
+                        ))}
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+                <p className="px-4 py-2.5 text-[11px] leading-relaxed text-stone-400 border-t border-stone-100">
+                  The employer pays {formatCurrency(t.employerCost)} a month for these{" "}
+                  {t.people} — gross plus EPF {formatCurrency(t.epfEr)}, SOCSO{" "}
+                  {formatCurrency(t.socsoEr)} and EIS {formatCurrency(t.eisEr)} on its own side.
+                  {" "}These are standing figures, not a payroll run: unpaid leave, adjustments
+                  and a part month for anybody joining or leaving are keyed on the run itself.
+                </p>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
       {loading ? (
         <div className="text-center py-16 text-stone-400 text-sm">Loading…</div>
       ) : filtered.length === 0 ? (
         <div className="text-center py-16 text-stone-400 text-sm">
-          {search ? `No employees match "${search}"` : missingOnly ? "No employees with missing details — all records complete." : tagFilter ? "No employees match this filter." : "No employees yet."}
+          {search ? `No employees match "${search}"`
+            : missingOnly ? "No employees with missing details — all records complete."
+            : tags.length || anyRange ? "Nobody matches all of these filters."
+            : "No employees yet."}
         </div>
       ) : (
         <div className="space-y-2">
@@ -586,7 +995,7 @@ export default function PayrollPage() {
                 </p>
               </div>
               {missingList.length > 0 && (
-                <button onClick={() => { setMissingOnly(true); setShowStatus("ACTIVE"); setTagFilter(""); }}
+                <button onClick={() => { setMissingOnly(true); setShowStatus("ACTIVE"); setTags([]); }}
                   className="shrink-0 text-xs font-semibold text-[#4a6da7] hover:text-[#3d5c8f] transition-colors">
                   Show
                 </button>
@@ -631,6 +1040,14 @@ export default function PayrollPage() {
           departments={[...new Set(employees.map(e => e.department).filter(Boolean))].sort()}
           onClose={() => setShowModal(false)}
           onSaved={() => { setShowModal(false); loadEmployees(); }} />
+      )}
+
+      {sheetList && (
+        <YearlySheetsModal employees={sheetList}
+          filterNote={sheetList.length === employees.length ? null
+            : [tags.length ? tags.join(", ").toLowerCase() : null, ...describeFilter(filter)]
+                .filter(Boolean).join(" · ") || "as filtered"}
+          onClose={() => setSheetList(null)} />
       )}
     </div>
   );

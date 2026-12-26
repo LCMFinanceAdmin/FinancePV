@@ -49,6 +49,7 @@ import {
 } from "@/lib/payroll/calc";
 import { bandFor, categoryFor, roundPcb, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
 import { itemsForRun, toCalcItem, type ItemPeriod } from "@/lib/payroll/custom-items";
+import { scheduleYearFor } from "@/lib/payroll/statutory-year";
 import type { EmploymentType } from "@/lib/types";
 
 const n = (v: unknown) => Number(v ?? 0) || 0;
@@ -119,11 +120,13 @@ async function main() {
       + " gross are not counted. Any figure for somebody carrying one is LOW.");
   }
 
-  // Statutory rates are keyed by year and the latest keyed year stands in for
-  // one not yet published -- which is what the app does, so the sheet and this
-  // agree. The caveat is reported, not swallowed.
-  const rateYears = [...new Set(rateRows.map(r => Number(r.year)))].sort((a, b) => b - a);
-  const rateYear = rateYears.find(y => y <= YEAR) ?? rateYears[0];
+  // Statutory rates are keyed by year and a year nobody has keyed computes on
+  // the latest one at or before it. This used to pick the year itself, by a
+  // rule written here and nowhere else, under a comment claiming the app did
+  // the same -- it did not: the app had no fallback at all and silently
+  // charged flat percentages. Both now go through lib/payroll/statutory-year,
+  // so there is one rule rather than two that drift.
+  const rateYear = scheduleYearFor(rateRows.map(r => Number(r.year)), YEAR)!;
   const rr = rateRows.find(r => Number(r.year) === rateYear)!;
   const rates: RateConfig = {
     epf_ee_under60: n(rr.epf_ee_under60), epf_er_under60: n(rr.epf_er_under60),
@@ -132,7 +135,10 @@ async function main() {
     socso_ee: n(rr.socso_ee), socso_er: n(rr.socso_er), socso_er_over60: n(rr.socso_er_over60),
     socso_ceiling: n(rr.socso_ceiling), eis_rate: n(rr.eis_rate), eis_ceiling: n(rr.eis_ceiling),
     skbbk_ee: n(rr.skbbk_ee), skbbk_ceiling: n(rr.skbbk_ceiling),
-    skbbk_from_month: rr.skbbk_from_month == null ? undefined : Number(rr.skbbk_from_month),
+    // An inherited row starts the scheme in January: the month stored on it
+    // says when SKBBK opened in ITS year, not that it reopens every June.
+    skbbk_from_month: rateYear !== YEAR ? 1
+      : rr.skbbk_from_month == null ? undefined : Number(rr.skbbk_from_month),
   } as RateConfig;
   const bands: ContributionBand[] = bandRows
     .filter(b => Number(b.year) === rateYear)

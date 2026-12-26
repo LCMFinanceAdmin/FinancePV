@@ -39,7 +39,8 @@
 // and EIS are not contributed on the bonus.
 
 import { thirteenthMonthBase, grossBreakdownForMonth, MINISTRY_CATEGORIES,
-  type SalaryComponents, type GrossBreakdown, THIRTEENTH_RULES_FROM_YEAR } from "@/lib/payroll/calc";
+  type SalaryComponents, type GrossBreakdown,
+  THIRTEENTH_BASE_FROM_YEAR, BONUS_PCB_FROM_YEAR } from "@/lib/payroll/calc";
 import { inForceOrEarliest } from "@/lib/payroll/salary-in-force";
 
 export type ThirteenthBasis = "ORANG_ASLI" | "MINISTRY" | "STAFF";
@@ -163,13 +164,13 @@ export function thirteenthMonthBaseForYear<
   const months = servedMonths(input, year);
   if (months.length === 0) return 0;
 
-  if (year >= THIRTEENTH_RULES_FROM_YEAR) {
+  if (year >= THIRTEENTH_BASE_FROM_YEAR) {
     const row = inForceOrEarliest(rows, year, months[months.length - 1]);
     return row ? thirteenthMonthBase(row) : 0;
   }
 
   // The old rule, kept for the years it was paid under. See
-  // THIRTEENTH_RULES_FROM_YEAR.
+  // THIRTEENTH_BASE_FROM_YEAR.
   const bases: number[] = [];
   for (const month of months) {
     const row = inForceOrEarliest(rows, year, month);
@@ -210,7 +211,7 @@ export function thirteenthMonthPartsForYear<
   if (months.length === 0) return null;
   // From the year the bonus became the current month's pay there is nothing
   // to average: the parts are December's own, and the caller already has them.
-  if (year >= THIRTEENTH_RULES_FROM_YEAR) return null;
+  if (year >= THIRTEENTH_BASE_FROM_YEAR) return null;
 
   const parts: GrossBreakdown[] = [];
   for (const month of months) {
@@ -234,7 +235,7 @@ export function thirteenthMonthPartsForYear<
 }
 
 /** Defined in calc, which is below this file; re-exported for its readers. */
-export { THIRTEENTH_RULES_FROM_YEAR };
+export { THIRTEENTH_BASE_FROM_YEAR, BONUS_PCB_FROM_YEAR };
 
 /**
  * The 13th month somebody is entitled to for a year.

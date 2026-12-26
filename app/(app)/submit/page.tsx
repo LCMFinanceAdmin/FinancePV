@@ -493,6 +493,22 @@ export default function SubmitPVPage() {
           // Finance reviews and submits rather than re-keying it all.
           setForm(f => ({
             ...f,
+            // The applicant is the person the voucher PAYS, not whoever keys
+            // it in. Finance raises these on the claimant's behalf, and the
+            // form defaults the applicant to whoever is signed in, so without
+            // this the voucher said "Applicant: <the Finance Executive>" over
+            // a payee of somebody else entirely -- wrong on the printed
+            // voucher, and wrong where it matters more.
+            //
+            // beneficiaryRole() and isBeneficiary() read applicant_email to
+            // answer "does this voucher pay the officer about to sign it?",
+            // which is the control that stops self-approval below the
+            // two-signature threshold. Pointed at the keyer it fails BOTH
+            // ways: it blocked Finance from signing a voucher that pays
+            // somebody else ("This voucher pays you"), and it would not have
+            // stopped the actual payee signing their own.
+            applicant_name: data.claimant_name || f.applicant_name,
+            applicant_email: data.claimant_email || f.applicant_email,
             project: data.project || f.project,
             payee_bank_name: data.payee_bank || f.payee_bank_name,
             payee_bank_acct: data.payee_bank_acct || f.payee_bank_acct,

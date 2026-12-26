@@ -5,21 +5,23 @@ import Link from "next/link";
 import { ArrowLeft, Wallet, TrendingUp, TrendingDown, Minus, Clock, Table2, Download, Printer, Plus, X, Share2, ListPlus, Trash2, HandCoins, FolderOpen, User, Receipt, ExternalLink, Scale, Pencil, Repeat, ChevronDown, Church, GraduationCap, AlertTriangle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
-import { calcLine, ageAt, incrementEffectiveMonth, incrementAwardYear, grossForMonth, monthDays, grossBreakdownForMonth, grossPartsAsAt, thirteenthMonthItems, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type GrossPartKey, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
-import { installmentForMonth, outstandingAfter } from "@/lib/payroll/loan";
-import { groupAdjustments, compressMonths } from "@/lib/payroll/adjustment-range";
-import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
-import { thirteenthMonthFor, thirteenthMonthPartsForYear, THIRTEENTH_RULES_FROM_YEAR } from "@/lib/payroll/thirteenth-month";
-import { postingHistory, lcmService, involvementFrom, inYears, type PostingRow } from "@/lib/church/postings";
-import { itemAppliesToMonth, itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
+import { calcLine, ageAt, incrementEffectiveMonth, monthDays, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
+import { yearSheetEngine } from "@/lib/payroll/year-sheet-records";
+import { outstandingAfter } from "@/lib/payroll/loan";
+import { groupAdjustments } from "@/lib/payroll/adjustment-range";
+import { num, fmtDate, ageFrom, MONTH_SHORT, monthShort, monthsLabel } from "@/lib/payroll/sheet-format";
+import { YearlySheetView } from "@/components/payroll/yearly-sheet-view";
+import { type PostingRow } from "@/lib/church/postings";
+import { itemAppliesToMonth } from "@/lib/payroll/custom-items";
 import { pcbForMonth } from "@/lib/payroll/pcb";
 import { suggestPcb, categoryFor, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
-import { bonusPcbForYear } from "@/lib/payroll/bonus-tax";
+import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
+import { pctOf } from "@/lib/payroll/people-summary";
 import { ptptnForYear, recordedBalance, needsAttention, type PtptnRecord, type PtptnDeduction } from "@/lib/payroll/ptptn";
 import { PcbCell } from "@/components/payroll/pcb-cell";
 import { useToast, Toast } from "@/components/ui/toast";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { inForceFor, inForceOrEarliest } from "@/lib/payroll/salary-in-force";
+import { inForceFor } from "@/lib/payroll/salary-in-force";
 import { probationFacts, isProbationMonth } from "@/lib/payroll/probation";
 import { serviceSpan } from "@/lib/payroll/service";
 import { SHEET } from "@/lib/payroll/sheet-palette";
@@ -37,6 +39,8 @@ import type { PayrollEmployee, PayrollSalary, EmployeeLoan, LoanRepayment, UserP
 import { ADJUSTMENT_CATEGORIES, adjustmentLabel } from "@/lib/types";
 import { YearlySheetPDF } from "@/components/payroll/yearly-sheet-pdf";
 import { chooseScale, a4Landscape } from "@/lib/payroll/fit-to-page";
+import { holdSheetCss, isolateForPrint, releaseFromPrint } from "@/lib/payroll/sheet-print";
+import { renderOnOnePage } from "@/lib/payroll/pdf-scale";
 import { payslipParts, payslipDept } from "@/lib/payroll/payslip-lines";
 import { openPayslip } from "@/components/payroll/payslip-html";
 import { EmployeeDocuments } from "@/components/payroll/employee-documents";
@@ -54,17 +58,6 @@ import { PayItemModal } from "@/components/payroll/pay-item-modal";
 
 const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
 
-const MONTH_SHORT = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec","13th"];
-function monthShort(m: number): string { return m === 13 ? "13th" : (MONTH_SHORT[m - 1] ?? String(m)); }
-/**
- * The months a run covers, written the way somebody would say them: "May–Dec",
- * or "May–Jun, Aug" where there is a gap. The 13th month never joins a run.
- */
-function monthsLabel(months: readonly number[]): string {
-  return compressMonths(months)
-    .map(([a, b]) => (a === b ? monthShort(a) : `${monthShort(a)}–${monthShort(b)}`))
-    .join(", ");
-}
 
 /**
  * One heading on the yearly sheet: the scheme it belongs to, then the figure.
@@ -110,7 +103,6 @@ function SheetHead({ bg, label, group, rule, bold, align = "text-right", width, 
   );
 }
 
-function num(n: number): string { return n.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function round2(n: number): number { return Math.round((n + Number.EPSILON) * 100) / 100; }
 /**
  * When a correction was keyed, and by whom.
@@ -133,21 +125,8 @@ function stampOf(a: { created_at?: string | null; updated_at?: string | null; cr
   return `${a.updated_at && a.updated_at !== a.created_at ? "edited" : "keyed"} ${said}${who ? ` by ${who}` : ""}`;
 }
 
-function fmtDate(s: string | null): string {
-  if (!s) return "—";
-  return new Date(s).toLocaleDateString("en-MY", { day: "2-digit", month: "short", year: "numeric" });
-}
 function fmtDateTime(s: string): string {
   return new Date(s).toLocaleString("en-MY", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-function ageFrom(dob: string | null): string {
-  if (!dob) return "—";
-  const d = new Date(dob);
-  const now = new Date();
-  let age = now.getFullYear() - d.getFullYear();
-  const m = now.getMonth() - d.getMonth();
-  if (m < 0 || (m === 0 && now.getDate() < d.getDate())) age--;
-  return String(age);
 }
 // What the EPF line on this record means at the person's age today. Below 60
 // there is no choice to report, so it says nothing rather than saying "no".
@@ -276,6 +255,8 @@ export default function PayrollEmployeePage() {
   const [ptptnTaken, setPtptnTaken] = useState<PtptnDeduction[]>([]);
   const [rates, setRates] = useState<RateConfig | undefined>(undefined);
   const [bands, setBands] = useState<ContributionBand[]>([]);
+  /** Set when this year has no schedule of its own and borrowed one. */
+  const [scheduleFrom, setScheduleFrom] = useState<number | null>(null);
   const [canEdit, setCanEdit] = useState(false);
   // The signed-in person, for the employee form — it stamps who changed what.
   const [me, setMe] = useState<UserProfile | null>(null);
@@ -328,22 +309,6 @@ export default function PayrollEmployeePage() {
   const adjustmentGroups = useMemo(() => groupAdjustments(adjustments), [adjustments]);
 
   /**
-   * The thirteen figures, each with where it came from, and the plain array
-   * the arithmetic and the printed statement still want.
-   *
-   * Index 0-11 are January to December and index 12 is the bonus, which is how
-   * the sheet has always held them.
-   */
-  // Deliberately suggestion-free: this is the array the arithmetic reads, and
-  // a suggestion must never reach a net figure. The display view below adds
-  // them, after monthLines, which is what the suggestion is computed from.
-  const pcbView = useMemo(
-    () => Array.from({ length: 13 }, (_, i) =>
-      pcbForMonth(i + 1, paidPcb[i + 1], keyedPcb[i + 1], Number(emp?.fixed_pcb ?? 0))),
-    [paidPcb, keyedPcb, emp?.fixed_pcb]);
-  const pcb = useMemo(() => pcbView.map(v => v.amount), [pcbView]);
-
-  /**
    * What PTPTN takes each month, summed across every direction on this person
    * — one child's loan each, where there is more than one.
    *
@@ -365,7 +330,6 @@ export default function PayrollEmployeePage() {
     }
     return { amounts, balances };
   }, [ptptnDirections, ptptnTaken, year]);
-  const ptptnForMonth = (m: number) => ptptn.amounts[m - 1] ?? 0;
   /** Our record after that month's deduction, or null where none was advised. */
   const ptptnBalance = (m: number) => ptptn.balances[m - 1] ?? null;
   /**
@@ -467,12 +431,16 @@ export default function PayrollEmployeePage() {
   useEffect(() => {
     (async () => {
       const [{ data }, { data: bandRows }] = await Promise.all([
-        supabase.from("payroll_statutory_rates").select("*").eq("year", year).maybeSingle(),
-        // PERKESO's schedule for the year — see migration 135.
-        supabase.from("payroll_contribution_bands").select("*").eq("year", year).order("wage_from"),
+        supabase.from("payroll_statutory_rates").select("*"),
+        // PERKESO's schedule — see migration 135. Every year is fetched, not
+        // just this one: a year nobody has keyed computes on the last one that
+        // was, rather than on no schedule at all. See lib/payroll/statutory-year.
+        supabase.from("payroll_contribution_bands").select("*").order("wage_from"),
       ]);
-      setRates((data as RateConfig) ?? undefined);
-      setBands((bandRows as ContributionBand[]) ?? []);
+      const schedule = scheduleFor((data as RateRow[]) ?? [], (bandRows as (ContributionBand & { year: number })[]) ?? [], year);
+      setRates(schedule.rates);
+      setBands(schedule.bands);
+      setScheduleFrom(schedule.inheritedFrom);
       await refreshCustomItems();
     })();
   }, [supabase, year, id, refreshCustomItems]);
@@ -726,24 +694,6 @@ export default function PayrollEmployeePage() {
   const earliestSalary = salaries.length > 0 ? salaries[salaries.length - 1] : null;
 
   /**
-   * The salary in force for a month of this year.
-   *
-   * The sheet used to put the newest salary against every month, so a rise
-   * effective in November was shown as though it had been paid since January —
-   * eleven months of a figure nobody was on. A revision is dated, and the sheet
-   * has to read those dates or it contradicts the payslips it is there to be
-   * checked against.
-   *
-   * Months before the earliest record fall back to it rather than emptying.
-   * A record effective 1 August does not mean somebody was unpaid until
-   * August; it means that is the earliest figure held, because the import
-   * brought one run's worth of history across. Showing nothing for the months
-   * before it would be a different wrong answer, and a louder one.
-   */
-  const salaryInForceFor = (m: number): PayrollSalary | null =>
-    inForceOrEarliest(salaries, year, m);
-
-  /**
    * Probation, and where it ended.
    *
    * The two amounts are the salary rows either side of the confirmation date,
@@ -753,91 +703,30 @@ export default function PayrollEmployeePage() {
    * this there was no way to tell them apart.
    */
   /**
-   * Has any salary revision been recorded for the year being shown?
+   * The year, worked out.
    *
-   * A sheet for a year with no revision of its own is not wrong — it is the
-   * salary in force, continuing, which is what somebody is actually paid
-   * until a new one is keyed. It just looks identical to the year before and
-   * says nothing about why, so the reading somebody reaches for is "the
-   * increment has gone missing" when the truth is "the increment has not been
-   * awarded yet". One is a bug to chase; the other is 54 figures to key off
-   * the paper record.
+   * Every figure the sheet shows comes from here: the salary in force for
+   * each month, the increment assumed for a year nobody has revised yet, the
+   * twelve lines, the thirteenth, the PCB and the gross broken into parts.
    *
-   * A row on its own is not enough to answer it. 49 of the 66 salary rows on
-   * record change no figure at all — the September import left one per
-   * person and the employee-edit path added more — and two of those sit in a
-   * later increment period than the row before them. Counting those as "the
-   * year was revised" would silence this notice for exactly the people whose
-   * history is least trustworthy.
+   * This was two hundred lines of this component. It is a plain function over
+   * records now — lib/payroll/year-sheet-records — because the directory
+   * prints a stack of these statements and every one of them has to be the
+   * statement this page prints. One rule, two callers, and a script that can
+   * run it against production without a browser.
    */
-  const changedSomething = (i: number): boolean => {
-    const s = salaries[i];
-    const prev = salaries[i + 1];               // salaries run newest first
-    if (!prev) return true;                     // the first record is a change from nothing
-    return COMPONENTS.some(c => Number(s[c.key]) !== Number(prev[c.key]));
-  };
-  const revisionForYear = salaries.some((s, i) =>
-    incrementAwardYear(s.effective_from, emp.date_commenced, emp.increment_month_override) === year
-    && changedSomething(i));
-  /** The revision these figures are continuing, when it belongs to an earlier year. */
-  const continuingFrom = revisionForYear ? null
-    : salaries.find(s => {
-        const y = incrementAwardYear(s.effective_from, emp.date_commenced, emp.increment_month_override);
-        return y !== null && y < year;
-      }) ?? null;
-
-  /**
-   * A year nobody has revised yet, shown as though they had.
-   *
-   * Without this the sheet repeats last year: the award already given rolls
-   * into the accumulated column and the year's own column reads nil, so the
-   * gross, the EPF, the SOCSO and the net are all last year's and the sheet
-   * is no use for working out what next year costs. Which is most of what a
-   * forward year is opened for.
-   *
-   * So where no revision has been recorded, one is assumed: the same
-   * increment again, dated to this person's own increment month. Not
-   * January for everybody — a July-cycle award is not payable in the January
-   * before it opens, and projecting it into those months would reintroduce
-   * the fault that once withheld six months of increment a year.
-   *
-   * The amount is their own last award and nothing else. Increments here run
-   * from RM15 to RM300 and 32 people get none at all, so there is no church
-   * figure to apply; carrying forward what they last had is the only
-   * assumption the record supports. Somebody who had none is projected none.
-   *
-   * It is a projection. The moment a real revision is keyed for the year
-   * this stops entirely — the stored row is in force and nothing is assumed.
-   */
-  const projectedIncrement = (() => {
-    if (!emp) return 0;
-    const inForce = salaryInForceFor(1);
-    if (!inForce) return 0;
-    // Only where the year has nothing of its own; see revisionForYear below.
-    return Number(inForce.increment_current) || 0;
-  })();
-
-  /**
-   * The salary each month is computed from — the stored row, or the assumed
-   * one for a year nobody has revised. Everything downstream reads this: the
-   * gross, the statutory contributions, the net, the PCB suggestion and the
-   * printed sheet, so the projection cannot show in one and not another.
-   */
-  const salaryForMonth = (m: number): PayrollSalary | null => {
-    const s = salaryInForceFor(m);
-    if (!s || !continuingFrom || projectedIncrement <= 0) return s;
-    const effMonthFor = incrementEffectiveMonth(emp.date_commenced, emp.increment_month_override);
-    return {
-      ...s,
-      // Last year's award has become part of what has accumulated, and this
-      // year's is the assumed one on top of it.
-      increment_carried: round2(Number(s.increment_carried) + Number(s.increment_current)),
-      increment_current: projectedIncrement,
-      // Dated to the increment month, so a July-cycle award is still withheld
-      // in the January to June before its period opens.
-      effective_from: `${year}-${String(effMonthFor).padStart(2, "0")}-01`,
-    } as PayrollSalary;
-  };
+  const sheet = yearSheetEngine({
+    emp, salaries, year, rates, bands, payrollCategory,
+    customItems, customItemsByMonth, adjustments, loans,
+    unpaidByMonth, ptptnAmounts: ptptn.amounts,
+    paidPcb, keyedPcb, pcbBands, pcbReliefs,
+  });
+  const {
+    continuingFrom, projectedIncrement, salaryForMonth,
+    thirteenthDue, lineForMonth, monthLines, thirteenth, pcbFinal, grossPartsFor,
+  } = sheet;
+  /** The tax the bonus adds to the year. A figure keyed against it still wins. */
+  const bonusPcbAmount = sheet.bonusPcb;
 
   const probation = probationFacts(emp, salaries);
   // Total service, which for somebody who left and came back is not the
@@ -878,7 +767,6 @@ export default function PayrollEmployeePage() {
     assumed: emp.increment_month_override == null && !emp.date_commenced,
     overridden: emp.increment_month_override != null,
   };
-  const eplForMonth = (m: number) => loans.reduce((s, ln) => s + installmentForMonth(ln, year, m), 0);
 
   // Corrections landing in a given month, in the shape calcLine wants. Passing
   // them in rather than patching the result is what makes every figure that
@@ -963,135 +851,6 @@ export default function PayrollEmployeePage() {
     adjAmt(m, c) !== 0
       ? { className: " bg-amber-100/70 font-semibold text-amber-900", title: adjWhy(m, c) }
       : { className: "", title: undefined as string | undefined };
-  /**
-   * Whether this person is owed a 13th month for the year, and how much of one.
-   *
-   * Worked out once rather than per month: it depends on the year and the
-   * employee, not on which month is being drawn, and the sheet shows the reason
-   * beside the row whether or not anything is paid.
-   */
-  /**
-   * The rows the bonus is worked out from.
-   *
-   * The stored rows know nothing about a projected increment, so on a year
-   * with no revision of its own the twelve lines carried the projection and
-   * the bonus did not -- a thirteenth month quietly short by the increment.
-   * Handing it the projected December puts the two back in step.
-   *
-   * From 2027 only. This is the correction that actually moves the figure --
-   * the base rule alone changes nothing for anybody whose stored salary held
-   * still all year, which is most people -- so it is held at the same
-   * boundary as the rest. A 2026 sheet shows the bonus 2026 was paid.
-   */
-  const salariesForThirteenth = (() => {
-    if (year < THIRTEENTH_RULES_FROM_YEAR) return salaries;
-    const december = salaryForMonth(12);
-    return december && projectedIncrement > 0 ? [...salaries, december] : salaries;
-  })();
-
-  const thirteenthDue = thirteenthMonthFor(
-    {
-      payrollCategory, is_orang_asli: emp.is_orang_asli,
-      date_commenced: emp.date_commenced, resigned_date: emp.resigned_date,
-    },
-    year, salariesForThirteenth);
-
-  /**
-   * One month's arithmetic. Taken out of the sheet so it can be asked a second
-   * question — what would this figure be without the adjustment being written —
-   * which is what somebody typing a figure rather than a difference needs to
-   * see. The sheet itself passes its own adjustments and is unchanged.
-   */
-  const lineForMonth = (m: number, adj: ReturnType<typeof adjInput>): CalcLine | null => {
-    const sal = salaryForMonth(m);
-    if (!sal) return null;
-    // The 13th month is a payment of its own: no loan instalment, and paid
-    // only to those entitled to it. Who that is, and how much of a month they
-    // get, is `lib/payroll/thirteenth-month.ts` — Orang Asli none, pastors all
-    // or nothing on twelve months of service, everyone else pro-rated with six
-    // months the floor. Nothing entitled is an empty row, not a zero one.
-    if (m === 13) {
-      if (!thirteenthDue.entitled) return null;
-      return calcLine({
-        // The 13th month is paid on December's salary, being a payment for the
-        // year rather than a fourteenth month of it — times the fraction of it
-        // earned, which is 1 for everybody who was here the whole year.
-        // Without the STM allowance: a 13th month is a thirteenth of the
-        // wage, and a secondment allowance is not wage.
-        // One month's pay averaged over the months served, not December's
-        // alone. The same figure for anybody whose salary held still; for
-        // anybody whose moved, the difference between a bonus earned over a
-        // year and one paid at whatever rate December happened to be on.
-        gross: round2(thirteenthDue.base * thirteenthDue.fraction),
-        // The standing items that earn a thirteenth payment, at the fraction
-        // being paid. December's, because the bonus is paid on December's
-        // salary, plus anything keyed to the 13th month itself. Only items
-        // marked as part of the bonus survive thirteenthMonthItems: a salary
-        // difference is wages owed for an earlier period and earns one, while
-        // a cost-of-living allowance pays for the months it is lived through.
-        // calcLine adds these to the gross above, so they are not added twice.
-        //
-        // Selected from every item rather than by joining customItemsByMonth's
-        // December and 13th lists. An item running "until the 13th month" is
-        // in both of those, and joining them paid it twice — 870 of
-        // outstanding salary came out as 1,740. itemsForRun counts it once,
-        // and is what the payroll run uses, so the two cannot disagree.
-        customItems: thirteenthMonthItems(
-          itemsForRun(customItems, year, 13).map(toCalcItem),
-          thirteenthDue.fraction,
-        ),
-        age: ageAt(emp.dob, year, 12),
-        payrollCategory, isOrangAsli: emp.is_orang_asli,
-        voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
-        skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected,
-        epfOver60Contributing: emp.epf_over60_contributing,
-        epfRetireeContract: emp.epf_retiree_contract,
-        manualPcb: pcb[12] || bonusPcbAmount,
-        eplDeduction: 0,
-        is13thMonth: true,
-        rates,
-        bands,
-        adjustments: adj,
-      });
-    }
-    const days = monthDays(emp.date_commenced, emp.resigned_date, year, m);
-    return calcLine({
-      // The sheet is the same arithmetic as a run, so a month somebody joined
-      // or left part-way through is pro-rated here too. Without this the
-      // sheet and the run disagree about the same month, and the sheet is
-      // what people check the run against.
-      // The salary row's own effective date says which increment period this
-      // month belongs to, so an increment granted for July 2026 to June 2027
-      // goes on being paid through that June rather than being withheld again
-      // every January.
-      gross: grossForMonth(sal, emp.date_commenced, m, false, emp.increment_month_override, days,
-        { year, effectiveFrom: sal.effective_from }),
-      // Unpaid days come off after the statutory figures, so they are passed
-      // rather than folded into the gross above. See calc.ts.
-      unpaidLeave: { days: Number(unpaidByMonth[m]?.days) || 0, daysInMonth: days.daysInMonth },
-      age: ageAt(emp.dob, year, m),
-      month: m,
-      bands,
-      payrollCategory, isOrangAsli: emp.is_orang_asli,
-      voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
-      skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected,
-      epfOver60Contributing: emp.epf_over60_contributing,
-      epfRetireeContract: emp.epf_retiree_contract,
-      manualPcb: pcb[m - 1] || 0,
-      eplDeduction: eplForMonth(m),
-      // Withheld and remitted to PTPTN. Off take-home after the statutory
-      // figures, exactly as a loan instalment is.
-      ptptnDeduction: ptptnForMonth(m),
-      is13thMonth: false,
-      rates,
-      customItems: (customItemsByMonth[m] ?? []).map(toCalcItem),
-      adjustments: adj,
-    });
-  };
-
-  const monthLines: CalcLine[] = current
-    ? MONTHS.map((_, i) => lineForMonth(i + 1, adjInput(i + 1))!).filter(Boolean)
-    : [];
 
   /**
    * What the MTD calculation makes of each month, where nobody has said.
@@ -1146,40 +905,6 @@ export default function PayrollEmployeePage() {
     && (emp.marital_status ?? "").trim().toLowerCase() === "married"
     && (Number(emp.children_under_18) || 0) === 0
     && (Number(emp.children_in_college) || 0) === 0;
-
-  /**
-   * The tax the bonus adds to the year.
-   *
-   * A bonus is additional remuneration: LHDN works the year out without it,
-   * works it out again with it, and the difference is withheld in the month
-   * it is paid. Nothing computed it before, so a thirteenth month withheld
-   * whatever Finance had keyed against it by hand, or nothing at all.
-   *
-   * Unlike the monthly suggestion this is applied. There is no round figure
-   * for anybody to choose here -- the rule has no discretion in it -- and a
-   * figure keyed against the month still wins.
-   *
-   * Safe to read monthLines above: only the thirteenth line consults this,
-   * and the twelve are drawn before it.
-   */
-  const bonusPcbAmount = ((): number => {
-    if (!emp || !thirteenthDue.entitled) return 0;
-    return bonusPcbForYear({
-      emp, payrollCategory, salaryRows: salariesForThirteenth, year,
-      bonusGross: round2(thirteenthDue.base * thirteenthDue.fraction),
-      bonusFraction: thirteenthDue.fraction, customItems,
-      rates, bands, pcbBands, pcbReliefs,
-    });
-  })();
-
-  /**
-   * The thirteen figures everything downstream reads.
-   *
-   * pcbView is memoised before monthLines exists, so the bonus cannot be in
-   * it. It is folded in here instead, and this is what the sheet, the net
-   * and the printed statement are drawn from.
-   */
-  const pcbFinal = pcb.map((v, i) => (i === 12 ? (v || bonusPcbAmount) : v));
 
   /**
    * The same thirteen, with the suggestion attached for display.
@@ -1325,10 +1050,6 @@ export default function PayrollEmployeePage() {
     return line ? figureOf(line, c) : null;
   };
 
-  // Null where no 13th month is due — Orang Asli, a pastor short of twelve
-  // months, anyone short of six. The same function as every other month, so
-  // the sheet and the form can never disagree about what the bonus comes to.
-  const thirteenth: CalcLine | null = lineForMonth(13, adjInput(13));
   const allLines = thirteenth ? [...monthLines, thirteenth] : monthLines;
   // The month is handed to the picker as well as the line, because the gross
   // breakdown needs to know which month it is reading. allLines is the twelve
@@ -1382,76 +1103,6 @@ export default function PayrollEmployeePage() {
     return Array.from({ length: 12 }, (_, i) => i + 1).reduce((s, m) => s + customAmt(m, col), 0);
   }
 
-  /**
-   * The gross on a row, in the parts the sheet shows.
-   *
-   * Taken from grossBreakdownForMonth so the increment timing is decided in
-   * one place, then reconciled to the figure the row actually prints — which
-   * is not always the salary record's. Three things move it, and each is put
-   * where it belongs rather than wherever makes the total work:
-   *
-   *  - A 13th month is a fraction of December's wage, so every part of the
-   *    wage is that fraction. Taken from the entitlement, not inferred from
-   *    the ratio of two grosses: that ratio stopped being the fraction the
-   *    moment a custom item joined the bonus.
-   *  - A custom item that is part of the gross is in the printed figure and
-   *    not in the salary record, so it joins Allowances, beside the family
-   *    and secondment ones. It used to land on Basic, as the only part that
-   *    was ever adjusted to make the row add up — which read a basic of 3,200
-   *    plus an 870 salary difference and a 450 cost-of-living allowance as a
-   *    basic of 4,520, on the sheet and in the printed statement's breakdown.
-   *  - Anything still unaccounted for is a correction Finance keyed against
-   *    the month. That does land on Basic, because a correction is a sum of
-   *    money and not a share of one.
-   *
-   * Either way the parts add up to the Gross beside them. Columns that nearly
-   * add up would be worse than no columns.
-   */
-  const grossPartsFor = (m: number, line: CalcLine): GrossBreakdown | null => {
-    const sal = salaryForMonth(m === 13 ? 12 : m) ?? salaryForMonth(m);
-    if (!sal) return null;
-    const is13 = m === 13;
-    // A bonus averaged over the year needs its parts averaged the same way,
-    // or they do not add up to the figure beside them and the balancing step
-    // below puts the whole difference on the basic — which reads as a cut to
-    // somebody's base salary that never happened. Null in the years the bonus
-    // is simply December's pay, where there is nothing to average.
-    const averaged = is13
-      ? thirteenthMonthPartsForYear(
-          salaries,
-          { date_commenced: emp.date_commenced, resigned_date: emp.resigned_date },
-          year, emp.increment_month_override)
-      : null;
-    const base = averaged ?? grossBreakdownForMonth(
-      sal, emp.date_commenced, is13 ? 12 : m, is13, emp.increment_month_override,
-      is13 ? null : monthDays(emp.date_commenced, emp.resigned_date, year, m),
-      { year, effectiveFrom: sal.effective_from },
-    );
-    const fraction = is13 ? thirteenthDue.fraction : 1;
-    const scaled: GrossBreakdown = fraction === 1 ? base : {
-      basic: round2(base.basic * fraction),
-      experience: round2(base.experience * fraction),
-      carried: round2(base.carried * fraction),
-      current: round2(base.current * fraction),
-      allowances: round2(base.allowances * fraction),
-      gross: round2(base.gross * fraction),
-    };
-    // Allowances up, deductions down — the figure calcLine actually moved the
-    // gross by, already at the fraction a 13th month pays.
-    const items = round2(line.customInGross);
-    const withItems: GrossBreakdown = items === 0 ? scaled : {
-      ...scaled,
-      allowances: round2(scaled.allowances + items),
-      gross: round2(scaled.gross + items),
-    };
-    if (round2(line.gross) === round2(withItems.gross)) return withItems;
-    return {
-      ...withItems,
-      basic: round2(withItems.basic + (line.gross - withItems.gross)),
-      gross: round2(line.gross),
-    };
-  };
-
   /** The code on the salary in force, falling back to the one on the person. */
   const qualificationCode = current?.qualification_code ?? emp?.qualification_code ?? null;
   const qualificationLabel = qualificationCode
@@ -1481,6 +1132,35 @@ export default function PayrollEmployeePage() {
    * to. Unpaid days is not one either: it and EPL are both money off take-home
    * after the statutory figures, and they wear the same red.
    */
+  /**
+   * The rate a statutory column is actually running at, for its heading.
+   *
+   * Over the months the figure was CHARGED, not over the whole year. SKBBK
+   * began in June 2026, so a year-long average would read 0.44% for a scheme
+   * that is 0.75% -- a true number answering a question nobody asked. The
+   * heading is read as "what rate is this person on", and that is what the
+   * charged months give. Somebody who turns 60 mid-year blends 16% and 7%,
+   * which is the honest answer to the same question.
+   *
+   * Nothing charged all year is 0%, said rather than left blank: a pastor
+   * past 70 pays no EPF, and a column of zeroes with no rate beside it
+   * looks like a figure that failed to load.
+   */
+  function sheetRate(pick: (l: CalcLine) => number): string {
+    const charged = monthLines.filter(l => pick(l) > 0);
+    if (charged.length === 0) {
+      return monthLines.some(l => l.gross > 0) ? " 0%" : "";
+    }
+    const total = charged.reduce((t, l) => t + pick(l), 0);
+    const base = charged.reduce((t, l) => t + l.gross, 0);
+    const pc = pctOf(total, base);
+    return pc === null ? "" : ` ${pc}%`;
+  }
+
+  /** Why the heading says what it says, for anyone checking it against a rate card. */
+  const RATE_NOTE =
+    "The rate this column actually ran at: what was charged, over the gross it was charged on, across the months it applied. SOCSO, EIS and SKBBK come from PERKESO’s band table rather than a percentage, so the figure is what the table took, not a published rate.";
+
   const sheetColumns: SheetColumn[] = [
     { bg: SHEET.month, label: "Month", align: "text-left", width: "w-14" },
     // What the gross is made of, then the gross itself. Asked for because a
@@ -1504,14 +1184,21 @@ export default function PayrollEmployeePage() {
       title: "Family and STM allowances agreed in the salary record. Custom allowances keyed against a month have their own column." },
     { bg: SHEET.gross, label: "Gross", bold: true },
     { bg: SHEET.stat, label: "PCB", rule: true },
-    { bg: SHEET.stat, group: "EPF", label: "Employee", rule: true },
-    { bg: SHEET.stat, group: "EPF", label: "Employer" },
-    { bg: SHEET.stat, group: "SOCSO", label: "Employee", rule: true },
-    { bg: SHEET.skbbk, group: "SOCSO", label: "SKBBK",
-      title: "SKBBK (Lindung 24) — employee only, on top of their SOCSO contribution" },
-    { bg: SHEET.stat, group: "SOCSO", label: "Employer" },
-    { bg: SHEET.stat, group: "EIS", label: "Employee", rule: true },
-    { bg: SHEET.stat, group: "EIS", label: "Employer" },
+    { bg: SHEET.stat, group: `EPF${sheetRate(l => l.epf.ee)}`, label: "Employee", rule: true,
+      title: RATE_NOTE },
+    { bg: SHEET.stat, group: `EPF${sheetRate(l => l.epf.er)}`, label: "Employer",
+      title: RATE_NOTE },
+    { bg: SHEET.stat, group: `SOCSO${sheetRate(l => l.socso.ee)}`, label: "Employee", rule: true,
+      title: RATE_NOTE },
+    { bg: SHEET.skbbk, group: `SOCSO${sheetRate(l => l.skbbk)}`, label: "SKBBK",
+      title: "SKBBK (Lindung 24) — employee only, on top of their SOCSO contribution. "
+        + RATE_NOTE },
+    { bg: SHEET.stat, group: `SOCSO${sheetRate(l => l.socso.er)}`, label: "Employer",
+      title: RATE_NOTE },
+    { bg: SHEET.stat, group: `EIS${sheetRate(l => l.eis.ee)}`, label: "Employee", rule: true,
+      title: RATE_NOTE },
+    { bg: SHEET.stat, group: `EIS${sheetRate(l => l.eis.er)}`, label: "Employer",
+      title: RATE_NOTE },
     { bg: SHEET.deduct, label: "EPL", rule: true },
     // A pair, and only where there is a direction. The deduction, then what
     // our record says is left after it — which is the question the column
@@ -1884,6 +1571,22 @@ export default function PayrollEmployeePage() {
             <button onClick={() => setYear(y => y + 1)} className="px-2 py-1 text-xs rounded-lg border border-stone-200 hover:bg-stone-50">›</button>
           </div>
         </div>
+        {/* A year with no PERKESO schedule of its own. Said plainly, because
+            the alternative this replaced was flat percentages that looked
+            like ordinary figures. See lib/payroll/statutory-year. */}
+        {current && scheduleFrom !== null && (
+          <div className="mb-3 flex items-start gap-2 rounded-xl border border-sky-300 bg-sky-50 px-3 py-2">
+            <AlertTriangle size={14} className="mt-0.5 shrink-0 text-sky-600" />
+            <p className="text-[12px] leading-relaxed text-sky-800">
+              <span className="font-semibold">
+                No PERKESO schedule recorded for {year}.
+              </span>{" "}
+              SOCSO, EIS and SKBBK are computed on the {scheduleFrom} schedule, the
+              latest one entered. The figures are right if PERKESO has not changed
+              the tables since — enter {year} under Payroll → Rates to be certain.
+            </p>
+          </div>
+        )}
         {/* A year nobody has revised. Said once, at the top, rather than left
             for whoever notices that two sheets read the same. */}
         {current && continuingFrom && (
@@ -3202,7 +2905,7 @@ export default function PayrollEmployeePage() {
 
       {showYearlySheet && current && (
         <YearlySheetModal
-          emp={emp} year={year} salary={current}
+          emp={emp} year={year}
           monthLines={monthLines} thirteenth={thirteenth}
           pcbArr={pcbFinal} customItemsByMonth={customItemsByMonth}
           effMonth={effMonth} grossParts={monthLines.map((l, i) => grossPartsFor(i + 1, l))}
@@ -3218,7 +2921,7 @@ export default function PayrollEmployeePage() {
 }
 
 // ─── Yearly Sheet Modal ──────────────────────────────────────────────────────
-function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, adjustments, loans, dateJoined, postings, onClose }: {
+function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, adjustments, loans, dateJoined, postings, onClose }: {
   emp: PayrollEmployee;
   /**
    * When they joined LCM, and where they have served — both from the
@@ -3229,7 +2932,6 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
   dateJoined: string | null;
   postings: PostingRow[];
   year: number;
-  salary: PayrollSalary;
   monthLines: CalcLine[];
   thirteenth: CalcLine | null;
   pcbArr: number[];
@@ -3251,7 +2953,6 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
   loans: EmployeeLoan[];
   onClose: () => void;
 }) {
-  const MONTH_LABELS = ["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];
   const [whatsappHint, setWhatsappHint] = useState(false);
   const [generatingPdf, setGeneratingPdf] = useState(false);
   /**
@@ -3316,162 +3017,14 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
    * paginates correctly.
    */
   useEffect(() => {
-    const style = document.createElement("style");
-    style.id = "ys-print-css";
-    style.textContent = `
-      /* ── How the statement's tables look, on screen and on paper ──────────
-         Kept here rather than on sixty className strings so the rules read as
-         the decisions they are, and so one change lands everywhere at once. */
-
-      /* Black gridlines, heavy enough to survive a grayscale photocopy. The
-         app's stone-200 hairlines look right on a screen and all but vanish
-         off a printer. */
-      #ys-print-area table { border-collapse: collapse; }
-      #ys-print-area table th,
-      #ys-print-area table td { border: 1.5px solid #000 !important; }
-
-      /* Everything sits centred in its cell, headings included, so a column
-         and its heading line up. Both tables: the profile reads as a form
-         once it is centred, and a statement whose two halves were aligned
-         differently looked like two documents stapled together. */
-      #ys-print-area table th,
-      #ys-print-area table td { text-align: center !important; }
-
-      /* -- Room to breathe --------------------------------------------------
-         Five more pixels between every row, which is close to exactly the
-         slack the page had left over.
-
-         The horizontal padding goes the other way, down from 8px a side to 3.
-         The months table is the widest thing on the sheet and was already
-         within a whisker of the paper's edge, so that padding was the only
-         width there was to give back -- and giving it back is what lets the
-         figures themselves grow, by way of the fit step, which now scales up
-         as well as down. */
-      #ys-print-area table th,
-      #ys-print-area table td { padding-top: 6.5px !important; padding-bottom: 6.5px !important; }
-      #ys-print-area .ys-months th,
-      #ys-print-area .ys-months td { padding-left: 3px !important; padding-right: 3px !important; }
-
-      /* Ten pixels on every size. Written out rather than scaled, because
-         each step here is a deliberate distance from the next -- a heading, a
-         figure, a footnote -- and multiplying them would close those gaps up.
-
-         This only fits because of the 3px horizontal padding above. At the
-         8px it used to carry, a figure like 2,660.00 had nowhere to break and
-         Chrome clipped the Net and Total LCM columns clean off the paper
-         rather than wrapping them. The two changes are one change. */
-      #ys-print-area table { font-size: 22px !important; }
-      #ys-print-area table th { font-size: 21px !important; }
-      #ys-print-area table td { font-size: 22px !important; }
-      #ys-print-area table th div:first-child { font-size: 20px !important; }
-      #ys-print-area table th div:last-child  { font-size: 18px !important; }
-
-      #ys-print-area .ys-head > div:nth-child(1) { font-size: 21px !important; }
-      #ys-print-area .ys-head > div:nth-child(2) { font-size: 30px !important; }
-      #ys-print-area .ys-head > div:nth-child(3) { font-size: 24px !important; }
-      #ys-print-area .ys-caption { font-size: 22px !important; }
-      #ys-print-area .ys-notes,
-      #ys-print-area .ys-notes p { font-size: 20px !important; }
-      /* Print scales the type and not the widths, so a block added without a
-         rule here comes out at half the size of its own heading. */
-      #ys-print-area .ys-revisions div,
-      #ys-print-area .ys-revisions span { font-size: 19px !important; }
-      #ys-print-area .ys-revisions .ys-rev-head { font-size: 17px !important; }
-      /* The label column is sized for the 9.5px it wears on screen. Print
-         scales the type and not the width, so "STATUTORY" ran straight under
-         the first box; the column has to be restated at the size it is
-         actually set in. */
-      #ys-print-area .ys-revisions .ys-rev-lab {
-        width: 140px !important;
-        font-size: 17px !important;
-      }
-      /* The make-up block, which prints at the size of the notes around it
-         rather than the 10px it wears on screen.
-         
-         Everything under this heading is restated for paper one class at a
-         time — the table, the head, the captions, the revisions — because
-         print scales the type and not the widths. A block added without a
-         rule here does not come out slightly small; it comes out at half the
-         size of its own heading, next to figures three times its height.
-         The two fixed columns are restated for the same reason ys-rev-lab is:
-         they are sized for the 10px they are set in on screen. */
-      #ys-print-area .ys-makeup td { font-size: 19px !important; }
-      #ys-print-area .ys-makeup .ys-mk-head { font-size: 17px !important; }
-      #ys-print-area .ys-makeup .ys-mk-when { font-size: 17px !important; }
-      /* No fixed widths here any more. They were sized for three columns of
-         divs; the block is a table now, and a table sizes its own columns
-         around labels that must not wrap. Forcing a width back on would
-         reintroduce the very wrap the table was made to stop. */
-
-      #ys-print-area .ys-signatures div { font-size: 21px !important; }
-      /* The name is what identifies the sheet in a stack of printed ones, so
-         it outgrows the line of type beside it rather than matching it. */
-      #ys-print-area .ys-signatures .ys-sig-name { font-size: 28px !important; }
-
-      /* The annual line is the one somebody looks for first. Black fill and
-         white type carry that through a monochrome print, where the blue it
-         used to wear came out the same mid-grey as every other heading. The
-         allowance and deduction columns lose their green and red here too;
-         the + and − in front of each figure is what says which is which
-         once the colour has gone anyway. */
-      #ys-print-area .ys-annual td {
-        background: #000 !important;
-        color: #fff !important;
-        font-weight: 800 !important;
-        border-color: #000 !important;
-      }
-
-      @media print {
-      /* The sheet is wider than it is tall; asking for it sideways saves the
-         user reaching for the Layout menu every time. */
-      @page { size: A4 landscape; margin: 10mm; }
-
-      .ys-print-off { display: none !important; }
-      .ys-print-path {
-        display: block !important;
-        position: static !important;
-        overflow: visible !important;
-        width: auto !important; max-width: none !important;
-        height: auto !important; max-height: none !important;
-        margin: 0 !important; padding: 0 !important;
-        background: #fff !important;
-      }
-      #ys-print-area {
-        width: auto !important; max-width: none !important;
-        padding: 0 !important; margin: 0 !important;
-      }
-
-      /* If it does run to a second page, break it somewhere a reader can
-         follow: never through a row, never through the signatures, and with
-         the column headings repeated above the months that carried over. */
-      #ys-print-area thead { display: table-header-group; }
-      #ys-print-area tr { break-inside: avoid; page-break-inside: avoid; }
-      #ys-print-area .ys-keep { break-inside: avoid; page-break-inside: avoid; }
-
-      /* Screen spacing is generous because there is no page to run out of.
-         On paper it is the difference between one sheet and two. */
-      #ys-print-area .ys-notes { margin-bottom: 8px !important; }
-      #ys-print-area .ys-signatures { margin-top: 18px !important; }
-      #ys-print-area .ys-sig-line { height: 34px !important; }
-
-      /* Chrome drops background fills by default when printing. Without this
-         the annual line prints as white-on-white — invisible. */
-      #ys-print-area .ys-annual td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-      }
-    `;
-    document.head.appendChild(style);
+    const releaseCss = holdSheetCss();
 
     const { width: PAGE_W, height: PAGE_H } = a4Landscape(10);
 
     const mark = () => {
       const area = document.getElementById("ys-print-area");
       if (!area) return;
-      for (let el: HTMLElement | null = area; el && el !== document.body; el = el.parentElement) {
-        for (const sib of Array.from(el.parentElement?.children ?? [])) {
-          if (sib !== el) sib.classList.add("ys-print-off");
-        }
-        if (el !== area) el.classList.add("ys-print-path");
-      }
+      isolateForPrint(area);
 
       /*
        * Size the sheet so it lands on one page.
@@ -3549,9 +3102,7 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
           area.style.zoom = ""; area.style.width = "";
         }
       }
-      for (const el of Array.from(document.querySelectorAll(".ys-print-off, .ys-print-path"))) {
-        el.classList.remove("ys-print-off", "ys-print-path");
-      }
+      releaseFromPrint();
     };
 
     window.addEventListener("beforeprint", mark);
@@ -3614,156 +3165,34 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
       window.removeEventListener("beforeprint", mark);
       window.removeEventListener("afterprint", unmark);
       unmark();
-      style.remove();
+      releaseCss();
     };
   }, []);
 
-  // Build custom columns (same logic as parent)
-  const customCols: { label: string; type: "allowance" | "deduction" }[] = [];
-  const _seen = new Set<string>();
-  for (let m = 1; m <= 13; m++) {
-    for (const ci of customItemsByMonth[m] ?? []) {
-      const key = `${ci.label}|${ci.type}`;
-      if (!_seen.has(key)) { _seen.add(key); customCols.push({ label: ci.label, type: ci.type }); }
-    }
-  }
-  /**
-   * The column's figure for a month.
-   *
-   * Sums every matching row rather than taking the first. calcLine adds them
-   * all, so a first-match column disagreed with the net beside it the moment
-   * two rows shared a name — which is what happens when a standing allowance is
-   * topped up for a single month. Matched on direction too, so an allowance and
-   * a deduction sharing a name cannot cancel each other out.
-   */
-  function customAmt(monthNum: number, col: { label: string; type: "allowance" | "deduction" }): number {
-    // The 13th row reads the line that was computed, not the item rows. Only
-    // some items earn a thirteenth payment and those that do are paid at the
-    // fraction of the bonus being paid, so re-deriving the figure here would
-    // be a second answer to a question calcLine has already answered — and
-    // the column would disagree with the gross beside it.
-    if (monthNum === 13) {
-      return (thirteenth?.customItems ?? [])
-        .filter(i => i.label === col.label && i.type === col.type)
-        .reduce((t, i) => t + Number(i.amount), 0);
-    }
-    return (customItemsByMonth[monthNum] ?? [])
-      .filter(i => i.label === col.label && i.type === col.type)
-      .reduce((t, i) => t + Number(i.amount), 0);
-  }
-  function customColTotal(col: { label: string; type: "allowance" | "deduction" }): number {
-    return Array.from({ length: 13 }, (_, i) => i + 1).reduce((s, m) => s + customAmt(m, col), 0);
-  }
-  function customColSubTotal(col: { label: string; type: "allowance" | "deduction" }): number {
-    return Array.from({ length: 12 }, (_, i) => i + 1).reduce((s, m) => s + customAmt(m, col), 0);
-  }
-  function allMonths(): CalcLine[] {
-    return thirteenth ? [...monthLines, thirteenth] : monthLines;
-  }
-  function sum(fn: (l: CalcLine) => number): number {
-    return allMonths().reduce((s, l) => s + fn(l), 0);
-  }
-
-  // Special items for highlight box
-  const hasFamily = Number(salary.family_allowance) > 0;
-  const hasStm = Number(salary.stm_allowance) > 0;
-  const hasExp = Number(salary.experience_bonus) > 0;
-  const annualEpl = sum(l => l.eplDeduction);
-  const hasEpl = annualEpl > 0;
-  // PTPTN sits beside EPL and wears the same red, because the two are the same
-  // kind of money: off take-home after the statutory figures, and neither of
-  // them LCM's. The difference is only who is owed.
-  const annualPtptn = sum(l => l.ptptnDeduction);
-  const hasPtptn = annualPtptn > 0;
-  const specialCustom = customCols; // all custom items are "special"
-
-  /**
-   * What was changed on this year, reduced to what a signed sheet can carry.
-   *
-   * The app holds the long form — every correction, every month, with its
-   * reason. On paper that is unreadable: an allowance folded in from May is
-   * eight identical lines before a second figure doubles them. So the statutory
-   * schemes collapse to one box each, a loan says the four things anybody asks
-   * of it, and everything else gets a line of its own.
-   */
-  const statRevisions = statutoryRevisions(adjustments);
-  const otherRevisions = [...payRevisions(adjustments), ...itemRevisions(customItemsByMonth)];
-  const loanRevisions = loans
-    .filter(l => l.status === "ACTIVE")
-    .map(l => ({ id: l.id, rev: loanRevision(l) }))
-    .filter((r): r is { id: string; rev: NonNullable<ReturnType<typeof loanRevision>> } => r.rev !== null)
-    // A repayment that does not reach this year is not a revision to it.
-    .filter(r => r.rev.start.year <= year && r.rev.final.year >= year);
-  const hasRevisions = statRevisions.length > 0 || otherRevisions.length > 0 || loanRevisions.length > 0;
-  /** "Mar 2025" — a loan runs across years, so the year has to be said. */
-  const ym = (d: { year: number; month: number }) => `${MONTH_SHORT[d.month - 1]} ${d.year}`;
-  const revLabel = "ys-rev-lab w-[76px] shrink-0 text-[9.5px] font-bold uppercase tracking-wider text-stone-400";
-
-  const hasAnySpecial = hasFamily || hasStm || hasExp || hasEpl || hasPtptn || specialCustom.length > 0;
-
+  const annualGross = [...monthLines, thirteenth].reduce((t, l) => t + (l?.gross ?? 0), 0);
+  const annualNet = [...monthLines, thirteenth].reduce((t, l) => t + (l?.net ?? 0), 0);
   const emailSubject = `${emp.full_name} — Salary Sheet ${year}`;
-  const emailBody = `Please find attached the ${year} Yearly Salary Statement for ${emp.full_name}.\n\nAnnual Gross: RM ${num(sum(l => l.gross))}\nAnnual Net:   RM ${num(sum(l => l.net))}\n\nLutheran Church in Malaysia`;
-
-  /**
-   * The make-up block: the five figures as they stand, and when each got there.
-   *
-   * From the shared rule rather than this file's own reading of the salary
-   * record, so what is printed from the browser and what Share sends cannot
-   * disagree about why somebody's pay changed.
-   */
-  const partsAsAt = grossPartsAsAt(grossParts);
-  const startedIn = emp.date_commenced ? emp.date_commenced.slice(0, 4) : null;
-  const makeUpTotal = partsAsAt.reduce((t, p) => t + p.value, 0);
-  /** What each of the five is called on the sheet. */
-  const makeUpLabel = (key: GrossPartKey) => ({
-    basic: "Starting Base Salary",
-    carried: startedIn ? `Increment accumulated (since ${startedIn})` : "Increment accumulated",
-    current: `Increment ${year}`,
-    experience: "Experience",
-    allowances: "Allowances",
-  })[key];
-
-  /**
-   * The seven statutory columns, narrower than the rest.
-   *
-   * What makes them wide is the word above them — "Employee", "Employer" —
-   * and not the figure underneath, which is four digits at most. So the
-   * padding and the label size are what gets spent, and the three schemes
-   * stop pushing the net and the total off the right of the page.
-   */
-  const statTh = "border border-[#3d5c8f] px-1 py-1 text-[10px] font-medium";
-  const statTd = "border border-stone-200 px-1 py-1 text-right font-mono";
-
-  /**
-   * Two different lengths of service, and the statement says both because
-   * they are counted on for different things.
-   *
-   * The engagement being paid is `date_commenced`. The 13th month, the
-   * increments and the appreciation award all count from it, so somebody
-   * who resigned and was taken back starts those three again.
-   *
-   * Involvement with LCM runs from the first posting, and a transfer does
-   * not reset it. It is the record of how long the church has known them —
-   * not an entitlement. Leave is the one thing that does count the whole,
-   * including across a break; see `leaveServiceFrom`.
-   */
-  const since = involvementFrom(dateJoined, postings);
-  const lcmSince = lcmService(since.from);
-  const served = postingHistory(postings);
+  const emailBody = `Please find attached the ${year} Yearly Salary Statement for ${emp.full_name}.\n\nAnnual Gross: RM ${num(annualGross)}\nAnnual Net:   RM ${num(annualNet)}\n\nLutheran Church in Malaysia`;
 
   function handlePrint() { window.print(); }
 
   async function handleWhatsApp() {
     setGeneratingPdf(true);
     try {
-      const { pdf } = await import("@react-pdf/renderer");
-      const blob = await pdf(
-        <YearlySheetPDF emp={emp} year={year} salary={salary} monthLines={monthLines}
+      // Drawn at whatever scale lands it on one page, the way the printed
+      // sheet fits itself in the browser. A long service record and a
+      // corrected year used to push it onto a second sheet carrying nothing
+      // but the signature block.
+      const { blob } = await renderOnOnePage(scale => (
+        <YearlySheetPDF emp={emp} year={year} monthLines={monthLines}
           thirteenth={thirteenth} pcbArr={pcbArr} customItemsByMonth={customItemsByMonth}
           effMonth={effMonth} grossParts={grossParts}
           qualificationLabel={qualificationLabel} qualificationAmount={qualificationAmount}
-          ptptnClosing={ptptnClosing} />
-      ).toBlob();
+          ptptnClosing={ptptnClosing}
+          dateJoined={dateJoined} postings={postings}
+          adjustments={adjustments} loans={loans}
+          scale={scale} />
+      ));
       const fileName = `${emp.full_name.replace(/\s+/g, "_")}_${year}_Salary.pdf`;
       const file = new File([blob], fileName, { type: "application/pdf" });
 
@@ -3855,501 +3284,16 @@ function YearlySheetModal({ emp, year, salary, monthLines, thirteenth, pcbArr, c
               zeroes it too — the margin is the page's, drawn by the sheet
               above rather than by this element. Measured the same way in both
               places for exactly that reason. */}
-          <div id="ys-print-area" className="px-6 py-5"
+          <YearlySheetView id="ys-print-area"
+            emp={emp} year={year} monthLines={monthLines} thirteenth={thirteenth}
+            pcbArr={pcbArr} customItemsByMonth={customItemsByMonth} effMonth={effMonth}
+            grossParts={grossParts} qualificationLabel={qualificationLabel}
+            qualificationAmount={qualificationAmount} ptptnClosing={ptptnClosing}
+            adjustments={adjustments} loans={loans} dateJoined={dateJoined}
+            postings={postings} producedStamp={producedStamp}
             style={previewScale
               ? { zoom: previewScale, width: PRINTABLE.width / previewScale, padding: 0 }
-              : { maxWidth: 1400, margin: "0 auto" }}>
-
-        {/* Header */}
-        <div className="ys-head text-center mb-4">
-          <div className="text-[11px] text-stone-500 uppercase tracking-widest mb-0.5">Lutheran Church in Malaysia</div>
-          <div className="text-xl font-bold text-stone-800">Employee Salary Statement</div>
-          <div className="text-sm text-stone-500">Year {year}</div>
-        </div>
-
-        {/* Employee profile table */}
-        <div className="border border-stone-300 rounded-lg overflow-hidden mb-4">
-          <div className="ys-caption bg-[#4a6da7] text-white px-3 py-1.5 text-xs font-bold uppercase tracking-wider">Employee Profile</div>
-          <table className="w-full text-[12px] border-collapse">
-            <tbody>
-              <tr>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500 w-[18%]">Full Name</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800 w-[32%]">{emp.full_name}</td>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500 w-[18%]">Employee No.</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800 w-[32%]">{emp.emp_no || "—"}</td>
-              </tr>
-              <tr>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">Designation</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{emp.designation}</td>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">IC No.</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{emp.ic_no || "—"}</td>
-              </tr>
-              <tr>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">Posting</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">
-                  {emp.posting_type === "CHURCH" ? emp.church_name : emp.posting_type === "OFFICE" ? "Head Office" : emp.department || "—"}
-                </td>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">Date of Birth</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{fmtDate(emp.dob)}{emp.dob ? ` (age ${ageFrom(emp.dob)})` : ""}</td>
-              </tr>
-              <tr>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">With LCM since</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">
-                  {lcmSince ? lcmSince.label : fmtDate(since.from) || "—"}
-                  {/* The engagement being paid, where it is not the same day.
-                      Both belong here, and they are counted on for different
-                      things: the bonus, the increments and the appreciation
-                      award all run from this one, while the line above is
-                      the record of how long the church has known them. */}
-                  {emp.date_commenced && emp.date_commenced !== since.from && (
-                    <span className="block text-[11px] font-normal text-stone-500">
-                      Current engagement from {fmtDate(emp.date_commenced)} · {serviceSpan(emp).label}
-                      {" — 13th month, increments and the appreciation award count from here"}
-                    </span>
-                  )}
-                  {since.disagreement && (
-                    <span className="block text-[11px] font-normal italic text-amber-700 print:hidden">
-                      {since.disagreement}
-                    </span>
-                  )}
-                </td>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">Marital Status</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{emp.marital_status || "—"}{emp.spouse_working ? " · Spouse working" : ""}</td>
-              </tr>
-              <tr>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">EPF No.</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{emp.epf_no || "—"}</td>
-                <td className="border border-stone-200 px-3 py-1.5 text-stone-500">Bank</td>
-                <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800">{emp.bank_name ? `${emp.bank_name} · ${emp.bank_acct}` : "—"}</td>
-              </tr>
-              {emp.phone_no && (
-                <tr>
-                  <td className="border border-stone-200 px-3 py-1.5 text-stone-500">WhatsApp / Phone</td>
-                  <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800" colSpan={3}>{emp.phone_no}</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Special items highlight box */}
-        {hasAnySpecial && (
-          <div className="border border-amber-300 bg-amber-50 rounded-lg p-3 mb-4">
-            <div className="text-[11px] font-bold text-amber-700 uppercase tracking-wider mb-2">Special / Non-Statutory Items</div>
-            <div className="flex flex-wrap gap-3">
-              {hasFamily && (
-                <div className="bg-white border border-amber-200 rounded-lg px-3 py-2 min-w-[160px]">
-                  <div className="text-[10px] text-amber-600 font-semibold uppercase">Family Allowance</div>
-                  <div className="text-sm font-bold text-stone-800 font-mono">RM {num(Number(salary.family_allowance))}<span className="text-[10px] font-normal text-stone-400"> /month</span></div>
-                  <div className="text-[10px] text-stone-500">Annual: RM {num(Number(salary.family_allowance) * 12)}</div>
-                </div>
-              )}
-              {hasStm && (
-                <div className="bg-white border border-amber-200 rounded-lg px-3 py-2 min-w-[160px]">
-                  <div className="text-[10px] text-amber-600 font-semibold uppercase">STM Allowance</div>
-                  <div className="text-sm font-bold text-stone-800 font-mono">RM {num(Number(salary.stm_allowance))}<span className="text-[10px] font-normal text-stone-400"> /month</span></div>
-                  <div className="text-[10px] text-stone-500">Annual: RM {num(Number(salary.stm_allowance) * 12)}</div>
-                </div>
-              )}
-              {hasExp && (
-                <div className="bg-white border border-amber-200 rounded-lg px-3 py-2 min-w-[160px]">
-                  <div className="text-[10px] text-amber-600 font-semibold uppercase">Experience Bonus</div>
-                  <div className="text-sm font-bold text-stone-800 font-mono">RM {num(Number(salary.experience_bonus))}<span className="text-[10px] font-normal text-stone-400"> /month</span></div>
-                  <div className="text-[10px] text-stone-500">Annual: RM {num(Number(salary.experience_bonus) * 12)}</div>
-                </div>
-              )}
-              {hasEpl && (
-                <div className="bg-white border border-red-200 rounded-lg px-3 py-2 min-w-[160px]">
-                  <div className="text-[10px] text-red-600 font-semibold uppercase">EPL Deduction</div>
-                  <div className="text-sm font-bold text-red-700 font-mono">RM {num(annualEpl)}<span className="text-[10px] font-normal text-stone-400"> annual</span></div>
-                  <div className="text-[10px] text-stone-500">Loan repayment installments</div>
-                </div>
-              )}
-              {/* Without this the panel could be opened by hasPtptn and then
-                  render nothing — a heading over an empty box. */}
-              {hasPtptn && (
-                <div className="bg-white border border-red-200 rounded-lg px-3 py-2 min-w-[160px]">
-                  <div className="text-[10px] text-red-600 font-semibold uppercase">PTPTN</div>
-                  <div className="text-sm font-bold text-red-700 font-mono">RM {num(annualPtptn)}<span className="text-[10px] font-normal text-stone-400"> annual</span></div>
-                  {/* Our record, never "balance". LCM is directed to deduct and
-                      remit; it is not the lender and cannot know the rest. */}
-                  <div className="text-[10px] text-stone-500">
-                    {ptptnClosing === null || ptptnClosing === undefined
-                      ? "No balance advised by PTPTN"
-                      : `Our record at year end: RM ${num(ptptnClosing)}`}
-                  </div>
-                </div>
-              )}
-              {specialCustom.map(col => {
-                const annual = customColTotal(col);
-                if (annual === 0) return null;
-                const isAllowance = col.type === "allowance";
-                return (
-                  <div key={col.label} className={`bg-white border rounded-lg px-3 py-2 min-w-[160px] ${isAllowance ? "border-green-200" : "border-red-200"}`}>
-                    <div className={`text-[10px] font-semibold uppercase ${isAllowance ? "text-green-600" : "text-red-600"}`}>{col.label} <span className="normal-case font-normal">({isAllowance ? "allowance" : "deduction"})</span></div>
-                    <div className={`text-sm font-bold font-mono ${isAllowance ? "text-green-700" : "text-red-700"}`}>{isAllowance ? "+" : "−"}RM {num(annual)}<span className="text-[10px] font-normal text-stone-400"> annual</span></div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Postings — where they have served, and for how long.
-            
-            On the statement because the appreciation for long service is
-            counted across the whole of somebody's time with LCM, and a
-            pastor moved three times is not three people with short careers.
-            The periods come from the People Directory; this only reads them.
-            
-            A posting with no dates is printed saying so. None of the
-            sixty-nine rows on record carries a start date yet — they were
-            entered as "where this person is", before there was anywhere to
-            put "since when" — and a cumulative figure that quietly skipped
-            them would look complete while being short by years. */}
-        {served.postings.length > 0 && (
-          <div className="ys-postings ys-keep mb-5">
-            <div className="text-[10px] font-black uppercase tracking-widest text-stone-400 mb-2">
-              Postings
-            </div>
-            <table className="w-full text-[12px] border-collapse">
-              <tbody>
-                {served.postings.map((sp, i) => (
-                  <tr key={i} className={i % 2 === 0 ? "bg-white" : "bg-stone-50"}>
-                    <td className="border border-stone-200 px-3 py-1.5 font-semibold text-stone-800 whitespace-nowrap">
-                      {sp.row.congregation || "—"}
-                      {sp.row.is_primary && served.postings.length > 1
-                        ? <span className="ml-1.5 text-[10px] font-normal text-stone-400">primary</span> : null}
-                    </td>
-                    <td className="border border-stone-200 px-3 py-1.5 text-stone-600 whitespace-nowrap">
-                      {sp.row.role || ""}
-                    </td>
-                    <td className={`border border-stone-200 px-3 py-1.5 whitespace-nowrap ${
-                      sp.months === null ? "italic text-amber-700" : "text-stone-600"}`}>
-                      {sp.period}
-                    </td>
-                    <td className="border border-stone-200 px-3 py-1.5 text-right text-stone-600 whitespace-nowrap">
-                      {sp.months === null ? "" : inYears(sp.months)}
-                    </td>
-                  </tr>
-                ))}
-                <tr className="bg-stone-50">
-                  <td colSpan={3} className="border border-stone-300 px-3 py-1.5 font-bold text-stone-800">
-                    Across the postings on record
-                  </td>
-                  <td className="border border-stone-300 px-3 py-1.5 text-right font-bold text-stone-800 whitespace-nowrap">
-                    {inYears(served.countedMonths)}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            {served.caveat && (
-              <div className="mt-1 text-[11px] italic text-amber-700">{served.caveat}</div>
-            )}
-          </div>
-        )}
-
-        {/* Yearly table */}
-        <div className="overflow-x-auto mb-5">
-          <table className="ys-months w-full text-[12px] border-collapse" style={{ minWidth: 900 }}>
-            <thead>
-              <tr className="bg-[#4a6da7] text-white">
-                <th rowSpan={2} className="border border-[#3d5c8f] px-2 py-1.5 text-left align-bottom">Month</th>
-                <th rowSpan={2} className="border border-[#3d5c8f] px-2 py-1.5 text-right align-bottom">Gross</th>
-                <th rowSpan={2} className="border border-[#3d5c8f] px-2 py-1.5 text-right align-bottom">PCB</th>
-                <th colSpan={2} className="border border-[#3d5c8f] px-2 py-1 text-center text-[11px] uppercase tracking-wider">EPF</th>
-                <th colSpan={3} className="border border-[#3d5c8f] px-2 py-1 text-center text-[11px] uppercase tracking-wider">SOCSO</th>
-                <th colSpan={2} className="border border-[#3d5c8f] px-2 py-1 text-center text-[11px] uppercase tracking-wider">EIS</th>
-                {hasEpl && <th rowSpan={2} className="border border-[#3d5c8f] px-2 py-1.5 text-right align-bottom bg-red-800">EPL</th>}
-                {hasPtptn && <th rowSpan={2} className="border border-[#3d5c8f] px-2 py-1.5 text-right align-bottom bg-red-800">PTPTN</th>}
-                {customCols.map(col => (
-                  <th key={col.label} rowSpan={2} className={`border border-[#3d5c8f] px-2 py-1.5 text-right align-bottom ${col.type === "allowance" ? "bg-green-800" : "bg-red-800"}`}>
-                    <div className="text-[10px] truncate max-w-[80px]">{col.label}</div>
-                    <div className="text-[8px] opacity-75">{col.type === "allowance" ? "+allow" : "−deduct"}</div>
-                  </th>
-                ))}
-                <th rowSpan={2} className="border border-[#3d5c8f] px-2 py-1.5 text-right font-bold align-bottom">Net</th>
-                <th rowSpan={2} className="border border-[#3d5c8f] px-2 py-1.5 text-right font-bold align-bottom">Total LCM</th>
-              </tr>
-              {/* The side of each scheme. SKBBK keeps its own column inside
-                  SOCSO: PERKESO itemises it separately on their own statement,
-                  so a sheet that merged it into SOCSO EE could not be lined up
-                  against theirs. */}
-              <tr className="bg-[#4a6da7] text-white">
-                <th className={statTh}>Employee</th>
-                <th className={statTh}>Employer</th>
-                <th className={statTh}>Employee</th>
-                <th className={`${statTh} bg-[#3d5c8f]`}>SKBBK</th>
-                <th className={statTh}>Employer</th>
-                <th className={statTh}>Employee</th>
-                <th className={statTh}>Employer</th>
-              </tr>
-            </thead>
-            <tbody>
-              {monthLines.map((l, i) => {
-                const monthNum = i + 1;
-                return (
-                  <tr key={i} className={i % 2 === 0 ? "bg-white" : "bg-stone-50"}>
-                    <td className="border border-stone-200 px-2 py-1 font-semibold text-stone-600">{MONTH_LABELS[i]}</td>
-                    <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(l.gross)}</td>
-                    <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(pcbArr[i] || 0)}</td>
-                    <td className={statTd}>{num(l.epf.ee)}</td>
-                    <td className={statTd}>{num(l.epf.er)}</td>
-                    <td className={statTd}>{num(l.socso.ee)}</td>
-                    <td className={statTd}>{num(l.skbbk)}</td>
-                    <td className={statTd}>{num(l.socso.er)}</td>
-                    <td className={statTd}>{num(l.eis.ee)}</td>
-                    <td className={statTd}>{num(l.eis.er)}</td>
-                    {hasEpl && <td className="border border-stone-200 px-2 py-1 text-right font-mono bg-red-50 text-red-700 font-semibold">{l.eplDeduction > 0 ? num(l.eplDeduction) : <span className="text-stone-200">—</span>}</td>}
-                    {hasPtptn && <td className="border border-stone-200 px-2 py-1 text-right font-mono bg-red-50 text-red-700 font-semibold">{l.ptptnDeduction > 0 ? num(l.ptptnDeduction) : <span className="text-stone-200">—</span>}</td>}
-                    {customCols.map(col => {
-                      const amt = customAmt(monthNum, col);
-                      return (
-                        <td key={col.label} className={`border border-stone-200 px-2 py-1 text-right font-mono ${col.type === "allowance" ? "bg-green-50" : "bg-red-50"}`}>
-                          {amt !== 0
-                            ? <span className={col.type === "allowance" ? "text-green-700 font-semibold" : "text-red-700 font-semibold"}>{col.type === "allowance" ? "+" : "−"}{num(amt)}</span>
-                            : <span className="text-stone-200">—</span>}
-                        </td>
-                      );
-                    })}
-                    <td className="border border-stone-200 px-2 py-1 text-right font-mono font-bold text-stone-900">{num(l.net)}</td>
-                    <td className="border border-stone-200 px-2 py-1 text-right font-mono font-semibold text-[#4a6da7]">{num(l.totalLcmPayment)}</td>
-                  </tr>
-                );
-              })}
-              {/* Sub-total */}
-              <tr className="bg-stone-100 font-semibold text-stone-700">
-                <td className="border border-stone-300 px-2 py-1">SUB-T (12)</td>
-                <td className="border border-stone-300 px-2 py-1 text-right font-mono">{num(monthLines.reduce((s, l) => s + l.gross, 0))}</td>
-                <td className="border border-stone-300 px-2 py-1 text-right font-mono">{num(monthLines.reduce((s, l) => s + l.pcb, 0))}</td>
-                <td className="border border-stone-300 px-2 py-1 text-right font-mono">{num(monthLines.reduce((s, l) => s + l.epf.ee, 0))}</td>
-                <td className="border border-stone-300 px-2 py-1 text-right font-mono">{num(monthLines.reduce((s, l) => s + l.epf.er, 0))}</td>
-                <td className="border border-stone-300 px-2 py-1 text-right font-mono">{num(monthLines.reduce((s, l) => s + l.socso.ee, 0))}</td>
-                <td className="border border-stone-300 px-2 py-1 text-right font-mono">{num(monthLines.reduce((s, l) => s + l.skbbk, 0))}</td>
-                <td className="border border-stone-300 px-2 py-1 text-right font-mono">{num(monthLines.reduce((s, l) => s + l.socso.er, 0))}</td>
-                <td className="border border-stone-300 px-2 py-1 text-right font-mono">{num(monthLines.reduce((s, l) => s + l.eis.ee, 0))}</td>
-                <td className="border border-stone-300 px-2 py-1 text-right font-mono">{num(monthLines.reduce((s, l) => s + l.eis.er, 0))}</td>
-                {hasEpl && <td className="border border-stone-300 px-2 py-1 text-right font-mono bg-red-50 text-red-700">{num(monthLines.reduce((s, l) => s + l.eplDeduction, 0))}</td>}
-                {hasPtptn && <td className="border border-stone-300 px-2 py-1 text-right font-mono bg-red-50 text-red-700">{num(monthLines.reduce((s, l) => s + l.ptptnDeduction, 0))}</td>}
-                {customCols.map(col => {
-                  const t = customColSubTotal(col);
-                  return <td key={col.label} className={`border border-stone-300 px-2 py-1 text-right font-mono ${col.type === "allowance" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>{t !== 0 ? (col.type === "allowance" ? "+" : "−") + num(t) : "—"}</td>;
-                })}
-                <td className="border border-stone-300 px-2 py-1 text-right font-mono">{num(monthLines.reduce((s, l) => s + l.net, 0))}</td>
-                <td className="border border-stone-300 px-2 py-1 text-right font-mono text-[#4a6da7]">{num(monthLines.reduce((s, l) => s + l.totalLcmPayment, 0))}</td>
-              </tr>
-              {/* 13th month */}
-              {thirteenth ? (
-                <tr className={monthLines.length % 2 === 0 ? "bg-white" : "bg-stone-50"}>
-                  <td className="border border-stone-200 px-2 py-1 font-semibold text-stone-600">13th MTH</td>
-                  <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(thirteenth.gross)}</td>
-                  <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(pcbArr[12] || 0)}</td>
-                  <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(thirteenth.epf.ee)}</td>
-                  <td className="border border-stone-200 px-2 py-1 text-right font-mono">{num(thirteenth.epf.er)}</td>
-                  <td className="border border-stone-200 px-2 py-1 text-right font-mono text-stone-400">{num(thirteenth.socso.ee)}</td>
-                  <td className="border border-stone-200 px-2 py-1 text-right font-mono text-stone-400">{num(thirteenth.skbbk)}</td>
-                  <td className="border border-stone-200 px-2 py-1 text-right font-mono text-stone-400">{num(thirteenth.socso.er)}</td>
-                  <td className="border border-stone-200 px-2 py-1 text-right font-mono text-stone-400">{num(thirteenth.eis.ee)}</td>
-                  <td className="border border-stone-200 px-2 py-1 text-right font-mono text-stone-400">{num(thirteenth.eis.er)}</td>
-                  {hasEpl && <td className="border border-stone-200 px-2 py-1 text-right font-mono bg-red-50 text-red-700 font-semibold">{thirteenth.eplDeduction > 0 ? num(thirteenth.eplDeduction) : <span className="text-stone-200">—</span>}</td>}
-                  {hasPtptn && <td className="border border-stone-200 px-2 py-1 text-right font-mono bg-red-50 text-red-700 font-semibold">{thirteenth.ptptnDeduction > 0 ? num(thirteenth.ptptnDeduction) : <span className="text-stone-200">—</span>}</td>}
-                  {customCols.map(col => {
-                    const amt = customAmt(13, col);
-                    return (
-                      <td key={col.label} className={`border border-stone-200 px-2 py-1 text-right font-mono ${col.type === "allowance" ? "bg-green-50" : "bg-red-50"}`}>
-                        {amt !== 0
-                          ? <span className={col.type === "allowance" ? "text-green-700 font-semibold" : "text-red-700 font-semibold"}>{col.type === "allowance" ? "+" : "−"}{num(amt)}</span>
-                          : <span className="text-stone-200">—</span>}
-                      </td>
-                    );
-                  })}
-                  <td className="border border-stone-200 px-2 py-1 text-right font-mono font-semibold">{num(thirteenth.net)}</td>
-                  <td className="border border-stone-200 px-2 py-1 text-right font-mono font-semibold text-[#4a6da7]">{num(thirteenth.totalLcmPayment)}</td>
-                </tr>
-              ) : (
-                <tr><td colSpan={10 + (hasEpl ? 1 : 0) + (hasPtptn ? 1 : 0) + customCols.length} className="border border-stone-200 px-2 py-1 text-stone-400 italic text-center">13th month — excluded (Orang Asli)</td></tr>
-              )}
-              {/* Annual total */}
-              <tr className="ys-annual ys-keep bg-[#4a6da7] text-white font-bold">
-                <td className="border border-[#3d5c8f] px-2 py-1.5">ANNUAL</td>
-                <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono">{num(sum(l => l.gross))}</td>
-                <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono">{num(sum(l => l.pcb))}</td>
-                <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono">{num(sum(l => l.epf.ee))}</td>
-                <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono">{num(sum(l => l.epf.er))}</td>
-                <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono">{num(sum(l => l.socso.ee))}</td>
-                <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono">{num(sum(l => l.skbbk))}</td>
-                <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono">{num(sum(l => l.socso.er))}</td>
-                <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono">{num(sum(l => l.eis.ee))}</td>
-                <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono">{num(sum(l => l.eis.er))}</td>
-                {hasEpl && <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono bg-red-700">{num(sum(l => l.eplDeduction))}</td>}
-                {hasPtptn && <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono bg-red-700">{num(annualPtptn)}</td>}
-                {customCols.map(col => {
-                  const t = customColTotal(col);
-                  return <td key={col.label} className={`border border-[#3d5c8f] px-2 py-1.5 text-right font-mono ${col.type === "allowance" ? "bg-green-700" : "bg-red-700"}`}>{t !== 0 ? (col.type === "allowance" ? "+" : "−") + num(t) : "—"}</td>;
-                })}
-                <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono">{num(sum(l => l.net))}</td>
-                <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono">{num(sum(l => l.totalLcmPayment))}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        {/* Notes */}
-        <div className="ys-notes text-[10px] text-stone-400 mb-6 space-y-0.5">
-          <p>EPF / SOCSO / EIS auto-calculated. PCB values as entered. Current-year increment effective from {["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"][effMonth - 1]}.</p>
-          {hasEpl && <p className="text-red-500">EPL column (highlighted red): loan repayment deductions included in monthly net.</p>}
-          {hasPtptn && <p className="text-red-500">PTPTN column (highlighted red): withheld from pay and remitted to PTPTN. LCM is not the lender.</p>}
-          {customCols.filter(c => c.type === "allowance").length > 0 && <p className="text-green-600">Green columns: special allowances included in gross/net calculation.</p>}
-          {customCols.filter(c => c.type === "deduction").length > 0 && <p className="text-red-500">Red columns: additional deductions subtracted from net.</p>}
-        </div>
-
-        {/* Revisions — what was changed on this year. See the note where they
-            are worked out for why the paper gets the short form. */}
-        {hasRevisions && (
-          <div className="ys-revisions ys-keep mb-5 rounded border border-stone-300 px-3 py-2">
-            <div className="ys-rev-head text-[9.5px] font-bold uppercase tracking-wider text-stone-500 mb-1.5">
-              Revisions this year
-            </div>
-            <div className="space-y-1">
-              {/* Every statutory correction on one line: a box per scheme, the
-                  months beside it. The figures themselves are in the table, in
-                  the cells the correction moved. */}
-              {statRevisions.length > 0 && (
-                <div className="flex items-baseline gap-2">
-                  <div className={revLabel}>Statutory</div>
-                  <div className="flex flex-wrap gap-1">
-                    {statRevisions.map(r => (
-                      <span key={r.bucket}
-                        className="inline-flex items-baseline gap-1 rounded border border-stone-300 px-1.5 py-[1px]">
-                        <span className="text-[10px] font-bold text-stone-700">{r.bucket}</span>
-                        <span className="text-[10px] font-mono text-stone-500">{monthsLabel(r.months)}</span>
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {loanRevisions.map(({ id, rev }) => (
-                <div key={id} className="flex items-baseline gap-2">
-                  <div className={revLabel}>Loan</div>
-                  <div className="text-[10px] text-stone-600">
-                    RM {num(rev.principal)} from <span className="font-semibold">{ym(rev.start)}</span>
-                    {" · "}RM {num(rev.monthly)}/month
-                    {" · "}final RM {num(rev.final.amount)} in <span className="font-semibold">{ym(rev.final)}</span>
-                    {/* Only worth saying where it is not simply the principal
-                        back again, which is what an interest-free loan comes to. */}
-                    {rev.total !== rev.principal && <>{" · "}RM {num(rev.total)} repayable</>}
-                  </div>
-                </div>
-              ))}
-              {otherRevisions.map(r => (
-                <div key={`${r.kind}-${r.label}`} className="flex items-baseline gap-2">
-                  <div className={revLabel}>
-                    {r.kind === "allowance" ? "Allowance" : r.kind === "deduction" ? "Deduction" : "Pay"}
-                  </div>
-                  <div className="text-[10px] text-stone-600">
-                    <span className="font-semibold">{r.label}</span>
-                    {" · "}
-                    {r.amount === null
-                      ? "varies by month"
-                      : `RM ${num(r.amount)}${r.months.length > 1 ? " each" : ""}`}
-                    {" · "}{monthsLabel(r.months)}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* How the gross is made up.
-            
-            The same block, from the same figures, as the @react-pdf statement
-            — because this is the one most people actually produce. "Print /
-            Save PDF" prints THIS markup; the React-PDF document is what Share
-            sends.
-            
-            One figure per part, as it stands at the end of the year, with the
-            month in brackets where a revision or a new contract moved it. It
-            used to print a row per span of months, which said the same five
-            things over and over; the full month-by-month history is the table
-            above, which is where it belongs. */}
-        {partsAsAt.length > 0 && (
-          <div className="ys-makeup ys-keep mt-5 border-t border-stone-200 pt-3">
-            <div className="ys-mk-head text-[10px] font-black uppercase tracking-widest text-stone-400 mb-2">
-              How the gross is made up
-            </div>
-            {/* A table rather than three columns of divs, because that is what
-                it is: a label, a figure, and the month the figure moved. The
-                label column does not wrap — "Increment accumulated (since
-                2023)" broke over three lines and the block read as a list of
-                fragments rather than a sum. */}
-            <table className="ys-mk-table border-collapse text-[12px]">
-              <tbody>
-                {partsAsAt.map(p => (
-                  <tr key={p.key}>
-                    <td className="ys-mk-what border border-stone-200 px-3 py-1 text-stone-600 whitespace-nowrap">
-                      {makeUpLabel(p.key)}
-                    </td>
-                    <td className="ys-mk-sum border border-stone-200 px-3 py-1 text-right font-semibold text-stone-800 tabular-nums">
-                      {num(p.value)}
-                    </td>
-                    {/* The month a revision or a new contract took effect. Only
-                        where it moved: a date against a figure that has been the
-                        same all year is a revision nobody made. */}
-                    <td className="ys-mk-when border border-stone-200 px-3 py-1 text-[11px] italic text-stone-400 whitespace-nowrap">
-                      {p.changedIn ? `${MONTH_LABELS[p.changedIn - 1]} ${year}` : ""}
-                    </td>
-                  </tr>
-                ))}
-                <tr className="bg-stone-50">
-                  <td className="ys-mk-what border border-stone-300 px-3 py-1 font-bold text-stone-800 whitespace-nowrap">Gross</td>
-                  <td className="ys-mk-sum border border-stone-300 px-3 py-1 text-right font-bold text-[#2f5b9c] tabular-nums">
-                    {num(makeUpTotal)}
-                  </td>
-                  <td className="border border-stone-300 px-3 py-1" />
-                </tr>
-                {/* The scale point the basic is set against — not a part of the
-                    sum, which is why it sits under the total. LCM sets base
-                    salary by the qualification held, so this is the line that
-                    says where the figure above came from. */}
-                <tr>
-                  <td className="ys-mk-what border border-stone-200 px-3 py-1 text-stone-600 whitespace-nowrap">
-                    Qualification{qualificationLabel ? ` — ${qualificationLabel}` : ""}
-                  </td>
-                  <td className="ys-mk-sum border border-stone-200 px-3 py-1 text-right font-semibold text-stone-800 tabular-nums">
-                    {qualificationAmount !== null ? num(qualificationAmount) : ""}
-                  </td>
-                  <td className="ys-mk-when border border-stone-200 px-3 py-1 text-[11px] italic text-stone-400 whitespace-nowrap">
-                    {qualificationAmount === null ? "not recorded" : `as at ${year}`}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* Signature section */}
-        {/* Whose statement this is, and who drew it up — in that order.
-            
-            Nobody acknowledges a statement of their own pay, so the
-            employee's name is no longer a line to sign over and no longer
-            carries a date to fill in. It identifies the sheet when a stack
-            of them is being flipped through on paper, which is why it is set
-            large and sits where the thumb is. The signature that remains is
-            the one somebody actually signs. */}
-        <div className="ys-signatures ys-keep grid grid-cols-2 gap-8 mt-8 print:mt-12 items-end">
-          <div>
-            <div className="ys-sig-name text-[15px] font-bold text-stone-800">{emp.full_name}</div>
-            <div className="text-[11px] text-stone-500 mt-0.5">
-              {emp.emp_no || "\u2014"}{emp.designation ? ` · ${emp.designation}` : ""} · Year {year}
-            </div>
-          </div>
-          <div>
-            <div className="ys-sig-line h-12 border-b border-stone-400 mb-1.5"></div>
-            <div className="text-[13px] text-stone-600">Prepared by / Finance Executive</div>
-            <div className="text-[12px] text-stone-400 mt-0.5">Date: {producedStamp}</div>
-          </div>
-        </div>
-          </div>
+              : { maxWidth: 1400, margin: "0 auto" }} />
         </div>
       </div>
     </div>

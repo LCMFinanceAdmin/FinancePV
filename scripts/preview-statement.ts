@@ -25,8 +25,9 @@
 // checkable without looking at pixels.
 
 import { createElement } from "react";
-import { renderToFile } from "@react-pdf/renderer";
+import { renderOnOnePage } from "@/lib/payroll/pdf-scale";
 import { mkdirSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { YearlySheetPDF } from "@/components/payroll/yearly-sheet-pdf";
@@ -76,15 +77,17 @@ const salaryFor = (month: number): PayrollSalary =>
   // date against every line of the block underneath the table.
   many ? ({ ...confirmed, base_salary: 2800 + month * 25 } as unknown as PayrollSalary)
        : (month < 6 ? onProbation : confirmed);
-/** The row the sheet header quotes — the one in force at the end of the year. */
-const salary = confirmed;
-
 const customItemsByMonth: Record<number, PayrollEmployeeCustomItem[]> = {};
 if (!plain) {
   for (let m = 3; m <= 12; m++) {
     customItemsByMonth[m] = [{
       id: `c${m}`, employee_id: "preview", year: YEAR, month: m,
       label: "COLA", type: "allowance", amount: 250,
+      // Inside the gross, which is the awkward half of the awkward case: an
+      // item in the Gross column that the salary record knows nothing about.
+      // The make-up block has to find it there or stop adding up — see
+      // "Other income" in lib/payroll/gross-make-up.
+      in_gross: true, in_thirteenth: false,
       is_recurring: true, recur_until_year: null, recur_until_month: null,
       created_by: null, created_at: "",
     }];
@@ -140,16 +143,56 @@ const grossParts = Array.from({ length: 12 }, (_, i) => {
   );
 });
 
-await renderToFile(
+/**
+ * The service record and the year's corrections.
+ *
+ * Four postings, one of them with no start date on record -- which is how
+ * sixty-nine of the rows in production were entered -- plus a statutory
+ * correction, a pay revision and a loan. Between them they exercise every
+ * block that was missing from this document while the sheet Finance prints
+ * carried it, and they are what makes the fit below worth measuring: an
+ * employee with a long career and a corrected year is the one whose
+ * statement runs onto a second page if anything is going to.
+ */
+const postings = plain ? [] : [
+  { congregation: "Bangsar Lutheran Church", role: "Pastor", start_date: "2019-03-01", end_date: null, is_primary: true },
+  { congregation: "Petaling Jaya Lutheran Church", role: "Assistant Pastor", start_date: "2015-01-15", end_date: "2019-02-28", is_primary: false },
+  { congregation: "Klang Lutheran Church", role: "Vicar", start_date: "2012-06-01", end_date: "2014-12-31", is_primary: false },
+  { congregation: "Seremban Lutheran Church", role: null, start_date: null, end_date: null, is_primary: false },
+];
+const sheetAdjustments = plain ? [] : [
+  { id: "a1", year: YEAR, month: 3, category: "EPF_EE", amount: 12, reason: "PERKESO reconciliation" },
+  { id: "a2", year: YEAR, month: 4, category: "EPF_EE", amount: 12, reason: "PERKESO reconciliation" },
+  { id: "a3", year: YEAR, month: 7, category: "GROSS", amount: 150, reason: "Back pay" },
+];
+const sheetLoans = plain ? [] : [
+  {
+    id: "l1", employee_id: "e1", principal: 6000, monthly_installment: 500,
+    term_months: 12, final_installment: 500, start_month: `${YEAR}-02-01`,
+    status: "ACTIVE", purpose: "Motorcycle",
+  },
+];
+
+/**
+ * Drawn at the largest scale that comes to one page.
+ *
+ * The same thing the printed sheet does in the browser, reached the other way
+ * round: draw it, count the pages, draw it smaller. The scale is reported
+ * below so that a statement which has quietly started needing one is visible
+ * here rather than in somebody's WhatsApp.
+ */
+const fitted = await renderOnOnePage(scale =>
   createElement(YearlySheetPDF, {
-    emp, year: YEAR, salary, monthLines, thirteenth: null,
+    emp, year: YEAR, monthLines, thirteenth: null,
     pcbArr: monthLines.map(l => l.pcb), customItemsByMonth, effMonth: 1, grossParts,
-    // So the PTPTN tile's closing line is exercised rather than taken on
+    // So the PTPTN note's closing line is exercised rather than taken on
     // trust. 120 a month from March is 1,200 off a record of 9,400.
     ptptnClosing: plain ? null : 8200,
-  }),
-  out,
-);
+    dateJoined: plain ? null : "2012-06-01", postings,
+    adjustments: sheetAdjustments as never, loans: sheetLoans as never,
+    scale,
+  }));
+await writeFile(out, Buffer.from(await fitted.blob.arrayBuffer()));
 
 // ── What the page actually measures ──────────────────────────────────────
 //
@@ -161,6 +204,10 @@ const doc = await getDocument({ url: pathToFileURL(out).href, useSystemFonts: tr
 const page = await doc.getPage(1);
 const { items } = await page.getTextContent();
 type Item = { str: string; transform: number[]; width: number };
+process.stdout.write(fitted.scale === 1
+  ? "Drawn at full size.\n"
+  : `Shrunk to ${Math.round(fitted.scale * 100)}% to land on one page.\n`);
+
 const text = (items as Item[]).filter(i => i.str.trim());
 const sizeOf = (i: Item) => Math.round(Math.hypot(i.transform[1], i.transform[3]) * 10) / 10;
 const [, , pageW] = page.view as number[];

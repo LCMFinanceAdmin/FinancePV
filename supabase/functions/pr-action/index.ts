@@ -1,4 +1,5 @@
 import { corsHeaders } from "../_shared/cors.ts";
+import { claimFromRequest } from "../_shared/claims.ts";
 import { getServiceClient, getUserClient, getProfileByEmail } from "../_shared/supabase.ts";
 import { sendPushToRoles, sendPushToEmails } from "../_shared/push.ts";
 import { mayVerifyFor } from "../_shared/verifiers.ts";
@@ -414,63 +415,6 @@ Deno.serve(async (req) => {
 // time the claim is written before the request row is updated, so those values
 // aren't on `pr` yet.
 /** The payment_requests columns this mapping reads. */
-interface RequestRow {
-  id: string;
-  submitted_by_name: string | null;
-  submitted_by_email: string;
-  ministry: string | null;
-  project: string | null;
-  title: string | null;
-  purpose: string | null;
-  estimated_amount: number | null;
-  line_items: unknown[] | null;
-  attachments: unknown[] | null;
-  payee_bank_name: string | null;
-  payee_bank_acct: string | null;
-  vendor_name: string | null;
-  is_fixed_asset: boolean | null;
-  asset_description: string | null;
-  exco_signature: string | null;
-  exco_verified_by: string | null;
-  exco_verified_at: string | null;
-}
-
-function claimFromRequest(
-  pr: RequestRow, createdByEmail: string, claimNo: string,
-  excoName: string, now: string, excoSignature: string | null = null,
-) {
-  return {
-    claim_no: claimNo,
-    claimant_name: pr.submitted_by_name || pr.submitted_by_email,
-    claimant_email: pr.submitted_by_email,
-    ministry: pr.ministry,
-    project: pr.project,
-    amount: pr.estimated_amount || 0,
-    purpose: pr.title,
-    description: pr.purpose || "",
-    line_items: pr.line_items || [],
-    attachments: pr.attachments || [],
-    payee_bank: pr.payee_bank_name || null,
-    payee_bank_acct: pr.payee_bank_acct || null,
-    supplier_name: pr.vendor_name || null,
-    is_fixed_asset: !!pr.is_fixed_asset,
-    asset_description: pr.asset_description || null,
-    request_id: pr.id,
-    exco_signature: pr.exco_signature || excoSignature || null,
-    exco_verified_by: pr.exco_verified_by || excoName || null,
-    // Only when somebody actually verified. This used to fall back to `now`,
-    // which was harmless while the only route here was EXCO verification —
-    // there was always a verifier. Now that the General Manager can approve a
-    // vacant ministry's request, the fallback would stamp a verification date
-    // against a blank verifier, and a date in that column is exactly what a
-    // reader takes as proof the committee signed.
-    exco_verified_at: (pr.exco_verified_by || excoName)
-      ? (pr.exco_verified_at || now)
-      : null,
-    created_by_email: createdByEmail,
-    received_at: now,
-  };
-}
 
 async function notify(
   db: ReturnType<typeof getServiceClient>,

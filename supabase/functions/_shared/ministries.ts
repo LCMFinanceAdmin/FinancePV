@@ -59,9 +59,12 @@ export function coveringMinistries(ministry: string): string[] {
  * through one only added a signature nobody was placed to give. Straight to
  * Finance, then the GM, then the signatories.
  *
- * Three spellings because three exist in the data. "HQ" is the name in the
- * ministries table and the only one a new voucher can be booked to; the others
- * are on vouchers raised in August, before the list settled.
+ * Three spellings because three exist in the data. "Head Quarters (HQ)" is the
+ * one the frontend offers and the one the ministries register now holds --
+ * migration 312 renamed it from the bare "HQ" it had been, which matched no
+ * record ever booked to HQ and so could never be reached from one. The others
+ * are on vouchers raised in August, before the list settled. Keep all three:
+ * the old rows still say what they said.
  */
 const HQ_OFFICE_MINISTRIES = [
   "hq",

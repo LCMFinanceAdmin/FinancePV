@@ -13,6 +13,7 @@ import { calcLine, ageAt, grossForMonth, monthDays, owedForRunMonth, thirteenthM
 import { itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
 import { thirteenthMonthFor, type ThirteenthEntitlement } from "@/lib/payroll/thirteenth-month";
 import { bonusPcbForYear } from "@/lib/payroll/bonus-tax";
+import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
 import type { PcbBand, PcbReliefs } from "@/lib/payroll/pcb-suggest";
 import { logPayrollAudit } from "@/lib/payroll/audit";
 import { dueFromBalance } from "@/lib/payroll/loan";
@@ -144,10 +145,10 @@ export default function PayrollRunDetailPage() {
     const [{ data: rateRow }, { data: bandRows }, { data: emps }, { data: sals }, { data: lns }, { data: reps },
            { data: ptptnRows }, { data: ptptnDeds }, { data: persons },
            { data: pcbBandRows }, { data: pcbReliefRow }] = await Promise.all([
-      supabase.from("payroll_statutory_rates").select("*").eq("year", runRow.year).maybeSingle(),
+      supabase.from("payroll_statutory_rates").select("*"),
       // PERKESO's schedule for the year. calcLine uses it where it covers the
       // wage and falls back to the percentage where it does not.
-      supabase.from("payroll_contribution_bands").select("*").eq("year", runRow.year).order("wage_from"),
+      supabase.from("payroll_contribution_bands").select("*").order("wage_from"),
       // This employer's people only. The table holds more than one employer's
       // staff since 194, and an unfiltered read would put all 81 LCM employees
       // into a Trustees run — a payroll paying the wrong body's staff, which
@@ -170,8 +171,11 @@ export default function PayrollRunDetailPage() {
       supabase.from("payroll_pcb_bands").select("*").eq("year", runRow.year).order("from_amount"),
       supabase.from("payroll_pcb_reliefs").select("*").eq("year", runRow.year).maybeSingle(),
     ]);
-    setRates((rateRow as RateConfig) ?? undefined);
-    setBands((bandRows as ContributionBand[]) ?? []);
+    // A run in a year nobody has keyed computes on the last keyed schedule,
+    // never on flat percentages — this is the path that actually pays.
+    const schedule = scheduleFor((rateRow as RateRow[]) ?? [], (bandRows as (ContributionBand & { year: number })[]) ?? [], runRow.year);
+    setRates(schedule.rates);
+    setBands(schedule.bands);
     setPcbBands(((pcbBandRows ?? []) as Record<string, unknown>[]).map(b => ({
       from: Number(b.from_amount), to: b.to_amount === null ? null : Number(b.to_amount),
       m: Number(b.m), ratePct: Number(b.rate_pct),

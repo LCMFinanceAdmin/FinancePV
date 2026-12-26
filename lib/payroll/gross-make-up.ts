@@ -1,0 +1,171 @@
+// "How the gross is made up" — the rows, in the order they are read.
+//
+// The block answers one question: where does this figure come from. It used
+// to be a flat list of the five parts and a total, which answered it, but not
+// in the order anybody asks it in. Somebody looking at a statement works
+// forwards from what they were on to what they are on now:
+//
+//     Starting base salary
+//   + Increment accumulated (since they commenced)
+//   + Experience
+//   + Allowances
+//   + Other income
+//   ------------------------------------------------
+//   = the gross before this year's increment
+//   + Increment <this year>
+//   ------------------------------------------------
+//   = Gross <this year>
+//
+// So this year's increment moves to the end, where it is the step between two
+// figures rather than one line among five, and the figure it steps from is
+// named instead of being left for the reader to add up.
+//
+// Built here rather than in either renderer because there are two of them —
+// the markup the browser prints and the @react-pdf document Share attaches —
+// and a statement that said one thing on paper and another by WhatsApp would
+// be worse than either.
+
+import { grossPartsAsAt, type GrossBreakdown, type GrossPartAsAt, type GrossPartKey } from "@/lib/payroll/calc";
+
+/** The parts, plus the one that is not part of the salary record. */
+export type MakeUpKey = GrossPartKey | "other";
+
+export type MakeUpRow =
+  /** One of the figures the gross is built from. */
+  | { kind: "part"; key: MakeUpKey; label: string; value: number; changedIn: number | null }
+  /** The gross before this year's increment. */
+  | { kind: "subtotal"; key: null; label: string; value: number; changedIn: null }
+  /** The gross as it stands. */
+  | { kind: "total"; key: null; label: string; value: number; changedIn: null };
+
+export interface MakeUpArgs {
+  /** What each month's gross was made of, January first. */
+  parts: (GrossBreakdown | null | undefined)[];
+  /**
+   * In-gross custom items, month by month, January first.
+   *
+   * These are in the Gross column — see `in_gross` on the item, and migration
+   * 280 — but they are not in the salary record, so `grossBreakdownForMonth`
+   * never sees them. Left out, the make-up block quietly stopped adding up to
+   * the figure above it for anybody who had one. Optional: most people have
+   * none, and an absent array is the same as a column of zeroes.
+   */
+  other?: number[];
+  /** The year the sheet is for. */
+  year: number;
+  /** The year the engagement being paid commenced, or null where unrecorded. */
+  startedIn: number | null;
+}
+
+const BEFORE_INCREMENT: readonly GrossPartKey[] = ["basic", "carried", "experience", "allowances"];
+
+function round2(n: number): number {
+  return Math.round((n + Number.EPSILON) * 100) / 100;
+}
+
+/** What each part is called on the sheet. */
+export function makeUpLabel(key: MakeUpKey, year: number, startedIn: number | null): string {
+  switch (key) {
+    case "basic": return "Starting Base Salary";
+    case "carried": return startedIn ? `Increment accumulated (since ${startedIn})` : "Increment accumulated";
+    case "current": return `Increment ${year}`;
+    case "experience": return "Experience";
+    case "allowances": return "Allowances";
+    case "other": return "Other income";
+  }
+}
+
+/**
+ * The in-gross custom items as one figure a month, from the expanded map the
+ * sheet already holds. Thirteenth-month items (month 13) are not part of a
+ * monthly gross and are left out.
+ */
+export function otherInGrossByMonth(
+  byMonth: Record<number, Array<{ type: "allowance" | "deduction"; amount: number | string; in_gross?: boolean }>>,
+): number[] {
+  return Array.from({ length: 12 }, (_, i) =>
+    round2((byMonth[i + 1] ?? [])
+      .filter(ci => ci.in_gross)
+      .reduce((t, ci) => t + (ci.type === "allowance" ? 1 : -1) * Number(ci.amount || 0), 0)));
+}
+
+/**
+ * The same walk `grossPartsAsAt` does, for a figure that is not one of its
+ * five: take it as it stands in the last month worked, then back through the
+ * year while it is unchanged. Reaching the first month worked means it never
+ * moved, which is reported as no date rather than as a revision in January.
+ */
+function otherAsAt(parts: (GrossBreakdown | null | undefined)[], other: number[]): GrossPartAsAt | null {
+  const live = parts
+    .map((g, i) => ({ month: i + 1, g, v: round2(other[i] ?? 0) }))
+    .filter((x): x is { month: number; g: GrossBreakdown; v: number } => !!x.g && x.g.gross > 0);
+  if (live.length === 0) return null;
+  const value = live[live.length - 1].v;
+  let i = live.length - 1;
+  while (i > 0 && live[i - 1].v === value) i--;
+  // Typed against the five for the renderers' sake; the key is widened by
+  // MakeUpRow, which is the only place it is read.
+  return { key: "other" as GrossPartKey, value, changedIn: i === 0 ? null : live[i].month };
+}
+
+/**
+ * The rows, in the order they are shown. Empty where nobody was paid in the
+ * year, which is what the renderers test to decide whether to draw the block
+ * at all.
+ */
+export function makeUpRows({ parts, other, year, startedIn }: MakeUpArgs): MakeUpRow[] {
+  const asAt = grossPartsAsAt(parts);
+  if (asAt.length === 0) return [];
+
+  const part = (key: GrossPartKey) => asAt.find(p => p.key === key) ?? null;
+  const label = (key: MakeUpKey) => makeUpLabel(key, year, startedIn);
+  const rows: MakeUpRow[] = [];
+
+  for (const key of BEFORE_INCREMENT) {
+    const p = part(key);
+    if (p) rows.push({ kind: "part", key, label: label(key), value: p.value, changedIn: p.changedIn });
+  }
+
+  // Only where there is any. A row of zeroes on everybody's statement to
+  // serve the one person who has an item would be a column of noise.
+  const extra = other && other.some(v => Number(v) !== 0) ? otherAsAt(parts, other) : null;
+  if (extra && extra.value !== 0) {
+    rows.push({ kind: "part", key: "other", label: label("other"), value: extra.value, changedIn: extra.changedIn });
+  }
+
+  const before = round2(rows.reduce((t, r) => t + r.value, 0));
+  const current = part("current");
+  const increment = current?.value ?? 0;
+
+  // The step is only worth naming where there was one. With no increment this
+  // year the two figures are the same, and printing the same number twice in
+  // bold reads as a mistake rather than as "nothing changed".
+  if (increment !== 0) {
+    rows.push({ kind: "subtotal", key: null, label: beforeLabel(asAt, year, startedIn), value: before, changedIn: null });
+  }
+  if (current) {
+    rows.push({ kind: "part", key: "current", label: label("current"), value: current.value, changedIn: current.changedIn });
+  }
+  rows.push({ kind: "total", key: null, label: `Gross ${year}`, value: round2(before + increment), changedIn: null });
+  return rows;
+}
+
+/**
+ * What to call the figure the increment is added to.
+ *
+ * Usually it is last year's gross, and saying so is the whole point: it is
+ * the figure the person recognises from their own last payslip.
+ *
+ * It is NOT last year's gross when something else moved during this year —
+ * a salary revision, a new allowance — because every part is shown as it
+ * stands at the end of the year, so the sum would be a figure that was never
+ * paid in the year it names. Nor when they commenced this year, where there
+ * is no last year to name. In both cases it is described by what it is
+ * instead, which is true in every case and merely less useful in the common
+ * one.
+ */
+function beforeLabel(asAt: GrossPartAsAt[], year: number, startedIn: number | null): string {
+  const moved = asAt.some(p => p.key !== "current" && p.changedIn !== null);
+  const startedThisYear = startedIn !== null && startedIn >= year;
+  return moved || startedThisYear ? `Gross before Increment ${year}` : `Gross ${year - 1}`;
+}

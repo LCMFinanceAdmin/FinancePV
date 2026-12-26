@@ -12,6 +12,7 @@ import { LoanAffordability } from "@/components/payroll/loan-affordability";
 import { affordabilityOf } from "@/lib/payroll/loan-affordability";
 import { inForceByPerson } from "@/lib/payroll/salary-in-force";
 import type { RateConfig, ContributionBand } from "@/lib/payroll/calc";
+import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
 import { formatCurrency } from "@/lib/utils";
 import { scheduleToSettlement, totalRepayable, outstandingAfter } from "@/lib/payroll/loan";
 import { logPayrollAudit } from "@/lib/payroll/audit";
@@ -361,15 +362,16 @@ export default function PayrollLoansPage() {
         // since — the two together are the outstanding balance.
         supabase.from("loan_repayments").select("*").order("year").order("month"),
         supabase.from("payroll_salary").select("*"),
-        supabase.from("payroll_statutory_rates").select("*").eq("year", year).maybeSingle(),
-        supabase.from("payroll_contribution_bands").select("*").eq("year", year).order("wage_from"),
+        supabase.from("payroll_statutory_rates").select("*"),
+        supabase.from("payroll_contribution_bands").select("*").order("wage_from"),
         // The directory category, which sets the EPF retirement age and so
         // what is left of a wage after the deductions this page weighs.
         supabase.from("people").select("id,category"),
       ]);
     setSalByEmp(inForceByPerson((sals as PayrollSalary[]) ?? [], r => r.employee_id, year, month));
-    setRates((rateRow as RateConfig) ?? undefined);
-    setBands((bandRows as ContributionBand[]) ?? []);
+    const schedule = scheduleFor((rateRow as RateRow[]) ?? [], (bandRows as (ContributionBand & { year: number })[]) ?? [], year);
+    setRates(schedule.rates);
+    setBands(schedule.bands);
     setLoans((ln as EmployeeLoan[]) ?? []);
     setRepayments((reps as LoanRepayment[]) ?? []);
     const list = (emps as PayrollEmployee[]) ?? [];

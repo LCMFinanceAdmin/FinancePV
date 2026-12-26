@@ -166,7 +166,7 @@ Deno.serve(async (req) => {
     // Placed here rather than further down so it covers the BAM branch too,
     // which returns before the ordinary path. Rejecting your own is left alone:
     // that is withdrawing, not approving.
-    if (action === "APPROVED" && isBeneficiary(user.email!, pv)) {
+    if (action === "APPROVED" && await isBeneficiary(db, user.email!, pv)) {
       return json({
         error: "This voucher pays you, so it needs the other officers' signatures rather than yours.",
       }, 403);

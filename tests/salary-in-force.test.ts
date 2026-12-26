@@ -143,3 +143,29 @@ test("no records at all is still nothing", () => {
 test("a later year still reads the latest, not the earliest", () => {
   assert.equal(inForceOrEarliest(IMPORTED, 2027, 6)?.base, 6670);
 });
+
+test("the stand-in row is the correction, not the row it replaced", () => {
+  // Both dated the same day, the second keyed in November to correct the
+  // first. Months before August have no row in force, so one of these stands
+  // in for them -- and it has to be the correction. Picking the superseded
+  // row read one salary two ways in the same year: 7,310 for January to July
+  // and 5,990 from August, off a record that says 5,990 all along.
+  //
+  // Which one it picked came down to the order the query returned them in,
+  // which nothing guarantees. It was found on a real 13th month that came to
+  // RM 6,771.67 where the record says RM 4,800.
+  const superseded = { effective_from: "2026-08-01", created_at: "2026-08-24T14:28:58", base: 7310 };
+  const correction = { effective_from: "2026-08-01", created_at: "2026-11-24T07:56:53", base: 5990 };
+  for (const rows of [[superseded, correction], [correction, superseded]])
+    for (const month of [1, 7, 8, 12])
+      assert.equal(inForceOrEarliest(rows, 2026, month)?.base, 5990,
+        `month ${month} takes the correction whatever order the rows arrive in`);
+});
+
+test("a genuinely earlier row still wins over a later-keyed one", () => {
+  // The tie-break is only for rows sharing a date. An earlier effective date
+  // is still earlier, however recently somebody keyed it.
+  const earlier = { effective_from: "2024-01-01", created_at: "2026-11-24T00:00:00", base: 1000 };
+  const later = { effective_from: "2026-08-01", created_at: "2026-08-24T00:00:00", base: 5990 };
+  assert.equal(inForceOrEarliest([later, earlier], 2023, 5)?.base, 1000);
+});

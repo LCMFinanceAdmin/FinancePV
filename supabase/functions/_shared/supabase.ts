@@ -178,30 +178,72 @@ export function isSignatoryApprovalFinal(
  * Finance on the Treasurer's behalf still pays the Treasurer, and it is the
  * payee whose signature would be self-approval.
  */
+// One person may sign in under more than one address: an office account and a
+// personal one. resolve_role_email() is the directory's answer to "whose
+// account is this address?", and for an address holding no account of its own
+// it answers by looking the person up in the directory. An address that IS an
+// account resolves to itself, so this is safe to call on anything.
+//
+// Both guards below compared raw strings, which held only while every officer
+// had exactly one address. A voucher raised under one of an officer's
+// addresses and signed under another matches neither guard: the signer does
+// not look like the payee, and the payee does not look like an officer. Below
+// the two-signature threshold those two guards are the whole control, so every
+// address is resolved to the account behind it before anything is compared.
+async function accountFor(
+  db: ReturnType<typeof getServiceClient>,
+  email?: string | null,
+): Promise<string> {
+  const raw = (email ?? "").trim().toLowerCase();
+  if (!raw) return "";
+  const { data } = await db.rpc("resolve_role_email", { p_login: raw });
+  // No answer means the directory does not know the address at all. The raw
+  // address is then all that is known of it, and is what was compared before.
+  return typeof data === "string" && data ? data.trim().toLowerCase() : raw;
+}
+
 export async function beneficiaryRole(
   db: ReturnType<typeof getServiceClient>,
   pv: { applicant_email?: string | null; submitted_by_email?: string | null },
 ): Promise<string | null> {
-  const emails = [pv.applicant_email, pv.submitted_by_email]
-    .map((e) => (e ?? "").trim().toLowerCase())
-    .filter(Boolean);
-  if (!emails.length) return null;
-  const { data } = await db.from("user_roles").select("email,role").in("email", emails);
-  for (const e of emails) {
-    const hit = (data ?? []).find((r: { email: string; role: string }) => r.email.toLowerCase() === e);
-    if (hit && OFFICER_ROLES.includes(hit.role)) return hit.role;
-  }
-  return null;
+  // The applicant is the record of who is paid; the submitter is only who
+  // keyed it in. Both were consulted here, which meant a Treasurer who raised
+  // a voucher for somebody else was read as its beneficiary and struck from
+  // its own signature plan -- a signature requirement quietly changing because
+  // of who did the typing.
+  //
+  // The submitter is still the answer when no applicant is recorded, which is
+  // what the older vouchers look like and is the conservative reading.
+  const paid = (await accountFor(db, pv.applicant_email))
+    || (await accountFor(db, pv.submitted_by_email));
+  if (!paid) return null;
+  // ilike, not in(): accountFor lowercases, user_roles.email does not have to.
+  const { data } = await db.from("user_roles").select("email,role").ilike("email", paid);
+  const hit = (data ?? [])[0] as { email: string; role: string } | undefined;
+  return hit && OFFICER_ROLES.includes(hit.role) ? hit.role : null;
 }
 
 /** Whether this caller is the person the voucher pays. */
-export function isBeneficiary(
+export async function isBeneficiary(
+  db: ReturnType<typeof getServiceClient>,
   email: string,
   pv: { applicant_email?: string | null; submitted_by_email?: string | null },
-): boolean {
-  const me = email.trim().toLowerCase();
-  return [pv.applicant_email, pv.submitted_by_email]
-    .some((e) => (e ?? "").trim().toLowerCase() === me);
+): Promise<boolean> {
+  const me = await accountFor(db, email);
+  if (!me) return false;
+  // Same rule as beneficiaryRole, and for the same reason. This used to be
+  // true if the caller matched EITHER the applicant or the submitter, which
+  // does not match what this function is called or what the dialog it drives
+  // says. Finance raises nearly every voucher from a claim, so on each of them
+  // it told the Finance Executive "This voucher pays you" about a payment to
+  // somebody else -- reported on LCM-2026-029, which pays Joel Liew.
+  //
+  // Whether keying a voucher should bar you from approving it is a real
+  // question, but it is segregation of duties and not self-payment, and it
+  // would want its own check and its own wording.
+  const paid = (await accountFor(db, pv.applicant_email))
+    || (await accountFor(db, pv.submitted_by_email));
+  return !!paid && paid === me;
 }
 
 

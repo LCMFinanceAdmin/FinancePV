@@ -217,7 +217,15 @@ Deno.serve(async (req) => {
         pv_type:               pvType,
         pv_label:              pvType,
         date:                  d.pvDate || null,
-        status:                "PENDING",
+        // Signing the Finance slot here IS the Finance review -- the entry
+        // below and finance_verified_by/at are written in this same insert.
+        // Left at PENDING the voucher claimed a review it had also recorded:
+        // the detail page infers its badge from the approval trail and offered
+        // the GM "Verify & Sign", while signatory-action guards on this column
+        // and refused with "Cannot act on PV with status PENDING". Only a
+        // Finance desk reaches this line -- the role check above admits no one
+        // else, the General Manager included.
+        status:                d.finance_signature_data ? "REVIEWED" : "PENDING",
         tracking_token:        trackingToken,
         applicant_name:        d.applicant_name || profile?.full_name || "",
         applicant_email:       applicantEmail,
@@ -401,7 +409,29 @@ Deno.serve(async (req) => {
       // And the same is true of the EXCO member's own claim.
       && !applicantIsOwnVerifier;
 
-    const initialStatus = needsCheck ? "PENDING_CHECK" : (goesToExco ? "PENDING_HEAD" : "PENDING");
+    // Signing the Finance slot IS the Finance review: the approval entry and
+    // finance_verified_by/at are written in the same insert as this status.
+    // Leaving it PENDING made the voucher contradict itself -- the detail page
+    // reads the approval trail, showed "Finance Reviewed" and offered the GM
+    // "Verify & Sign"; signatory-action reads this column and refused.
+    //
+    // The desk is checked, not just the signature. Unlike the LSC/HLE/LGB
+    // branch above, the guard on this one admits GENERAL_MANAGER alongside the
+    // three Finance desks. Keyed on the signature alone, a GM raising a
+    // voucher would stamp Finance's review himself and then be free to verify
+    // it as GM -- one person over the whole chain, which is the hole
+    // signatory-action was hardened to close. A GM-raised voucher therefore
+    // still lands on PENDING and waits for Finance, as it did before.
+    const financeDeskSigned = !!d.finance_signature_data
+      && ["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3"].includes(profile?.role ?? "");
+
+    // Only the PENDING case is upgraded. PENDING_CHECK and PENDING_HEAD are
+    // stages that come BEFORE Finance, and skipping them is not this change's
+    // business.
+    const initialStatus = needsCheck ? "PENDING_CHECK"
+                        : goesToExco ? "PENDING_HEAD"
+                        : financeDeskSigned ? "REVIEWED"
+                        : "PENDING";
     const amount = amountFrom(d);
     const loa = getLOATier(amount, d.payment_type);
 
