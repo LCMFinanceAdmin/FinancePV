@@ -4,6 +4,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { FavouritesBar } from "@/components/pv/favourites-bar";
+import { PayeeField } from "@/components/pv/payee-field";
+import { buildPayeeBook, type KnownPayee } from "@/lib/payee-book";
 import type { FavouriteForm } from "@/lib/favourites";
 import { bankOptionGroups } from "@/lib/banks";
 import { formatCurrency, getLOATier } from "@/lib/utils";
@@ -293,6 +295,14 @@ export default function SubmitPVPage() {
   const [userRole, setUserRole] = useState("");
   /** Whose favourites to show. The signed-in address, not the applicant. */
   const [signedInEmail, setSignedInEmail] = useState("");
+  /**
+   * Who has been paid before, built from the vouchers this person can see.
+   *
+   * Row-level security does the scoping: a member of staff is offered the
+   * payees on their own vouchers, Finance the lot. Nothing new is exposed by
+   * asking — these are rows they could already open.
+   */
+  const [payeeBook, setPayeeBook] = useState<KnownPayee[]>([]);
   const [userMinistries, setUserMinistries] = useState<string[]>([]);
   const [projects, setProjects] = useState<string[]>([]);
   const [earlierPvs, setEarlierPvs] = useState<EarlierPv[]>([]);
@@ -424,6 +434,13 @@ export default function SubmitPVPage() {
     supabase.auth.getUser().then(({ data: { user } }) => {
       if (!user) return;
       setSignedInEmail((user.email ?? "").toLowerCase());
+      // What row-level security lets this person see of who has been paid.
+      void supabase.from("pvs")
+        .select("payee_name,payee_bank_name,payee_bank_acct,biller_code,payment_method,submitted_at")
+        .not("payee_name", "is", null)
+        .order("submitted_at", { ascending: false })
+        .limit(500)
+        .then(({ data }) => setPayeeBook(buildPayeeBook(data ?? [])));
       Promise.all([
         supabase.from("user_roles").select("full_name,role,ministries").eq("email", user.email).single(),
         supabase.rpc("get_my_security_context").single(),
@@ -705,6 +722,24 @@ export default function SubmitPVPage() {
   // correcting or following one. Everybody else has a payment request and no PV
   // to relate it to.
   const canReferencePv = isFinanceAdmin;
+
+  /** Fill the payee block from a payee the vouchers already know. */
+  function applyPayee(fill: {
+    payee_name: string; payee_bank_name: string; payee_bank_acct: string;
+    biller_code: string; payment_method: string;
+  }) {
+    setForm(f => ({
+      ...f,
+      payee_name: fill.payee_name,
+      // Only what the record actually holds. A payee paid in cash last time
+      // has no account, and blanking a number somebody has already typed to
+      // say so would be the opposite of helpful.
+      payee_bank_name: fill.payee_bank_name || f.payee_bank_name,
+      payee_bank_acct: fill.payee_bank_acct || f.payee_bank_acct,
+      biller_code: fill.biller_code || f.biller_code,
+      payment_method: fill.payment_method || f.payment_method,
+    }));
+  }
 
   /**
    * The form reduced to what a favourite can carry.
@@ -1372,8 +1407,9 @@ export default function SubmitPVPage() {
       {favourites}
       <div>
         <label className={mLabel}>Payable To <span className="text-red-400">*</span></label>
-        <input className={mInput} value={form.payee_name}
-          onChange={e => setField("payee_name", e.target.value)} placeholder="Full name or company" />
+        <PayeeField className={mInput} value={form.payee_name} book={payeeBook}
+          placeholder="Full name or company"
+          onChange={v => setField("payee_name", v)} onPick={applyPayee} />
       </div>
       <div>
         <label className={mLabel}>Payment Method</label>
@@ -2092,8 +2128,9 @@ export default function SubmitPVPage() {
             <div className="pb-1"><div className="pl-1">{favourites}</div></div>
 
             <Row label="Payable to 付给" sublabel="Person or company to be paid">
-              <input className={uline} value={form.payee_name}
-                onChange={e => setField("payee_name", e.target.value)} placeholder="Full name / company name" required />
+              <PayeeField className={uline} value={form.payee_name} book={payeeBook}
+                placeholder="Full name / company name" required
+                onChange={v => setField("payee_name", v)} onPick={applyPayee} />
             </Row>
 
             <Row label="Payment Method 付款方式">
