@@ -16,8 +16,10 @@ import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { fieldClass, labelClass } from "@/lib/field-styles";
 import { Modal } from "@/components/ui/modal";
-import { Plus, Trash2, Users, CalendarClock, ListChecks } from "lucide-react";
+import { Plus, Trash2, Users, CalendarClock, ListChecks, Check } from "lucide-react";
 import { PersonPicker, PeoplePicker } from "@/components/ui/person-picker";
+import { TaskAttachments } from "@/components/dashboard/task-attachments";
+import { urgencyOf, dueWords, dueDateLabel, byUrgency, type Urgency } from "@/lib/tasks";
 
 interface Task {
   id: string;
@@ -32,14 +34,21 @@ interface Task {
 }
 interface Account { email: string; full_name: string | null }
 
-/** "Fri 22 Aug", or "Overdue — Fri 22 Aug" once the day has passed. */
-function dueLabel(due: string | null): { text: string; late: boolean } | null {
-  if (!due) return null;
-  const d = new Date(due + "T00:00:00");
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const text = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
-  return { text, late: d < today };
-}
+/**
+ * How a row looks at each stage of its deadline.
+ *
+ * The urgency itself is `lib/tasks.ts`, which the reminder will read too —
+ * a list that turns a task red while a reminder stays quiet about the same
+ * date is two opinions about one deadline.
+ */
+const TONE: Record<Urgency, { row: string; date: string }> = {
+  overdue: { row: "border-red-200 bg-red-50/60",    date: "font-semibold text-red-600" },
+  today:   { row: "border-amber-200 bg-amber-50/60", date: "font-semibold text-amber-700" },
+  soon:    { row: "border-stone-200 bg-white",       date: "font-medium text-amber-600" },
+  later:   { row: "border-stone-200 bg-white",       date: "text-stone-400" },
+  none:    { row: "border-stone-200 bg-white",       date: "text-stone-400" },
+  done:    { row: "border-stone-100 bg-stone-50",    date: "text-stone-300" },
+};
 
 export function TodoList({ userEmail }: { userEmail: string }) {
   const supabase = createClient();
@@ -49,6 +58,16 @@ export function TodoList({ userEmail }: { userEmail: string }) {
   const [showDone, setShowDone] = useState(false);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
+  /** How many files hang off each task, so the strip can say so unopened. */
+  const [fileCounts, setFileCounts] = useState<Record<string, number>>({});
+  /**
+   * The task being ticked, for the half-second it takes to fade.
+   *
+   * Ticking something off is the one moment of satisfaction a list like this
+   * has. The row dips and fades before it moves to the done pile, so the
+   * thing that just happened is visible rather than instantaneous.
+   */
+  const [justTicked, setJustTicked] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const [{ data: t, error }, { data: a }] = await Promise.all([
@@ -63,7 +82,30 @@ export function TodoList({ userEmail }: { userEmail: string }) {
     setLoading(false);
   }, [supabase]);
 
-  useEffect(() => { load(); }, [load]);
+  const loadCounts = useCallback(async () => {
+    const { data } = await supabase.from("task_attachments").select("task_id");
+    const counts: Record<string, number> = {};
+    for (const r of (data ?? []) as { task_id: string }[]) {
+      counts[r.task_id] = (counts[r.task_id] ?? 0) + 1;
+    }
+    setFileCounts(counts);
+  }, [supabase]);
+
+  useEffect(() => { load(); void loadCounts(); }, [load, loadCounts]);
+
+  /**
+   * Move a deadline, or take one off.
+   *
+   * In place on the row rather than behind an edit screen: extensions happen,
+   * and a date somebody cannot move is a date they work around by writing a
+   * second task saying "actually the 14th".
+   */
+  async function setDue(t: Task, due: string | null) {
+    setTasks(prev => prev.map(x => x.id === t.id ? { ...x, due_date: due } : x));
+    const { error } = await supabase.from("tasks")
+      .update({ due_date: due, updated_at: new Date().toISOString() }).eq("id", t.id);
+    if (error) { setErr(error.message); await load(); }
+  }
 
   const nameOf = useCallback((email?: string | null) => {
     if (!email) return "";
@@ -73,6 +115,10 @@ export function TodoList({ userEmail }: { userEmail: string }) {
 
   async function toggle(t: Task) {
     // Optimistic: a tick that waits for a round trip feels broken.
+    if (!t.done) {
+      setJustTicked(t.id);
+      setTimeout(() => setJustTicked(null), 400);
+    }
     setTasks(prev => prev.map(x => x.id === t.id ? { ...x, done: !x.done } : x));
     const { error } = await supabase.from("tasks").update({
       done: !t.done,
@@ -90,7 +136,10 @@ export function TodoList({ userEmail }: { userEmail: string }) {
     await load();
   }
 
-  const open = useMemo(() => tasks.filter(t => !t.done), [tasks]);
+  // Most pressing first. The database orders by due date; this orders by how
+  // close the deadline is, which puts a task overdue by a week above one due
+  // next month even though the dates sort the other way for the done.
+  const open = useMemo(() => tasks.filter(t => !t.done).sort(byUrgency()), [tasks]);
   const done = useMemo(() => tasks.filter(t => t.done), [tasks]);
   const shown = showDone ? [...open, ...done] : open;
 
@@ -127,15 +176,27 @@ export function TodoList({ userEmail }: { userEmail: string }) {
       ) : (
         <ul className="space-y-1.5">
           {shown.map(t => {
-            const due = dueLabel(t.due_date);
+            const urgency = urgencyOf(t);
+            const tone = TONE[urgency];
+            const words = dueWords(t);
             const mine = t.created_by.toLowerCase() === userEmail.toLowerCase();
             return (
               <li key={t.id}
-                className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 ${
-                  t.done ? "border-stone-100 bg-stone-50" : "border-stone-200 bg-white"}`}>
-                <input type="checkbox" checked={t.done} onChange={() => toggle(t)}
+                className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 transition-all duration-300 ${tone.row} ${
+                  justTicked === t.id ? "scale-[0.98] opacity-60" : "scale-100"}`}>
+                {/* A box that fills and ticks rather than a native checkbox.
+                    Ticking something off is the one moment of satisfaction a
+                    list like this has, and the browser default gives it away
+                    for nothing. */}
+                <button type="button" onClick={() => toggle(t)}
                   aria-label={`Mark “${t.description}” ${t.done ? "not done" : "done"}`}
-                  className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[#2f5b9c]" />
+                  className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded border-[1.5px] transition-all duration-200 ${
+                    t.done
+                      ? "border-[#2f5b9c] bg-[#2f5b9c] text-white"
+                      : "border-stone-300 bg-white hover:border-[#2f5b9c] hover:scale-110"}`}>
+                  <Check size={10} strokeWidth={3}
+                    className={`transition-all duration-200 ${t.done ? "scale-100 opacity-100" : "scale-50 opacity-0"}`} />
+                </button>
                 <div className="min-w-0 flex-1">
                   <p className={`text-[13px] leading-snug ${
                     t.done ? "text-stone-400 line-through" : "text-stone-800"}`}>
@@ -149,14 +210,33 @@ export function TodoList({ userEmail }: { userEmail: string }) {
                         <Users size={9} /> {nameOf(t.assigned_to)}
                       </span>
                     )}
-                    {due && (
-                      <span className={`inline-flex items-center gap-0.5 ${
-                        due.late && !t.done ? "font-semibold text-red-600" : ""}`}>
-                        <CalendarClock size={9} /> {due.late && !t.done ? "Overdue · " : "by "}{due.text}
+                    {t.due_date && (
+                      // The deadline is editable in place. Extensions happen,
+                      // and a date somebody cannot move is a date they work
+                      // around by writing a second task.
+                      <span className={`inline-flex items-center gap-0.5 ${tone.date}`}>
+                        <CalendarClock size={9} />
+                        <label className="cursor-pointer hover:underline">
+                          {words || dueDateLabel(t.due_date)}
+                          <input type="date" value={t.due_date} className="sr-only"
+                            aria-label={`Change the deadline for “${t.description}”`}
+                            onChange={e => void setDue(t, e.target.value || null)} />
+                        </label>
                       </span>
+                    )}
+                    {!t.due_date && !t.done && (
+                      <label className="cursor-pointer text-stone-300 hover:text-stone-500 hover:underline">
+                        + deadline
+                        <input type="date" className="sr-only"
+                          aria-label={`Set a deadline for “${t.description}”`}
+                          onChange={e => void setDue(t, e.target.value || null)} />
+                      </label>
                     )}
                     {t.done && t.done_by && <span>✓ {nameOf(t.done_by)}</span>}
                   </div>
+
+                  <TaskAttachments taskId={t.id} userEmail={userEmail}
+                    count={fileCounts[t.id] ?? 0} onChanged={() => void loadCounts()} />
                 </div>
                 {/* Only the author may delete — being shown a task is not
                     permission to take it off everybody else's list. */}
