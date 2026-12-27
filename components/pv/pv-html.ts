@@ -2,6 +2,7 @@ import type { PV, PVApproval } from "@/lib/types";
 import { bankAbbr } from "@/lib/banks";
 import { getLOATier, roleLabel } from "@/lib/utils";
 import { isHqOffice } from "@/lib/ministries";
+import { verificationOf } from "@/lib/pv-verification";
 
 // HTML-based Payment Voucher rendering — the reliable counterpart to the
 // react-pdf PVDocument. An ordinary <img> renders signatures dependably in
@@ -179,11 +180,19 @@ export function pvPrintHtml(pv: PV, logoDataUri = "", pdfPages: PdfPageImages = 
     // name is still what belongs in the box — it was their decision — but the
     // voucher has to say so, or it reads as a signature given in the system.
     const recordedBy = pv.ministry_verified_on_behalf_by;
+    // And when the claim was raised by the one person who could have
+    // verified it, the voucher says that too. The name in the box is right
+    // — it was their call to make — but a reader checking this later is
+    // entitled to know no second pair of eyes was available, rather than
+    // being left to assume one looked.
+    const onSubmission = verificationOf(pv, approvals);
     const excoSubLine = ministryVerified
       ? `${pv.ministry}  Date: ${fmtDate(excoApproval?.timestamp ?? pv.ministry_verified_at ?? pv.head_verified_at)}`
         + (recordedBy
             ? `  —  recorded by ${esc(recordedBy)}${pv.ministry_verified_basis ? ` (${esc(pv.ministry_verified_basis)})` : ""}`
-            : "")
+            : onSubmission.kind === "verified" && onSubmission.how === "on-submission"
+              ? `  —  verified on submission; the ministry's own EXCO member raised this claim`
+              : "")
       : null;
     // A lone signature box stops two thirds of the way across, with the rest
     // left blank and unbordered — a box stretched the full width reads as a

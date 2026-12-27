@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { verificationOf } from "@/lib/pv-verification";
+import { VerificationMark, VerificationNote } from "@/components/pv/verification-note";
 import { bankAbbr } from "@/lib/banks";
 import { StatusBadge } from "@/components/ui/badge";
 import { formatCurrency, formatDate, formatDateTime, getLOATier, roleLabel, computedBadgeStatus } from "@/lib/utils";
@@ -885,9 +887,14 @@ export default function PVDetailPage() {
     ["MINISTRY_HEAD", "DEPT_HEAD"].includes(a.role) && a.action === "APPROVED"
   ) ?? null;
 
-  const ministryVerified =
-    String(pv.ministry_verified ?? "").toUpperCase() === "YES" ||
-    String(pv.head_verified ?? "").toUpperCase() === "YES";
+  /**
+   * What the verification block should say — see lib/pv-verification.ts.
+   *
+   * It used to show a name, or an empty ruled line. The empty line was the
+   * problem: waiting on somebody, never required, and already given all
+   * looked identical.
+   */
+  const verification = verificationOf(pv, approvals);
 
   const items       = pv.line_items ?? [];
   const total       = items.reduce((s, i) => s + (Number(i.amount) || 0), 0) || pv.amount;
@@ -2679,12 +2686,7 @@ export default function PVDetailPage() {
                       Verified by <span style={{ fontFamily: "KaiTi, STKaiti, serif" }}>审核者签名</span>：
                     </div>
                     <div className="h-8 border-b border-black mb-1">
-                      {ministryVerified && (
-                        <div className="flex items-center gap-1 h-full text-[12px] text-green-700">
-                          <CheckCircle2 size={11} />
-                          <span>{pv.ministry_verified_by ?? headApproval?.name}</span>
-                        </div>
-                      )}
+                      <VerificationMark v={verification} />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-4">
                       <div className="flex items-center gap-1">
@@ -2696,6 +2698,10 @@ export default function PVDetailPage() {
                         <span className="flex-1 border-b border-black text-[12px]">{fmtDate(pv.ministry_verified_at ?? headApproval?.timestamp)}</span>
                       </div>
                     </div>
+                    {/* The three states in words — see components/pv/verification-note.tsx */}
+                    <VerificationNote v={verification}
+                      when={verification.kind === "verified" ? fmtDate(verification.at) : null} />
+
                     <div className="text-[13px] text-stone-800 mt-0.5">
                       (By EXCO Member / Dept Head in Charge{" "}
                       <span style={{ fontFamily: "KaiTi, STKaiti, serif" }}>事工主席/负责人</span>)
