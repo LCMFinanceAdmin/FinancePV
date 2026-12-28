@@ -14,12 +14,23 @@
  * stylesheet. The copy that is filed and the copy that comes off a batch are
  * one document; there is no second version of the sheet to drift.
  */
-import { useCallback, useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Loader2, Printer, Users, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronLeft, ChevronRight, Loader2, Printer, Users, X,
+  Download, Maximize2, Minimize2, ZoomIn, ZoomOut,
+} from "lucide-react";
 import { loadYearSheets, type YearSheetBundle } from "@/lib/payroll/year-sheet-batch";
 import { YearlySheetView } from "@/components/payroll/yearly-sheet-view";
 import { holdSheetCss, isolateForPrint, releaseFromPrint, fitSheet } from "@/lib/payroll/sheet-print";
 import { a4Landscape } from "@/lib/payroll/fit-to-page";
+import { YearlySheetPDF } from "@/components/payroll/yearly-sheet-pdf";
+import { renderOnOnePage } from "@/lib/payroll/pdf-scale";
+import { statementFileName, batchFileName, mergePdfs, downloadBlob } from "@/lib/payroll/sheet-pdf-batch";
+import { searchPeople } from "@/lib/payroll/employee-search";
+import { StatementJumpBar } from "@/components/payroll/statement-jump-bar";
+import {
+  FIT, zoomIn, zoomOut, zoomLabel, canZoomIn, canZoomOut,
+} from "@/lib/payroll/sheet-zoom";
 import type { PayrollEmployee } from "@/lib/types";
 
 /**
@@ -70,6 +81,32 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
   const [fit, setFit] = useState<{ key: string; scale: number } | null>(null);
   /** The sheets waiting to be printed, mounted off-screen until they are. */
   const [printSet, setPrintSet] = useState<YearSheetBundle[] | null>(null);
+  /**
+   * The preview filling the window.
+   *
+   * A statement is a wide table of small figures and the modal leaves it
+   * about two thirds of a screen. Checking a year means reading the numbers,
+   * not admiring the layout.
+   */
+  const [full, setFull] = useState(false);
+  /**
+   * Zoom on top of the fitted page — see lib/payroll/sheet-zoom.ts.
+   *
+   * It multiplies the fit rather than replacing it, so 100% always means the
+   * page as it will print.
+   */
+  const [zoom, setZoom] = useState<number>(FIT);
+  /** What has been typed into the jump-to box. */
+  const [query, setQuery] = useState("");
+  const [picking, setPicking] = useState(false);
+  /**
+   * A PDF being built, and how far along.
+   *
+   * Eighty-five statements are drawn one at a time so the window keeps
+   * answering and the count can move. `cancel` is read between sheets.
+   */
+  const [pdfJob, setPdfJob] = useState<{ done: number; total: number } | null>(null);
+  const cancelPdf = useRef(false);
   /**
    * When this batch was produced. Taken once, when the stack is opened, so
    * every sheet in it carries the same stamp: printing them is one act.
@@ -162,13 +199,29 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
   // Arrow keys walk the stack, which is how somebody checks a list of eighty.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { onClose(); return; }
+      // Typing a name must not also walk the stack or close the window.
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "SELECT" || el.isContentEditable)) {
+        if (e.key === "Escape") (el as HTMLInputElement).blur();
+        return;
+      }
+      if (e.key === "Escape") {
+        // Escape backs out one layer at a time. Leaving the stack entirely
+        // because somebody wanted their window back is the sort of thing
+        // that costs a minute of reloading.
+        if (full) setFull(false); else onClose();
+        return;
+      }
       if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
       if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
+      if (e.key === "+" || e.key === "=") { e.preventDefault(); setZoom(z => zoomIn(z)); }
+      if (e.key === "-" || e.key === "_") { e.preventDefault(); setZoom(z => zoomOut(z)); }
+      if (e.key === "0") { e.preventDefault(); setZoom(FIT); }
+      if (e.key === "f" || e.key === "F") { e.preventDefault(); setFull(v => !v); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [step, onClose]);
+  }, [step, onClose, full]);
 
   const sheetProps = (b: YearSheetBundle) => ({
     emp: b.emp, year,
@@ -188,12 +241,85 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
     producedStamp,
   });
 
+  /**
+   * The same bundle, shaped for the PDF component.
+   *
+   * YearlySheetPDF is the file e-mail and WhatsApp already attach from the
+   * employee's own page. Drawing the batch through it rather than through a
+   * second renderer is what keeps the file Finance sends and the file
+   * Finance downloads here one document.
+   */
+  const pdfProps = (b: YearSheetBundle) => ({
+    emp: b.emp, year,
+    monthLines: b.sheet.monthLines,
+    thirteenth: b.sheet.thirteenth,
+    pcbArr: b.sheet.pcbFinal,
+    customItemsByMonth: b.customItemsByMonth,
+    effMonth: b.effMonth,
+    grossParts: b.sheet.grossParts,
+    qualificationLabel: b.qualificationLabel,
+    qualificationAmount: b.qualificationAmount,
+    ptptnClosing: b.ptptnClosing,
+    adjustments: b.adjustments,
+    loans: b.loans,
+    dateJoined: b.dateJoined,
+    postings: b.postings,
+  });
+
+  /**
+   * Draw a stack to a PDF and hand it over.
+   *
+   * One sheet at a time, each fitted to its own page — statements are not
+   * the same length, and one scale for all of them would waste half of some
+   * pages and push others onto a second. Between sheets the loop yields, so
+   * the count on screen moves and Cancel is heard.
+   */
+  const makePdf = useCallback(async (stack: YearSheetBundle[], fileName: string) => {
+    if (!stack.length) return;
+    cancelPdf.current = false;
+    setPdfJob({ done: 0, total: stack.length });
+    try {
+      const parts: Blob[] = [];
+      for (const b of stack) {
+        if (cancelPdf.current) return;
+        const { blob } = await renderOnOnePage(scale => (
+          <YearlySheetPDF {...pdfProps(b)} scale={scale} />
+        ));
+        parts.push(blob);
+        setPdfJob({ done: parts.length, total: stack.length });
+      }
+      if (cancelPdf.current) return;
+      downloadBlob(await mergePdfs(parts), fileName);
+    } catch (e: unknown) {
+      blame(year, e);
+    } finally {
+      setPdfJob(null);
+    }
+    // pdfProps closes over `year`, which is in the deps already.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [year, blame]);
+
+  /** The people behind the suggestions, and where each sits in the stack. */
+  const suggestions = useMemo(
+    () => (bundles ? searchPeople(bundles.map(b => b.emp), query, 7) : []),
+    [bundles, query]);
+
+  const jumpTo = useCallback((i: number) => {
+    setCursor({ year, i });
+    setQuery("");
+    setPicking(false);
+  }, [year]);
+
   const years: number[] = [];
   for (let y = yearCeiling(); y >= FIRST_YEAR; y--) years.push(y);
 
   return (
-    <div className="fixed inset-0 z-50 bg-stone-900/50 flex items-center justify-center p-3" onClick={onClose}>
-      <div className="bg-white rounded-2xl w-full max-w-[1500px] h-[96vh] flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
+    <div className={`fixed inset-0 z-50 bg-stone-900/50 flex items-center justify-center ${full ? "p-0" : "p-3"}`}
+      onClick={full ? undefined : onClose}>
+      <div className={`bg-white flex flex-col overflow-hidden ${full
+          ? "w-full h-full rounded-none"
+          : "rounded-2xl w-full max-w-[1500px] h-[96vh]"}`}
+        onClick={e => e.stopPropagation()}>
 
         <div className="flex items-start justify-between gap-4 px-5 py-3 border-b border-stone-100 shrink-0">
           <div className="min-w-0">
@@ -209,6 +335,17 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {/*
+              Jump to a person by name or number, and the way to their
+              record — see components/payroll/statement-jump-bar.tsx.
+              Eighty-five presses of the right arrow is not a way to answer
+              "what is Adeline on this year". Numbers are matched too:
+              Finance reads them off a run or a bank file, where the number
+              is printed and the spelling of a name may not be.
+            */}
+            <StatementJumpBar query={query} suggestions={suggestions} total={total}
+              open={picking} current={current?.emp ?? null}
+              onQuery={setQuery} onOpen={setPicking} onPick={jumpTo} />
             <label className="text-xs font-semibold text-stone-500">Year</label>
             <select value={year} onChange={e => setYear(Number(e.target.value))}
               className="border border-stone-200 rounded-lg px-2.5 py-1.5 text-sm font-semibold text-stone-700">
@@ -219,6 +356,25 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
             </button>
           </div>
         </div>
+
+        {pdfJob && (
+          <div className="mx-5 mt-3 flex items-center gap-3 rounded-xl border border-violet-200 bg-violet-50 px-3.5 py-2 text-sm text-violet-900 shrink-0">
+            <Loader2 size={15} className="animate-spin shrink-0" />
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold">
+                Drawing statement {Math.min(pdfJob.done + 1, pdfJob.total)} of {pdfJob.total}
+              </p>
+              <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-violet-200">
+                <div className="h-full rounded-full bg-violet-600 transition-[width] duration-200"
+                  style={{ width: `${Math.round((pdfJob.done / pdfJob.total) * 100)}%` }} />
+              </div>
+            </div>
+            <button onClick={() => { cancelPdf.current = true; }}
+              className="shrink-0 rounded-lg border border-violet-300 px-2.5 py-1 text-xs font-semibold hover:bg-violet-100">
+              Cancel
+            </button>
+          </div>
+        )}
 
         {error && (
           <div className="mx-5 mt-3 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-sm text-red-700 shrink-0">
@@ -254,18 +410,55 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
           </div>
 
           <div className="flex items-center gap-1.5">
+            {/* Zoom. 100% is the page as it prints; everything else is
+                relative to it — see lib/payroll/sheet-zoom.ts. */}
+            <div className="flex items-center rounded-lg border border-stone-200 bg-white">
+              <button onClick={() => setZoom(z => zoomOut(z))} disabled={!canZoomOut(zoom)}
+                className="px-2 py-1.5 text-stone-500 hover:text-[#4a6da7] disabled:opacity-30"
+                title="Zoom out (−)"><ZoomOut size={15} /></button>
+              <button onClick={() => setZoom(FIT)}
+                className="min-w-[3.2rem] px-1 py-1.5 text-[12px] font-semibold text-stone-600 hover:text-[#4a6da7]"
+                title="Back to the printed size (0)">{zoomLabel(zoom)}</button>
+              <button onClick={() => setZoom(z => zoomIn(z))} disabled={!canZoomIn(zoom)}
+                className="px-2 py-1.5 text-stone-500 hover:text-[#4a6da7] disabled:opacity-30"
+                title="Zoom in (+)"><ZoomIn size={15} /></button>
+            </div>
+            <button onClick={() => setFull(v => !v)}
+              className="rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-stone-500 hover:text-[#4a6da7]"
+              title={full ? "Leave full screen (F or Esc)" : "Fill the window (F)"}>
+              {full ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+            </button>
+
+            <span className="mx-0.5 h-5 w-px bg-stone-200" />
+
             <button onClick={() => { if (current && !empty) setPrintSet([current]); }}
-              disabled={!current || empty || !!printSet}
-              className="flex items-center gap-1.5 border border-stone-200 bg-white text-stone-600 px-3 py-1.5 rounded-lg text-sm font-semibold hover:border-[#4a6da7]/40 hover:text-[#4a6da7] disabled:opacity-35"
+              disabled={!current || empty || !!printSet || !!pdfJob}
+              className="flex items-center gap-1.5 border border-stone-200 bg-white text-stone-600 px-2.5 py-1.5 rounded-lg text-sm font-semibold hover:border-[#4a6da7]/40 hover:text-[#4a6da7] disabled:opacity-35"
               title="Print the statement on screen">
-              <Printer size={15} /> Print this sheet
+              <Printer size={15} /> Print
+            </button>
+            <button onClick={() => { if (current && !empty) makePdf([current], statementFileName(current.emp, year)); }}
+              disabled={!current || empty || !!printSet || !!pdfJob}
+              className="flex items-center gap-1.5 border border-stone-200 bg-white text-stone-600 px-2.5 py-1.5 rounded-lg text-sm font-semibold hover:border-[#4a6da7]/40 hover:text-[#4a6da7] disabled:opacity-35"
+              title="Download this statement as a PDF">
+              <Download size={15} /> PDF
             </button>
             <button onClick={() => { if (printable.length) setPrintSet(printable); }}
-              disabled={!bundles || !!printSet || printable.length === 0}
-              className="flex items-center gap-1.5 bg-[#4a6da7] text-white px-3.5 py-1.5 rounded-lg text-sm font-semibold hover:bg-[#3d5c8f] disabled:opacity-40"
+              disabled={!bundles || !!printSet || !!pdfJob || printable.length === 0}
+              className="flex items-center gap-1.5 bg-[#4a6da7] text-white px-3 py-1.5 rounded-lg text-sm font-semibold hover:bg-[#3d5c8f] disabled:opacity-40"
               title={`One pass, ${printable.length} page${printable.length === 1 ? "" : "s"}, in the order of the list`}>
               {printSet && printSet.length > 1 ? <Loader2 size={15} className="animate-spin" /> : <Printer size={15} />}
               Print all ({printable.length})
+            </button>
+            {/* The one Finance actually asked for: a file to attach, to
+                file, to hand the auditor. A print dialog does not give you
+                a file you can name. */}
+            <button onClick={() => makePdf(printable, batchFileName(year, printable.length, filterNote))}
+              disabled={!bundles || !!printSet || !!pdfJob || printable.length === 0}
+              className="flex items-center gap-1.5 bg-[#7c3aed] text-white px-3 py-1.5 rounded-lg text-sm font-semibold hover:bg-[#6d28d9] disabled:opacity-40"
+              title={`One PDF, ${printable.length} page${printable.length === 1 ? "" : "s"}, in the order of the list`}>
+              {pdfJob ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+              PDF all ({printable.length})
             </button>
           </div>
         </div>
@@ -287,11 +480,20 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
           ) : current ? (
             /* The sheet of paper, drawn at the size it prints. */
             <div className="flex justify-center p-6">
+              {/*
+                The sheet of paper, drawn at the size it prints, times the
+                zoom. The zoom multiplies the fitted scale rather than
+                replacing it, so what is on screen at 100% is still one A4
+                landscape page and "will this print properly" is still a
+                question somebody can answer by looking.
+              */}
               <div className="shrink-0 bg-white shadow-[0_2px_16px_rgba(22,51,94,0.18)]"
-                style={scale ? { width: PAPER.width, height: PAPER.height, padding: MARGIN_PX } : undefined}>
+                style={scale
+                  ? { width: PAPER.width * zoom, height: PAPER.height * zoom, padding: MARGIN_PX * zoom }
+                  : undefined}>
                 <YearlySheetView id="ys-batch-sheet" {...sheetProps(current)}
                   style={scale
-                    ? { zoom: scale, width: PRINTABLE.width / scale, padding: 0 }
+                    ? { zoom: scale * zoom, width: PRINTABLE.width / scale, padding: 0 }
                     : { maxWidth: 1400, margin: "0 auto" }} />
               </div>
             </div>

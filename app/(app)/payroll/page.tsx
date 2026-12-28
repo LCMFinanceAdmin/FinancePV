@@ -11,7 +11,7 @@ import { buildEaForm, type EaEmployer, type EaEmployee } from "@/lib/payroll/ea-
 import type { StoredLine } from "@/lib/payroll/sheet-from-lines";
 import { openEaForms } from "@/components/payroll/ea-form-html";
 import {
-  matchesFilter, ageYearsAt, serviceMonthsAt, describeFilter, rangeIsSet, ANY,
+  matchesFilter, matchesTags, ageYearsAt, serviceMonthsAt, describeFilter, rangeIsSet, ANY,
   type PeopleTag, type NumRange, type PeopleFilter,
   TAG_GROUP,
 } from "@/lib/payroll/people-filter";
@@ -55,6 +55,7 @@ function postingLabel(e: PayrollEmployee): string {
 
 import { EmployeeModal } from "@/components/payroll/employee-modal";
 import { YearlySheetsModal } from "@/components/payroll/yearly-sheets-modal";
+import { SummaryFilterDialog, ALL, type SummaryChoice } from "@/components/payroll/summary-filter-dialog";
 
 
 // ─── Directory page ───────────────────────────────────────────────────────────
@@ -133,6 +134,14 @@ export default function PayrollPage() {
   const [summary, setSummary] = useState<SummaryRow[] | null>(null);
   const [summaryBusy, setSummaryBusy] = useState(false);
   const [summaryNote, setSummaryNote] = useState("");
+  /**
+   * The dialog asking who the summary is for.
+   *
+   * Open rather than building straight away: the button sits a long way
+   * down the page from the chips, and a total read off a list somebody had
+   * forgotten was narrowed is worse than no total.
+   */
+  const [summaryAsking, setSummaryAsking] = useState(false);
   // More than one employer since 194 — LCM and the Trustees. Empty means "all".
   const [employers, setEmployers] = useState<Employer[]>([]);
   const [employerFilter, setEmployerFilter] = useState("");
@@ -390,6 +399,25 @@ export default function PayrollPage() {
    * record nobody has filled in is not the youngest person in the church, and
    * putting it at the top of "youngest first" would read as though it were.
    */
+  /**
+   * What the summary dialog offers, each with how many it would answer for.
+   *
+   * Counted against the list already on screen, so the Active/Former toggle
+   * and the search box still mean what they say — the dialog narrows
+   * within what is shown rather than reaching past it. "All" says which
+   * list that is, so nobody has to guess.
+   */
+  const summaryChoices: SummaryChoice<PeopleTag>[] = [
+    { key: ALL, label: "All", count: filtered.length,
+      hint: filtered.length === employees.length
+        ? "everybody on the payroll"
+        : "everybody currently shown" },
+    ...TAGS.map(t => ({
+      key: t.key, label: t.label, hint: t.hint,
+      count: filtered.filter(e => matchesTags(e, factsFor(e), [t.key])).length,
+    })),
+  ];
+
   const sorted = [...filtered].sort((a, b) => {
     const dir = sortAsc ? 1 : -1;
     const byName = a.full_name.localeCompare(b.full_name, "en", { sensitivity: "base" });
@@ -741,13 +769,13 @@ export default function PayrollPage() {
             <button onClick={() => setSheetList(sorted)}
               disabled={sorted.length === 0}
               title={`Yearly salary statements for ${sorted.length === employees.length ? "every employee" : `these ${sorted.length}`}`}
-              className="shrink-0 flex items-center gap-1.5 rounded-xl border border-stone-200 px-3 py-2 text-sm font-semibold text-stone-600 transition-colors hover:bg-blue-50/50 hover:border-[#4a6da7]/40 hover:text-[#4a6da7] disabled:opacity-40">
-              <Printer size={14} /> Print statements
+              className="shrink-0 flex items-center gap-1.5 rounded-xl bg-[#7c3aed] px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#6d28d9] disabled:opacity-40">
+              <Printer size={14} /> Salary Statement
             </button>
-            <button onClick={() => (summary ? setSummary(null) : buildSummary(sorted))}
+            <button onClick={() => (summary ? setSummary(null) : setSummaryAsking(true))}
               disabled={summaryBusy}
-              className="shrink-0 rounded-xl border border-stone-200 px-3 py-2 text-sm font-semibold text-stone-600 transition-colors hover:bg-stone-50 disabled:opacity-40">
-              {summaryBusy ? "Working…" : summary ? "Hide" : "Show summary"}
+              className="shrink-0 rounded-xl bg-[#a0522d] px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#8b4513] disabled:opacity-40">
+              {summaryBusy ? "Working…" : summary ? "Hide summary" : "Show summary"}
             </button>
           </div>
           {summary && (() => {
@@ -1048,6 +1076,18 @@ export default function PayrollPage() {
             : [tags.length ? tags.join(", ").toLowerCase() : null, ...describeFilter(filter)]
                 .filter(Boolean).join(" · ") || "as filtered"}
           onClose={() => setSheetList(null)} />
+      )}
+
+      {summaryAsking && (
+        <SummaryFilterDialog choices={summaryChoices} busy={summaryBusy}
+          onChoose={key => {
+            setSummaryAsking(false);
+            const people = key === ALL
+              ? sorted
+              : sorted.filter(e => matchesTags(e, factsFor(e), [key]));
+            buildSummary(people);
+          }}
+          onClose={() => setSummaryAsking(false)} />
       )}
     </div>
   );
