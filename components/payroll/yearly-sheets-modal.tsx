@@ -22,15 +22,15 @@ import {
 import { loadYearSheets, type YearSheetBundle } from "@/lib/payroll/year-sheet-batch";
 import { YearlySheetView } from "@/components/payroll/yearly-sheet-view";
 import { holdSheetCss, isolateForPrint, releaseFromPrint, fitSheet } from "@/lib/payroll/sheet-print";
-import { a4Landscape } from "@/lib/payroll/fit-to-page";
 import { YearlySheetPDF } from "@/components/payroll/yearly-sheet-pdf";
 import { renderOnOnePage } from "@/lib/payroll/pdf-scale";
 import { statementFileName, batchFileName, mergePdfs, downloadBlob } from "@/lib/payroll/sheet-pdf-batch";
 import { searchPeople } from "@/lib/payroll/employee-search";
 import { StatementJumpBar } from "@/components/payroll/statement-jump-bar";
 import {
-  FIT, zoomIn, zoomOut, zoomLabel, canZoomIn, canZoomOut,
+  SCREEN_ZOOM, zoomIn, zoomOut, zoomLabel, canZoomIn, canZoomOut,
 } from "@/lib/payroll/sheet-zoom";
+import { PRINTABLE, paperStyle, sheetStyle } from "@/lib/payroll/sheet-paper";
 import type { PayrollEmployee } from "@/lib/types";
 
 /**
@@ -47,9 +47,6 @@ const yearCeiling = () => new Date().getFullYear() + 1;
 
 /** The same slack the employee page allows a page that is measured and moves. */
 const FIT_SAFETY_PX = 24;
-const PRINTABLE = a4Landscape(10);
-const MARGIN_PX = (10 / 25.4) * 96;
-const PAPER = { width: PRINTABLE.width + MARGIN_PX * 2, height: PRINTABLE.height + MARGIN_PX * 2 };
 
 /** Run once the fonts have landed; a sheet measured before they do is wrong. */
 function whenReady(run: () => void): () => void {
@@ -93,9 +90,10 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
    * Zoom on top of the fitted page — see lib/payroll/sheet-zoom.ts.
    *
    * It multiplies the fit rather than replacing it, so 100% always means the
-   * page as it will print.
+   * page as it will print. A statement opens at four fifths of that, which is
+   * what makes a row of figures fit across a laptop screen.
    */
-  const [zoom, setZoom] = useState<number>(FIT);
+  const [zoom, setZoom] = useState<number>(SCREEN_ZOOM);
   /** What has been typed into the jump-to box. */
   const [query, setQuery] = useState("");
   const [picking, setPicking] = useState(false);
@@ -216,7 +214,7 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
       if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
       if (e.key === "+" || e.key === "=") { e.preventDefault(); setZoom(z => zoomIn(z)); }
       if (e.key === "-" || e.key === "_") { e.preventDefault(); setZoom(z => zoomOut(z)); }
-      if (e.key === "0") { e.preventDefault(); setZoom(FIT); }
+      if (e.key === "0") { e.preventDefault(); setZoom(SCREEN_ZOOM); }
       if (e.key === "f" || e.key === "F") { e.preventDefault(); setFull(v => !v); }
     };
     window.addEventListener("keydown", onKey);
@@ -411,14 +409,15 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
 
           <div className="flex items-center gap-1.5">
             {/* Zoom. 100% is the page as it prints; everything else is
-                relative to it — see lib/payroll/sheet-zoom.ts. */}
+                relative to it, and a statement opens at 80% — see
+                lib/payroll/sheet-zoom.ts. */}
             <div className="flex items-center rounded-lg border border-stone-200 bg-white">
               <button onClick={() => setZoom(z => zoomOut(z))} disabled={!canZoomOut(zoom)}
                 className="px-2 py-1.5 text-stone-500 hover:text-[#4a6da7] disabled:opacity-30"
                 title="Zoom out (−)"><ZoomOut size={15} /></button>
-              <button onClick={() => setZoom(FIT)}
+              <button onClick={() => setZoom(SCREEN_ZOOM)}
                 className="min-w-[3.2rem] px-1 py-1.5 text-[12px] font-semibold text-stone-600 hover:text-[#4a6da7]"
-                title="Back to the printed size (0)">{zoomLabel(zoom)}</button>
+                title="Back to the size it opens at (0). 125% is the printed size.">{zoomLabel(zoom)}</button>
               <button onClick={() => setZoom(z => zoomIn(z))} disabled={!canZoomIn(zoom)}
                 className="px-2 py-1.5 text-stone-500 hover:text-[#4a6da7] disabled:opacity-30"
                 title="Zoom in (+)"><ZoomIn size={15} /></button>
@@ -483,17 +482,16 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
               {/*
                 The sheet of paper, drawn at the size it prints, times the
                 zoom. The zoom multiplies the fitted scale rather than
-                replacing it, so what is on screen at 100% is still one A4
+                replacing it, so what is on screen is always one whole A4
                 landscape page and "will this print properly" is still a
-                question somebody can answer by looking.
+                question somebody can answer by looking — at 80%, where it
+                opens, by eye; at 125% against a ruler.
               */}
               <div className="shrink-0 bg-white shadow-[0_2px_16px_rgba(22,51,94,0.18)]"
-                style={scale
-                  ? { width: PAPER.width * zoom, height: PAPER.height * zoom, padding: MARGIN_PX * zoom }
-                  : undefined}>
+                style={scale ? paperStyle(zoom) : undefined}>
                 <YearlySheetView id="ys-batch-sheet" {...sheetProps(current)}
                   style={scale
-                    ? { zoom: scale * zoom, width: PRINTABLE.width / scale, padding: 0 }
+                    ? sheetStyle(scale, zoom)
                     : { maxWidth: 1400, margin: "0 auto" }} />
               </div>
             </div>

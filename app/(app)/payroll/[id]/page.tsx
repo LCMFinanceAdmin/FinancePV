@@ -38,7 +38,9 @@ import type { PayrollEmployee, PayrollSalary, EmployeeLoan, LoanRepayment, UserP
   PayrollAdjustment, AdjustmentCategory } from "@/lib/types";
 import { ADJUSTMENT_CATEGORIES, adjustmentLabel } from "@/lib/types";
 import { YearlySheetPDF } from "@/components/payroll/yearly-sheet-pdf";
-import { chooseScale, a4Landscape } from "@/lib/payroll/fit-to-page";
+import { chooseScale } from "@/lib/payroll/fit-to-page";
+import { PRINTABLE, paperStyle, sheetStyle } from "@/lib/payroll/sheet-paper";
+import { SCREEN_ZOOM } from "@/lib/payroll/sheet-zoom";
 import { holdSheetCss, isolateForPrint, releaseFromPrint } from "@/lib/payroll/sheet-print";
 import { renderOnOnePage } from "@/lib/payroll/pdf-scale";
 import { payslipParts, payslipDept } from "@/lib/payroll/payslip-lines";
@@ -2978,14 +2980,6 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
   /** The same figure, readable from the print handlers without re-binding them. */
   const scaleRef = useRef<number | null>(null);
   /**
-   * The paper, and the part of it that can be printed on.
-   *
-   * Full A4 landscape is 1123 by 794 CSS pixels at 96 to the inch; the @page
-   * rule takes 10mm off each edge, leaving 1047 by 718 to print in. The
-   * preview draws both — the sheet at its full size, the margin as padding —
-   * so what is on screen is the piece of paper, not an approximation of it.
-   */
-  /**
    * Slack against a page that is measured and then moves.
    *
    * Measured the moment the fonts land, the sheet came back nine pixels under
@@ -2997,9 +2991,6 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
    * problem.
    */
   const FIT_SAFETY_PX = 24;
-  const PRINTABLE = a4Landscape(10);
-  const MARGIN_PX = (10 / 25.4) * 96;
-  const PAPER = { width: PRINTABLE.width + MARGIN_PX * 2, height: PRINTABLE.height + MARGIN_PX * 2 };
 
   /**
    * Print the sheet and nothing else.
@@ -3019,7 +3010,7 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
   useEffect(() => {
     const releaseCss = holdSheetCss();
 
-    const { width: PAGE_W, height: PAGE_H } = a4Landscape(10);
+    const { width: PAGE_W, height: PAGE_H } = PRINTABLE;
 
     const mark = () => {
       const area = document.getElementById("ys-print-area");
@@ -3096,7 +3087,10 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
       if (area) {
         area.style.maxWidth = "";
         if (scaleRef.current) {
-          area.style.zoom = String(scaleRef.current);
+          // Back to the size the screen draws it at, not the size it just
+          // printed at. Restoring the printed scale here left the preview a
+          // fifth wider than the paper around it until something re-rendered.
+          area.style.zoom = String(scaleRef.current * SCREEN_ZOOM);
           area.style.width = `${PAGE_W / scaleRef.current}px`;
         } else {
           area.style.zoom = ""; area.style.width = "";
@@ -3124,8 +3118,9 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
      *
      * So the preview gets exactly what the printer gets: laid out at the page
      * width the scale implies, zoomed by that scale. What is on screen is then
-     * one A4 landscape page at 1047 by 718 CSS pixels, which is what comes out
-     * of the printer and fits in a laptop window besides.
+     * one A4 landscape page — 1047 by 718 CSS pixels of it, drawn at the
+     * viewing size the screen uses, which is what comes out of the printer
+     * and fits in a laptop window besides.
      */
     const fitPreview = () => {
       const area = document.getElementById("ys-print-area");
@@ -3265,11 +3260,17 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
 
       {/* Sheet content.
 
-          On screen this sits on a page: a white rectangle the size of A4
-          landscape, on a grey surround, with the sheet inside it laid out and
-          zoomed exactly as the printer will. What is on the screen is the
+          On screen this sits on a page: a white rectangle in the shape of A4
+          landscape, on a grey surround, with the sheet inside it laid out
+          exactly as the printer will lay it out. What is on the screen is the
           sheet of paper, so "does it fit on one page" is a question somebody
           can answer by looking.
+
+          Drawn at four fifths of life size — see SCREEN_ZOOM. A4 landscape is
+          1123 pixels across and the window it is shown in, with the app's own
+          chrome beside it, often is not; a statement read through a
+          horizontal scrollbar is read a column at a time, and these figures
+          only mean anything across a row.
 
           print:contents dissolves the frame when printing — the paper is real
           by then, and a wrapper with a fixed height around it is the kind of
@@ -3277,9 +3278,7 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
       <div className="flex justify-center overflow-auto bg-stone-200/70 p-6 print:block print:overflow-visible print:bg-white print:p-0">
         <div
           className="shrink-0 bg-white shadow-[0_2px_16px_rgba(22,51,94,0.18)] print:shadow-none print:p-0"
-          style={previewScale
-            ? { width: PAPER.width, height: PAPER.height, padding: MARGIN_PX }
-            : undefined}>
+          style={previewScale ? paperStyle(SCREEN_ZOOM) : undefined}>
           {/* Padding goes to nothing once a scale is known, because print
               zeroes it too — the margin is the page's, drawn by the sheet
               above rather than by this element. Measured the same way in both
@@ -3292,7 +3291,7 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
             adjustments={adjustments} loans={loans} dateJoined={dateJoined}
             postings={postings} producedStamp={producedStamp}
             style={previewScale
-              ? { zoom: previewScale, width: PRINTABLE.width / previewScale, padding: 0 }
+              ? sheetStyle(previewScale, SCREEN_ZOOM)
               : { maxWidth: 1400, margin: "0 auto" }} />
         </div>
       </div>

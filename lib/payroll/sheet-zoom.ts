@@ -7,10 +7,26 @@
 // it will print" and everything else is relative to it.
 
 /** Stops rather than a free multiplier: a zoom control wants to land on 100%. */
-export const ZOOM_STOPS = [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3] as const;
+export const ZOOM_STOPS = [0.5, 0.65, 0.8, 1, 1.25, 1.5, 2, 2.5, 3] as const;
 
-/** The fitted page, unzoomed. */
+/** The fitted page, unzoomed: the statement at the size it prints. */
 export const FIT: number = 1;
+
+/**
+ * What a statement is drawn at on screen, against the size it prints.
+ *
+ * A4 landscape is 1123 CSS pixels across, and a laptop window with the app's
+ * own chrome down one side of it is not. The statement that overflowed was
+ * then read through a horizontal scrollbar, a column at a time — and these
+ * figures only mean anything across a row: the gross, the five things that
+ * come off it, the net. Four fifths puts the whole row on the screen at once.
+ *
+ * A viewing size and nothing else. The sheet is still laid out at the page
+ * width its fit implies, so what comes out of the printer is unchanged; and
+ * since four fifths of five quarters is one, the 125% stop is exactly the
+ * printed size for anyone who wants to check against it.
+ */
+export const SCREEN_ZOOM = 0.8;
 
 export const MIN_ZOOM = ZOOM_STOPS[0];
 export const MAX_ZOOM = ZOOM_STOPS[ZOOM_STOPS.length - 1];
