@@ -13,6 +13,7 @@
     "verify:budget": "npx --yes supabase db query --linked -f scripts/verify-budget.sql",
     "verify:flow": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/verify-flow.ts",
     "typecheck:scripts": "tsc --noEmit -p tsconfig.scripts.json",
+    "rekey:pcb": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/rekey-pcb.ts",
     "audit:over60": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/audit-over60.ts",
     "worksheet:increments": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types scripts/increment-worksheet.ts",
     "worksheet:loan-openings": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types scripts/loan-opening-worksheet.ts",
