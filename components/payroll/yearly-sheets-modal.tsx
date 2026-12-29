@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft, ChevronRight, Loader2, Printer, Users, X,
-  Download, Maximize2, Minimize2, ZoomIn, ZoomOut,
+  Download, Maximize2, Minimize2,
 } from "lucide-react";
 import { loadYearSheets, type YearSheetBundle } from "@/lib/payroll/year-sheet-batch";
 import { YearlySheetView } from "@/components/payroll/yearly-sheet-view";
@@ -27,9 +27,8 @@ import { renderOnOnePage } from "@/lib/payroll/pdf-scale";
 import { statementFileName, batchFileName, mergePdfs, downloadBlob } from "@/lib/payroll/sheet-pdf-batch";
 import { searchPeople } from "@/lib/payroll/employee-search";
 import { StatementJumpBar } from "@/components/payroll/statement-jump-bar";
-import {
-  SCREEN_ZOOM, zoomIn, zoomOut, zoomLabel, canZoomIn, canZoomOut,
-} from "@/lib/payroll/sheet-zoom";
+import { SCREEN_ZOOM, isZoomKey, zoomForKey, isTyping } from "@/lib/payroll/sheet-zoom";
+import { SheetZoomControl } from "@/components/payroll/sheet-zoom-control";
 import { PRINTABLE, paperStyle, sheetStyle } from "@/lib/payroll/sheet-paper";
 import type { PayrollEmployee } from "@/lib/types";
 
@@ -198,9 +197,8 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Typing a name must not also walk the stack or close the window.
-      const el = e.target as HTMLElement | null;
-      if (el && (el.tagName === "INPUT" || el.tagName === "SELECT" || el.isContentEditable)) {
-        if (e.key === "Escape") (el as HTMLInputElement).blur();
+      if (isTyping(e.target)) {
+        if (e.key === "Escape") (e.target as HTMLInputElement).blur();
         return;
       }
       if (e.key === "Escape") {
@@ -212,9 +210,7 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
       }
       if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
       if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
-      if (e.key === "+" || e.key === "=") { e.preventDefault(); setZoom(z => zoomIn(z)); }
-      if (e.key === "-" || e.key === "_") { e.preventDefault(); setZoom(z => zoomOut(z)); }
-      if (e.key === "0") { e.preventDefault(); setZoom(SCREEN_ZOOM); }
+      if (isZoomKey(e.key)) { e.preventDefault(); setZoom(z => zoomForKey(e.key, z)); }
       if (e.key === "f" || e.key === "F") { e.preventDefault(); setFull(v => !v); }
     };
     window.addEventListener("keydown", onKey);
@@ -408,20 +404,7 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
           </div>
 
           <div className="flex items-center gap-1.5">
-            {/* Zoom. 100% is the page as it prints; everything else is
-                relative to it, and a statement opens at 80% — see
-                lib/payroll/sheet-zoom.ts. */}
-            <div className="flex items-center rounded-lg border border-stone-200 bg-white">
-              <button onClick={() => setZoom(z => zoomOut(z))} disabled={!canZoomOut(zoom)}
-                className="px-2 py-1.5 text-stone-500 hover:text-[#4a6da7] disabled:opacity-30"
-                title="Zoom out (−)"><ZoomOut size={15} /></button>
-              <button onClick={() => setZoom(SCREEN_ZOOM)}
-                className="min-w-[3.2rem] px-1 py-1.5 text-[12px] font-semibold text-stone-600 hover:text-[#4a6da7]"
-                title="Back to the size it opens at (0). 125% is the printed size.">{zoomLabel(zoom)}</button>
-              <button onClick={() => setZoom(z => zoomIn(z))} disabled={!canZoomIn(zoom)}
-                className="px-2 py-1.5 text-stone-500 hover:text-[#4a6da7] disabled:opacity-30"
-                title="Zoom in (+)"><ZoomIn size={15} /></button>
-            </div>
+            <SheetZoomControl zoom={zoom} onChange={setZoom} />
             <button onClick={() => setFull(v => !v)}
               className="rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-stone-500 hover:text-[#4a6da7]"
               title={full ? "Leave full screen (F or Esc)" : "Fill the window (F)"}>

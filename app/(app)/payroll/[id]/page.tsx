@@ -40,7 +40,8 @@ import { ADJUSTMENT_CATEGORIES, adjustmentLabel } from "@/lib/types";
 import { YearlySheetPDF } from "@/components/payroll/yearly-sheet-pdf";
 import { chooseScale } from "@/lib/payroll/fit-to-page";
 import { PRINTABLE, paperStyle, sheetStyle } from "@/lib/payroll/sheet-paper";
-import { SCREEN_ZOOM } from "@/lib/payroll/sheet-zoom";
+import { SCREEN_ZOOM, isZoomKey, zoomForKey, isTyping } from "@/lib/payroll/sheet-zoom";
+import { SheetZoomControl } from "@/components/payroll/sheet-zoom-control";
 import { holdSheetCss, isolateForPrint, releaseFromPrint } from "@/lib/payroll/sheet-print";
 import { renderOnOnePage } from "@/lib/payroll/pdf-scale";
 import { payslipParts, payslipDept } from "@/lib/payroll/payslip-lines";
@@ -2980,6 +2981,29 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
   /** The same figure, readable from the print handlers without re-binding them. */
   const scaleRef = useRef<number | null>(null);
   /**
+   * How big the sheet is drawn, against the size it prints.
+   *
+   * A statement opens at SCREEN_ZOOM, which is what puts a whole row of
+   * figures across a laptop screen; a statement squeezed hard onto its page
+   * is then small enough to want a way back, and this is it. The scale the
+   * printer uses is scaleRef above and this does not touch it.
+   */
+  const [zoom, setZoom] = useState<number>(SCREEN_ZOOM);
+  /** The same figure, for the print handlers — see scaleRef. */
+  const zoomRef = useRef<number>(SCREEN_ZOOM);
+  const changeZoom = useCallback((z: number) => { zoomRef.current = z; setZoom(z); }, []);
+
+  // +, - and 0, the same three keys the directory's viewer answers to.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping(e.target) || !isZoomKey(e.key)) return;
+      e.preventDefault();
+      changeZoom(zoomForKey(e.key, zoomRef.current));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [changeZoom]);
+  /**
    * Slack against a page that is measured and then moves.
    *
    * Measured the moment the fonts land, the sheet came back nine pixels under
@@ -3088,9 +3112,11 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
         area.style.maxWidth = "";
         if (scaleRef.current) {
           // Back to the size the screen draws it at, not the size it just
-          // printed at. Restoring the printed scale here left the preview a
-          // fifth wider than the paper around it until something re-rendered.
-          area.style.zoom = String(scaleRef.current * SCREEN_ZOOM);
+          // printed at. Restoring the printed scale here left the preview
+          // wider than the paper around it until something re-rendered —
+          // and the zoom is read from the ref because this handler is bound
+          // once and the user may have moved it since.
+          area.style.zoom = String(scaleRef.current * zoomRef.current);
           area.style.width = `${PAGE_W / scaleRef.current}px`;
         } else {
           area.style.zoom = ""; area.style.width = "";
@@ -3234,6 +3260,8 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
           <span className="text-sm font-bold text-stone-700">{emp.full_name} — Yearly Sheet {year}</span>
         </div>
         <div className="flex items-center gap-2">
+          <SheetZoomControl zoom={zoom} onChange={changeZoom} />
+          <span className="mx-0.5 h-5 w-px bg-stone-200" />
           <button onClick={handlePrint}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#4a6da7] text-white hover:bg-[#3d5c8f]">
             <Printer size={13} /> Print / Save PDF
@@ -3278,7 +3306,7 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
       <div className="flex justify-center overflow-auto bg-stone-200/70 p-6 print:block print:overflow-visible print:bg-white print:p-0">
         <div
           className="shrink-0 bg-white shadow-[0_2px_16px_rgba(22,51,94,0.18)] print:shadow-none print:p-0"
-          style={previewScale ? paperStyle(SCREEN_ZOOM) : undefined}>
+          style={previewScale ? paperStyle(zoom) : undefined}>
           {/* Padding goes to nothing once a scale is known, because print
               zeroes it too — the margin is the page's, drawn by the sheet
               above rather than by this element. Measured the same way in both
@@ -3291,7 +3319,7 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
             adjustments={adjustments} loans={loans} dateJoined={dateJoined}
             postings={postings} producedStamp={producedStamp}
             style={previewScale
-              ? sheetStyle(previewScale, SCREEN_ZOOM)
+              ? sheetStyle(previewScale, zoom)
               : { maxWidth: 1400, margin: "0 auto" }} />
         </div>
       </div>

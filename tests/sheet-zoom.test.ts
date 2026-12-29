@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   zoomIn, zoomOut, settle, zoomLabel, canZoomIn, canZoomOut,
-  FIT, SCREEN_ZOOM, MIN_ZOOM, MAX_ZOOM, ZOOM_STOPS,
+  FIT, SCREEN_ZOOM, MIN_ZOOM, MAX_ZOOM, ZOOM_STOPS, isZoomKey, zoomForKey,
 } from "@/lib/payroll/sheet-zoom";
 
 test("zooming walks the stops and lands on 100%", () => {
@@ -55,4 +55,33 @@ test("the label reads as a percentage", () => {
   assert.equal(zoomLabel(1), "100%");
   assert.equal(zoomLabel(0.75), "75%");
   assert.equal(zoomLabel(2.5), "250%");
+});
+
+// ── The keyboard ─────────────────────────────────────────────────────────
+//
+// Two windows answer these keys and they have to answer them the same way.
+
+test("the zoom keys are the ones a browser's own zoom uses", () => {
+  // Both halves of each pair: + and = share a key on most keyboards, and so
+  // do - and _, so a user holding shift still means the same thing.
+  for (const k of ["+", "=", "-", "_", "0"]) assert.ok(isZoomKey(k), k);
+  for (const k of ["a", "Escape", "ArrowLeft", "f", "1"]) assert.equal(isZoomKey(k), false, k);
+});
+
+test("the keys move the zoom the way the buttons do", () => {
+  assert.equal(zoomForKey("+", SCREEN_ZOOM), FIT);
+  assert.equal(zoomForKey("=", SCREEN_ZOOM), FIT);
+  assert.equal(zoomForKey("-", FIT), SCREEN_ZOOM);
+  assert.equal(zoomForKey("_", FIT), SCREEN_ZOOM);
+  // 0 is the way back, and it goes where a statement opens — not to the
+  // printed size, which is a size nobody asked to be returned to.
+  assert.equal(zoomForKey("0", 3), SCREEN_ZOOM);
+});
+
+test("a key that is not a zoom key leaves the zoom where it was", () => {
+  // The handlers call this inside a state updater, so returning the zoom
+  // unchanged rather than null is what keeps an unrelated key from blanking
+  // it. Worth pinning: a null here would be a crash two files away.
+  assert.equal(zoomForKey("ArrowRight", 1.5), 1.5);
+  assert.equal(zoomForKey("Escape", SCREEN_ZOOM), SCREEN_ZOOM);
 });

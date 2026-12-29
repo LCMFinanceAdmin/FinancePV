@@ -70,8 +70,11 @@ const body = renderToStaticMarkup(h(Fragment, null,
         current: jumpTargets[0],
         onQuery: noop, onOpen: noop, onPick: noop,
       }))),
+  // Full height, because the panel inside is 96vh: in a shorter frame it is
+  // centred on a box smaller than itself and the toolbar — the part worth
+  // looking at — is clipped off the top.
   section("The viewer — zoom, full screen, Print and PDF",
-    h("div", { className: "h-[480px]" },
+    h("div", { className: "h-screen" },
       h(YearlySheetsModal, { employees: people, filterNote: "pastor · office", onClose: noop }))),
   section("The summary dialog — All is the default, every option carries its count",
     h("div", { className: "h-[480px]" },

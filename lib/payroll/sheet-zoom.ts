@@ -58,3 +58,39 @@ export const canZoomOut = (z: number) => z > MIN_ZOOM + 1e-9;
 export function zoomLabel(z: number): string {
   return `${Math.round(z * 100)}%`;
 }
+
+// ── The keyboard ─────────────────────────────────────────────────────────
+
+/**
+ * The keys that zoom, and what each does.
+ *
+ * Here rather than in each window's key handler so that +, - and 0 do the
+ * same thing in both of them. Asking first and applying second, rather than
+ * one function doing both, because whether to swallow the keypress is known
+ * from the key alone while what to do with it needs the zoom it finds -- and
+ * the zoom it finds is only safe to read inside a state updater, which is no
+ * place to be calling preventDefault.
+ */
+export function isZoomKey(key: string): boolean {
+  return key === "+" || key === "=" || key === "-" || key === "_" || key === "0";
+}
+
+/** The same keys, applied to the zoom they found. An unrelated key is left alone. */
+export function zoomForKey(key: string, zoom: number): number {
+  if (key === "+" || key === "=") return zoomIn(zoom);
+  if (key === "-" || key === "_") return zoomOut(zoom);
+  if (key === "0") return SCREEN_ZOOM;
+  return zoom;
+}
+
+/**
+ * Whether a key event landed somewhere the user is typing.
+ *
+ * Every shortcut on these two windows needs the same answer first: a name
+ * being typed into the jump-to box is a name, not a shortcut, and 0 in a
+ * year field is a year.
+ */
+export function isTyping(target: EventTarget | null): boolean {
+  const el = target as (EventTarget & { tagName?: string; isContentEditable?: boolean }) | null;
+  return !!el && (el.tagName === "INPUT" || el.tagName === "SELECT" || !!el.isContentEditable);
+}
