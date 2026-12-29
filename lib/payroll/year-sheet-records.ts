@@ -27,6 +27,7 @@ import { installmentForMonth } from "@/lib/payroll/loan";
 import { pcbForMonth } from "@/lib/payroll/pcb";
 import { bonusPcbForYear } from "@/lib/payroll/bonus-tax";
 import { inForceOrEarliest } from "@/lib/payroll/salary-in-force";
+import { incrementSchedule } from "@/lib/payroll/increment-scale";
 import {
   thirteenthMonthFor, thirteenthMonthPartsForYear, THIRTEENTH_BASE_FROM_YEAR,
 } from "@/lib/payroll/thirteenth-month";
@@ -118,6 +119,17 @@ export function adjustmentsForMonth(
     }));
 }
 
+/**
+ * The first year increments are projected by the rule below rather than by
+ * copying the stored column once.
+ *
+ * 2027, because 2026 is paid, filed and closed: the figures in it are what
+ * went out, and a later reading of the rules does not get to revise them. Any
+ * correction lands in 2027 and after. The same reason and the same year as
+ * BONUS_PCB_FROM_YEAR.
+ */
+export const INCREMENT_PROJECTION_FROM_YEAR = 2027;
+
 export function yearSheetEngine(src: YearSheetSource): YearSheetEngine {
   const {
     emp, salaries, year, rates, bands, payrollCategory, customItems,
@@ -145,12 +157,87 @@ export function yearSheetEngine(src: YearSheetSource): YearSheetEngine {
         return y !== null && y < year;
       }) ?? null;
 
-  /** A year nobody has revised yet, shown as though they had. */
-  const projectedIncrement = (() => {
-    const inForce = salaryInForceFor(1);
-    if (!inForce) return 0;
-    return Number(inForce.increment_current) || 0;
+  /**
+   * The awards that have fallen due since the row in force was keyed.
+   *
+   * This used to read the stored `increment_current` and add it once. That was
+   * wrong twice over. Somebody never yet awarded has nought in that column, so
+   * nought was projected and they never received a first increment at all --
+   * seventeen people, in 2027 and in every year after it. And because the
+   * figure came off the stored row rather than off the years elapsed, it added
+   * exactly ONE award however many periods had opened: everybody's sheet was
+   * identical from 2028 to 2030, increments having silently stopped.
+   *
+   * What it does now, in the order the church's own rules put it:
+   *
+   *   1. SOMEBODY ALREADY ON AN AMOUNT KEEPS IT. Whatever is in the column is
+   *      what they go on receiving, once per period. Most parish workers are
+   *      on RM 15, 20, 25, 27 or 35 against a scale that says 60 -- the keyed
+   *      figure came off the paper record and the scale must not overwrite it.
+   *      `increment_carried` stands in where `increment_current` is empty but
+   *      awards were plainly made before: that is the amount they got last
+   *      time.
+   *   2. SOMEBODY NEVER AWARDED FOLLOWS THE SCALE. Only then is
+   *      `incrementSchedule` consulted, which is the written policy by
+   *      category and year of service, counting from `increment_count_from`
+   *      where the record carries one.
+   *   3. EVERY PERIOD SINCE THE ROW GETS ONE. Three years unrevised is three
+   *      awards, not one.
+   *
+   * increment-scale.ts says it awards nothing, and means it: an increment is
+   * the church's decision, not an arithmetic consequence. That still holds for
+   * anybody with a figure on file, because theirs wins here. The scale is
+   * reached for only where the alternative is printing nothing at all.
+   */
+  const projection = (() => {
+    if (revisionForYear) return null;
+    const base = salaryInForceFor(1) ?? salaryInForceFor(12);
+    if (!base) return null;
+    const awardedFor = incrementAwardYear(
+      base.effective_from, emp.date_commenced, emp.increment_month_override);
+    if (awardedFor === null) return null;
+    const due = year - awardedFor;              // periods opened since the row
+    if (due <= 0) return null;
+
+    // A closed book does not move. Before 2027 the older reading stands, in
+    // full: one award, taken from the stored column, and only where a revision
+    // from an earlier year is being continued. Measured -- without this, two
+    // people's 2026 rose, one of them by RM 4,320, because their rows predate
+    // 2026 and the rule below would compound awards backwards into a year
+    // already paid and filed. See BONUS_PCB_FROM_YEAR, the same decision.
+    if (year < INCREMENT_PROJECTION_FROM_YEAR) {
+      if (!continuingFrom) return null;
+      const stored = Number(base.increment_current) || 0;
+      return stored > 0 ? { current: stored, earlier: 0 } : null;
+    }
+
+    // Their own figure, if they have one. Carried stands in for current.
+    const own = Number(base.increment_current) || Number(base.increment_carried) || 0;
+    const amounts: number[] = [];
+    if (own > 0) {
+      for (let i = 0; i < due; i++) amounts.push(own);
+    } else {
+      const schedule = incrementSchedule(emp.date_commenced, { year, month: effMonth }, {
+        category: payrollCategory,
+        incrementMonthOverride: emp.increment_month_override,
+        countFrom: emp.increment_count_from,
+      });
+      if (!schedule) return null;               // no scale, no commencement: silence
+      amounts.push(...schedule.awards.slice(-due).map(a => a.amount));
+    }
+    if (!amounts.length) return null;
+    return {
+      current: amounts[amounts.length - 1]!,
+      earlier: round2(amounts.slice(0, -1).reduce((a, b) => a + b, 0)),
+    };
   })();
+
+  /**
+   * This period's assumed award on its own, for the note on the employee page
+   * and for deciding whether a December row is worth synthesising. Nought
+   * where nothing is being projected, which is what both readers expect.
+   */
+  const projectedIncrement = projection?.current ?? 0;
 
   /**
    * The salary each month is computed from — the stored row, or the assumed
@@ -160,13 +247,14 @@ export function yearSheetEngine(src: YearSheetSource): YearSheetEngine {
    */
   const salaryForMonth = (m: number): PayrollSalary | null => {
     const s = salaryInForceFor(m);
-    if (!s || !continuingFrom || projectedIncrement <= 0) return s;
+    if (!s || !projection) return s;
     return {
       ...s,
-      // Last year's award has become part of what has accumulated, and this
-      // year's is the assumed one on top of it.
-      increment_carried: round2(Number(s.increment_carried) + Number(s.increment_current)),
-      increment_current: projectedIncrement,
+      // Every award before this period has become part of what has
+      // accumulated, and this period's sits on top of it.
+      increment_carried: round2(
+        Number(s.increment_carried) + Number(s.increment_current) + projection.earlier),
+      increment_current: projection.current,
       // Dated to the increment month, so a July-cycle award is still withheld
       // in the January to June before its period opens.
       effective_from: `${year}-${String(effMonth).padStart(2, "0")}-01`,
