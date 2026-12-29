@@ -6,10 +6,11 @@
 // closes at 75. It had no test and no comment, and the convention it uses
 // arrived as a side effect of computing age by month rather than by day.
 //
-// These pin it. Not because it is known to be right -- Finance has keyed the
-// other reading once, and PERKESO's tables are silent on the month -- but so
-// that nobody changes it by accident, and so that changing it on purpose is a
-// decision somebody has to come here and make. See the comment on `ageAt`.
+// These pin it. The convention is now confirmed, in December 2026: in the
+// month somebody turns 60 they are already on Category 2, injury only and no
+// employee share, and EIS has stopped. So these tests assert the rule rather
+// than merely fencing it, and the three 2026 adjustments that were keyed the
+// other way are known to have been wrong. See the comment on `ageAt`.
 //
 // Every date below is invented. Real dates of birth belong in the database,
 // never in a test file.

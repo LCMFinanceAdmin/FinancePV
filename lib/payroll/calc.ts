@@ -1418,31 +1418,36 @@ export function calcLine(input: CalcInput): CalcLine {
  * closes at 75. Every one of those is a statutory boundary and this line is
  * where the payroll puts it.
  *
- * AND IT IS NOT SETTLED. Finance has keyed the other reading once. For one
- * employee who reached 60 partway through a month in 2026, three adjustments
- * put the EIS, both sides, and the employee's SOCSO share back for that
- * month -- contributing through the birthday month and stopping the month
- * after. It is the only disagreement the over-60 audit finds in the whole of
- * 2026, and nothing in this codebase, the migrations or docs/ says which
- * reading was chosen or by whom. The convention here arrived as a side
- * effect of computing age by month, not as anybody's decision.
+ * AND IT IS SETTLED, as of December 2026: in the month somebody turns 60 they
+ * are already on Category 2. The contribution for the birthday month itself
+ * is injury-only, with no employee share, and EIS has stopped by then. The
+ * convention above is therefore correct and the two people who reach 60 in
+ * late 2027 need nothing keyed for them.
  *
- * That month is also internally contradictory as it stands: the employer is
- * already at the injury-only rate while the employee's own share is back on.
- * PERKESO's Category 2 is injury only AND no employee share, so those two go
- * together on either reading of the boundary.
+ * It had arrived as a side effect of computing age by month rather than as
+ * anybody's decision, and PERKESO's published tables give the rates at 60
+ * while saying nothing about the month the change lands in, so for a while
+ * this comment recorded a question instead of an answer. The question was put
+ * and this is the answer; what follows is what the answer costs.
  *
- * PERKESO's own published tables say what the rates are at 60 and are silent
- * on the month the change lands in. Secondary payroll guidance splits both
- * ways. Until somebody puts the question to PERKESO, this comment is the only
- * record that a decision is owed. It falls due again twice in late 2027,
- * when two more people reach 60 partway through a month.
+ * FINANCE KEYED THE OTHER READING ONCE, and those entries are now known to be
+ * wrong. For one employee who reached 60 partway through a month in 2026,
+ * three adjustments put the EIS, both sides, and the employee's SOCSO share
+ * back for that month -- contributing through the birthday month and stopping
+ * the month after. On the settled rule none of those three contributions was
+ * due. It is the only disagreement the over-60 audit finds in the whole of
+ * 2026. The 2026 book is closed, so they stay where they are and the
+ * over-payment is a matter to raise with PERKESO, not to reverse here.
  *
- * If the answer turns out to be the month after, the fix belongs on the rate
- * schedule beside `epf_step_down_age`, not in a second copy of this helper --
- * and that year's three adjustments come out in the same breath, because the
- * rule would then give natively what they were keyed to add. They come out on
- * the other reading too; only the rule's default differs.
+ * That month was internally contradictory as keyed, which is the tell: the
+ * employer sat at the injury-only rate while the employee's own share was
+ * back on. Category 2 is injury only AND no employee share, so those two go
+ * together on either reading of the boundary, and no reading produces what
+ * was keyed.
+ *
+ * The rule lives here and in one place only. Were it ever to change, it
+ * belongs on the rate schedule beside `epf_step_down_age` rather than in a
+ * second copy of this helper. tests/age-boundary.test.ts pins it.
  */
 export function ageAt(dob: string | null, year: number, month: number): number {
   if (!dob) return 0;
