@@ -4,6 +4,7 @@ import type { Style } from "@react-pdf/types";
 import type { PayrollEmployee, PayrollEmployeeCustomItem, PayrollAdjustment, EmployeeLoan } from "@/lib/types";
 import { makeUpRows, otherInGrossByMonth } from "@/lib/payroll/gross-make-up";
 import { profileRows } from "@/lib/payroll/statement-profile";
+import { HEAD_WIDTH } from "@/lib/payroll/sheet-widths";
 import { postingHistory, inYears, type PostingRow } from "@/lib/church/postings";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
 import { monthsLabel, MONTH_SHORT, num } from "@/lib/payroll/sheet-format";
@@ -80,17 +81,23 @@ const BASE = {
   // Half again on the title, and it names the year rather than leaving it to
   // a caption underneath. It is the one line read from across a desk.
   title: { fontSize: 22.5, fontFamily: "Helvetica-Bold", color: S800, marginBottom: 2 },
-  secBar: { backgroundColor: B, color: W, fontSize: 6.5, fontFamily: "Helvetica-Bold", padding: "3 6", textTransform: "uppercase", letterSpacing: 0.8 },
+  // The two bands above the table take two thirds of the page and sit in
+  // the middle of it, the way the printed sheet draws them -- see
+  // lib/payroll/sheet-widths. The band, the table under it and the postings
+  // below all carry it, because the first is a sibling of the second rather
+  // than its heading and a full-width bar over a two-thirds table would read
+  // as a mistake.
+  secBar: { width: HEAD_WIDTH, alignSelf: "center", backgroundColor: B, color: W, fontSize: 6.5, fontFamily: "Helvetica-Bold", padding: "3 6", textTransform: "uppercase", letterSpacing: 0.8 },
   pRow: { flexDirection: "row", borderBottom: `0.5 solid ${S200}` },
   pLbl: { width: "18%", backgroundColor: S50, padding: "3 6", color: S500, fontSize: 6.5 },
   pVal: { width: "32%", padding: "3 6", fontFamily: "Helvetica-Bold", color: S800, fontSize: 6.5 },
-  pTable: { border: `1 solid ${S200}`, marginBottom: 7 },
+  pTable: { width: HEAD_WIDTH, alignSelf: "center", border: `1 solid ${S200}`, marginBottom: 7 },
   // The second line under a value: the engagement being paid, where it is
   // not the day the church first knew them.
   pNote: { fontFamily: "Helvetica", fontSize: 5, color: S500 },
 
   // ── Postings ────────────────────────────────────────────────────────────
-  postBox: { marginBottom: 7 },
+  postBox: { width: HEAD_WIDTH, alignSelf: "center", marginBottom: 7 },
   postHd: { fontSize: 5, fontFamily: "Helvetica-Bold", color: S500, letterSpacing: 1, marginBottom: 2 },
   postRow: { flexDirection: "row", border: `0.5 solid ${S200}`, borderBottomWidth: 0 },
   postRowAlt: { flexDirection: "row", border: `0.5 solid ${S200}`, borderBottomWidth: 0, backgroundColor: S50 },
@@ -207,6 +214,10 @@ function stylesFor(scale: number): SheetStyles {
 }
 
 // Fixed column widths (pt). A4 landscape usable ≈ 796pt; these sum to 590 leaving ~206pt for custom cols.
+// 590 of 796 is about three quarters, which is where the printed sheet's
+// MONTHS_WIDTH came from: this table has always been drawn narrower than the
+// page and the other rendering was the one out of step. See
+// lib/payroll/sheet-widths.
 // A heavier rule where one scheme ends and the next begins. SKBBK is not a
 // boundary: it keeps its own column and tint, but it is filed on the same
 // PERKESO schedule as SOCSO, so a rule either side would cut it off from what

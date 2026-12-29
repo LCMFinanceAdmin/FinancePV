@@ -23,45 +23,11 @@ import { makeUpRows, otherInGrossByMonth, type MakeUpRow } from "@/lib/payroll/g
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
 import { postingHistory, inYears, type PostingRow } from "@/lib/church/postings";
 import { profileRows } from "@/lib/payroll/statement-profile";
+import { MONTHS_WIDTH, HEAD_WIDTH } from "@/lib/payroll/sheet-widths";
 import type { CalcLine, GrossBreakdown } from "@/lib/payroll/calc";
 import type {
   PayrollEmployee, PayrollEmployeeCustomItem, PayrollAdjustment, EmployeeLoan,
 } from "@/lib/types";
-
-/**
- * How much of the page the months table takes.
- *
- * Stretched to fill it, twelve columns of eight-character figures carried
- * about seventy points of air each, and a row read left to right -- the
- * gross, the five things that come off it, the net -- was read across four
- * inches of nothing. Three quarters is where the PDF attachment has always
- * drawn it (590pt of 796 usable), so this is the two renderings of the same
- * statement agreeing rather than a new opinion about either.
- *
- * A target, not a cap. A statement carrying EPL, PTPTN and three custom
- * columns needs more room than this and takes it: no browser lays a table
- * out narrower than the figures in it, which is what keeps a column from
- * wrapping "2,710.00" onto two lines to honour a percentage.
- */
-const MONTHS_WIDTH = "75%";
-
-/**
- * How much of the page the two bands above the table take.
- *
- * The profile and the postings, which are label-and-value rather than
- * figures: stretched across the page a label sat four inches from the thing
- * it labelled, and the eye had to travel the width of A4 to read "Bank" and
- * the account number as one fact.
- *
- * Narrower than the months table below them on purpose. A figure cannot wrap
- * -- 2,710.00 has nowhere to break -- so the table takes whatever width it
- * is given and the columns simply close up. These do wrap, at every space,
- * so the room taken off them comes back as height. The sheet is then fitted
- * to its page by shrinking the type, which means width taken off these two
- * is paid for by every figure in the table getting smaller. Two thirds is
- * where that stops being a good trade.
- */
-const HEAD_WIDTH = "65%";
 
 export interface YearlySheetViewProps {
   emp: PayrollEmployee;
