@@ -15,6 +15,7 @@ import { thirteenthMonthFor, type ThirteenthEntitlement } from "@/lib/payroll/th
 import { bonusPcbForYear } from "@/lib/payroll/bonus-tax";
 import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
 import type { PcbBand, PcbReliefs } from "@/lib/payroll/pcb-suggest";
+import { toPcbBands, toPcbReliefs } from "@/lib/payroll/pcb-rows";
 import { logPayrollAudit } from "@/lib/payroll/audit";
 import { dueFromBalance } from "@/lib/payroll/loan";
 import { ptptnDue, type PtptnDirection, type PtptnDeduction } from "@/lib/payroll/ptptn";
@@ -176,19 +177,8 @@ export default function PayrollRunDetailPage() {
     const schedule = scheduleFor((rateRow as RateRow[]) ?? [], (bandRows as (ContributionBand & { year: number })[]) ?? [], runRow.year);
     setRates(schedule.rates);
     setBands(schedule.bands);
-    setPcbBands(((pcbBandRows ?? []) as Record<string, unknown>[]).map(b => ({
-      from: Number(b.from_amount), to: b.to_amount === null ? null : Number(b.to_amount),
-      m: Number(b.m), ratePct: Number(b.rate_pct),
-      bCat13: Number(b.b_cat_1_3), bCat2: Number(b.b_cat_2),
-    })));
-    setPcbReliefs(pcbReliefRow ? {
-      individual: Number((pcbReliefRow as Record<string, unknown>).individual),
-      spouse: Number((pcbReliefRow as Record<string, unknown>).spouse),
-      perChild: Number((pcbReliefRow as Record<string, unknown>).per_child),
-      perChildInCollege: Number((pcbReliefRow as Record<string, unknown>).per_child_college),
-      epfCap: Number((pcbReliefRow as Record<string, unknown>).epf_cap),
-      minimumWithheld: Number((pcbReliefRow as Record<string, unknown>).minimum_withheld),
-    } : null);
+    setPcbBands(toPcbBands(pcbBandRows as Record<string, unknown>[] | null));
+    setPcbReliefs(toPcbReliefs(pcbReliefRow as Record<string, unknown> | null));
     setEmployees((emps as PayrollEmployee[]) ?? []);
     setCategoryByPerson(Object.fromEntries(
       ((persons as { id: string; category: string | null }[]) ?? [])

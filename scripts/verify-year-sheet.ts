@@ -24,6 +24,9 @@ import { yearSheetEngine } from "@/lib/payroll/year-sheet-records";
 import { scheduleFor } from "@/lib/payroll/statutory-year";
 import { itemAppliesToMonth } from "@/lib/payroll/custom-items";
 import { ptptnForYear } from "@/lib/payroll/ptptn";
+import { toPcbBands, toPcbReliefs } from "@/lib/payroll/pcb-rows";
+import { bandFor } from "@/lib/payroll/pcb-suggest";
+import { BONUS_PCB_FROM_YEAR } from "@/lib/payroll/calc";
 import type { PayrollEmployee, PayrollEmployeeCustomItem, PayrollSalary } from "@/lib/types";
 
 const YEAR = Number(process.argv.find(a => /^\d{4}$/.test(a))) || new Date().getFullYear();
@@ -97,8 +100,14 @@ for (const emp of d.employees as unknown as PayrollEmployee[]) {
       .map(l => ({ ...l, repayments: d.repayments.filter(r => r.loan_id === l.id) })) as never,
     unpaidByMonth: unpaidByMonth as never,
     ptptnAmounts: amounts, paidPcb: {}, keyedPcb,
-    pcbBands: d.pcb_bands.filter(b => b.year === year) as never,
-    pcbReliefs: (d.pcb_reliefs.find(r => r.year === year) ?? null) as never,
+    // Mapped through lib/payroll/pcb-rows, like the app. This file used to
+    // cast the rows the way the batch printer did, which is exactly why it
+    // reported eighty-five clean sheets while every thirteenth month on
+    // them was showing no tax: the checker shared the bug it was checking
+    // for. A verifier that reaches for the data its own way is worth
+    // having; one that copies the mistake is worth less than nothing.
+    pcbBands: toPcbBands(d.pcb_bands.filter(b => Number(b.year) === year)) as never,
+    pcbReliefs: toPcbReliefs(d.pcb_reliefs.find(r => Number(r.year) === year)) as never,
   });
   checked++;
   const who = `${emp.emp_no} ${emp.full_name}`;
@@ -117,6 +126,34 @@ for (const emp of d.employees as unknown as PayrollEmployee[]) {
       - l.customDeductions + l.customAllowances + l.netAdjustment);
     if (off !== round2(l.net)) say(who, `month ${m}: net is ${round2(l.net)}, the deductions say ${off}`);
   });
+
+  /**
+   * The thirteenth month's tax, against the tables rather than against the
+   * sheet's own answer.
+   *
+   * Internal consistency never catches a tax of nought: nought is
+   * consistent with everything. So this asks the bands directly -- does the
+   * year's chargeable income land in a band at all -- and says so when a
+   * sheet shows no tax on a bonus for somebody who is plainly taxed.
+   */
+  const t = sheet.thirteenth;
+  if (t && year >= BONUS_PCB_FROM_YEAR) {
+    const bandsNow = toPcbBands(d.pcb_bands.filter(b => Number(b.year) === year));
+    const rel = toPcbReliefs(d.pcb_reliefs.find(r => Number(r.year) === year));
+    if (bandsNow.length === 0 || !rel) {
+      say(who, `${year} has no PCB bands or reliefs keyed, so no bonus tax can be worked out`);
+    } else {
+      const ordinary = sheet.monthLines.reduce((a, l) => a + l.gross, 0);
+      const ordEpf = sheet.monthLines.reduce((a, l) => a + l.epf.ee, 0);
+      const p = round2(ordinary + t.gross - Math.min(rel.epfCap, ordEpf + t.epf.ee) - rel.individual);
+      // Only where the year is unambiguously taxable. Somebody near the
+      // threshold can legitimately show nought and is not worth a warning.
+      if (p > 50000 && t.pcb === 0 && bandFor(p, bandsNow)) {
+        say(who, `thirteenth month shows no PCB, but the year's P is ${p} `
+          + `which is inside a band -- a bonus of ${round2(t.gross)} should carry tax`);
+      }
+    }
+  }
 
   const printed = PRINTED[emp.emp_no];
   if (printed) {

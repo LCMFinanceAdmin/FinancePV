@@ -47,7 +47,8 @@ import {
   ageAt, calcLine, grossForMonth, incrementEffectiveMonth,
   type ContributionBand, type RateConfig,
 } from "@/lib/payroll/calc";
-import { bandFor, categoryFor, roundPcb, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
+import { bandFor, categoryFor, roundPcb, type PcbBand } from "@/lib/payroll/pcb-suggest";
+import { toPcbBands, toPcbReliefs } from "@/lib/payroll/pcb-rows";
 import { itemsForRun, toCalcItem, type ItemPeriod } from "@/lib/payroll/custom-items";
 import { scheduleYearFor } from "@/lib/payroll/statutory-year";
 import type { EmploymentType } from "@/lib/types";
@@ -152,16 +153,8 @@ async function main() {
     console.error("No PCB bands or reliefs for " + YEAR + ". Nothing can be computed.");
     process.exit(1);
   }
-  const pcbBands: PcbBand[] = pcbBandRows.map(b => ({
-    from: n(b.from_amount), to: b.to_amount == null ? null : n(b.to_amount),
-    m: n(b.m), ratePct: n(b.rate_pct), bCat13: n(b.b_cat_1_3), bCat2: n(b.b_cat_2),
-  })).sort((a, b) => a.from - b.from);
-  const rl = reliefRows[0];
-  const reliefs: PcbReliefs = {
-    individual: n(rl.individual), spouse: n(rl.spouse),
-    perChild: n(rl.per_child), perChildInCollege: n(rl.per_child_college),
-    epfCap: n(rl.epf_cap), minimumWithheld: n(rl.minimum_withheld),
-  };
+  const pcbBands: PcbBand[] = toPcbBands(pcbBandRows).sort((x, y) => x.from - y.from);
+  const reliefs = toPcbReliefs(reliefRows[0])!;
 
   const salFor = (id: string) => salaries
     .filter(s => s.employee_id === id)

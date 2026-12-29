@@ -18,7 +18,7 @@ import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
 import { itemAppliesToMonth } from "@/lib/payroll/custom-items";
 import { ptptnForYear, type PtptnRecord, type PtptnDeduction } from "@/lib/payroll/ptptn";
 import { baseSalaryOn, type QualificationRung, type SalaryPoint } from "@/lib/payroll/qualification-scale";
-import { type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
+import { toPcbBands, toPcbReliefs } from "@/lib/payroll/pcb-rows";
 import { incrementEffectiveMonth, type ContributionBand } from "@/lib/payroll/calc";
 import type { PostingRow } from "@/lib/church/postings";
 import type {
@@ -103,10 +103,14 @@ export async function loadYearSheets(
     supabase.from("payroll_statutory_rates").select("*").then(r => (r.data ?? []) as RateRow[]),
     supabase.from("payroll_contribution_bands").select("*").order("wage_from")
       .then(r => (r.data ?? []) as (ContributionBand & { year: number })[]),
+    // Mapped, not cast. These columns are snake_case and PcbBand is not;
+    // casting produced bands whose `from` was undefined, which matched no
+    // band, which made the thirteenth month's tax nought on every statement
+    // this printer draws. See lib/payroll/pcb-rows.
     supabase.from("payroll_pcb_bands").select("*").eq("year", year).order("from_amount")
-      .then(r => (r.data ?? []) as PcbBand[]),
+      .then(r => toPcbBands(r.data as Record<string, unknown>[] | null)),
     supabase.from("payroll_pcb_reliefs").select("*").eq("year", year).maybeSingle()
-      .then(r => (r.data ?? null) as PcbReliefs | null),
+      .then(r => toPcbReliefs(r.data as Record<string, unknown> | null)),
     supabase.from("qualifications").select("code, label, rank").order("rank")
       .then(r => (r.data ?? []) as QualificationRung[]),
     supabase.from("qualification_salary_points").select("qualification_code, base_salary, effective_from")

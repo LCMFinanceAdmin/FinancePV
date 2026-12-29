@@ -15,6 +15,7 @@ import { type PostingRow } from "@/lib/church/postings";
 import { itemAppliesToMonth } from "@/lib/payroll/custom-items";
 import { pcbForMonth } from "@/lib/payroll/pcb";
 import { suggestPcb, categoryFor, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
+import { toPcbBands, toPcbReliefs } from "@/lib/payroll/pcb-rows";
 import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
 import { pctOf } from "@/lib/payroll/people-summary";
 import { ptptnForYear, recordedBalance, needsAttention, type PtptnRecord, type PtptnDeduction } from "@/lib/payroll/ptptn";
@@ -529,19 +530,8 @@ export default function PayrollEmployeePage() {
     setLoanRepayments((reps as LoanRepayment[]) ?? []);
     setAllowances((allw as AllowancePv[]) ?? []);
     setAllowanceTemplate(((tmpl as Record<string, unknown>[]) ?? [])[0] ?? null);
-    setPcbBands(((bands ?? []) as Record<string, unknown>[]).map(b => ({
-      from: Number(b.from_amount), to: b.to_amount === null ? null : Number(b.to_amount),
-      m: Number(b.m), ratePct: Number(b.rate_pct),
-      bCat13: Number(b.b_cat_1_3), bCat2: Number(b.b_cat_2),
-    })));
-    setPcbReliefs(reliefRow ? {
-      individual: Number((reliefRow as Record<string, unknown>).individual),
-      spouse: Number((reliefRow as Record<string, unknown>).spouse),
-      perChild: Number((reliefRow as Record<string, unknown>).per_child),
-      perChildInCollege: Number((reliefRow as Record<string, unknown>).per_child_college),
-      epfCap: Number((reliefRow as Record<string, unknown>).epf_cap),
-      minimumWithheld: Number((reliefRow as Record<string, unknown>).minimum_withheld),
-    } : null);
+    setPcbBands(toPcbBands(bands as Record<string, unknown>[] | null));
+    setPcbReliefs(toPcbReliefs(reliefRow as Record<string, unknown> | null));
     setLoading(false);
     // `year` included: the MTD tables are keyed by year, so stepping the
     // sheet to another one has to fetch that year's bands and reliefs.
