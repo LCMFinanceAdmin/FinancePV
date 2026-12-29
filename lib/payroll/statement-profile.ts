@@ -10,6 +10,12 @@
  * Labels and values only. How wide a cell is, what colour the band is and
  * whether a note sits under a value in smaller type are each renderer's
  * business; what is said is not.
+ *
+ * Two kinds of thing are marked here rather than left to the renderers,
+ * because they are about the reader and not about the layout: `query`, a
+ * disagreement between records, and `screenOnly`, a cell that belongs in the
+ * internal view and not on the sheet an employee is handed. Both are
+ * honoured by leaving them out of the PDF.
  */
 import { fmtDate, ageFrom } from "@/lib/payroll/sheet-format";
 import { involvementFrom, lcmService, type PostingRow } from "@/lib/church/postings";
@@ -28,6 +34,18 @@ export interface ProfileCell {
   query?: string | null;
   /** Whether this cell should run across the rest of the row. */
   wide?: boolean;
+  /**
+   * Shown on screen, left off the paper -- like `query`, but for a whole
+   * cell rather than a note beside one.
+   *
+   * The Posting is the case this exists for. Where somebody serves is already
+   * set out in full in the POSTINGS band below, with the dates and the years
+   * served; repeating it as a single line above adds nothing, and for the
+   * people whose posting_type is unset it repeats it as an em dash, which
+   * reads on a payslip as though the church did not know where they work.
+   * Internally the one-line form is still worth having, so the view keeps it.
+   */
+  screenOnly?: boolean;
 }
 
 export function profileRows(
@@ -51,7 +69,7 @@ export function profileRows(
       { label: "IC No.", value: emp.ic_no || "\u2014" },
     ],
     [
-      { label: "Posting", value: posting },
+      { label: "Posting", value: posting, screenOnly: true },
       { label: "Date of Birth", value: fmtDate(emp.dob) + (emp.dob ? ` (age ${ageFrom(emp.dob)})` : "") },
     ],
     [

@@ -301,7 +301,13 @@ export interface YearlySheetPDFProps {
  */
 export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, dateJoined = null, postings = [], adjustments = [], loans = [], scale = 1 }: YearlySheetPDFProps) {
   const s = stylesFor(scale);
-  const profile = profileRows(emp, dateJoined, postings);
+  // What goes on the paper. A cell marked `screenOnly` is for the internal
+  // view and not for the sheet an employee is handed -- the Posting, whose
+  // every detail the POSTINGS band below already carries. A row left with no
+  // cells at all would print as an empty band, so it goes too.
+  const profile = profileRows(emp, dateJoined, postings)
+    .map(cells => cells.filter(c => !c.screenOnly))
+    .filter(cells => cells.length > 0);
   const served = postingHistory(postings);
   /** This year's corrections, in the three groups the printed sheet lists. */
   const statRevisions = statutoryRevisions(adjustments);
@@ -402,7 +408,11 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
           reads as well. This document used to carry a date commenced and
           nothing else while the sheet on the wall carried the service line,
           the EPF number and the bank -- the same statement saying different
-          things depending on how somebody came by it. */}
+          things depending on how somebody came by it.
+
+          The two readings differ in one direction only, and by declaration:
+          the paper drops what that module marks `screenOnly`. Anything else
+          added there appears in both, which is the point of the module. */}
       <Text style={s.secBar}>Employee Profile</Text>
       <View style={s.pTable}>
         {profile.map((cells, i) => (
