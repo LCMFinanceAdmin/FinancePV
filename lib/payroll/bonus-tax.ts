@@ -54,6 +54,7 @@ export interface BonusTaxEmployee {
   skbbk_opted_out?: boolean | null;
   is_foreigner?: boolean | null;
   eis_exempt?: boolean | null;
+  epf_employer_statutory_only?: boolean | null;
   epf_foreigner_elected?: boolean | null;
   epf_over60_contributing?: boolean | null;
   epf_retiree_contract?: boolean | null;
@@ -114,6 +115,7 @@ export function yearOfOrdinaryPay(
       voluntaryEpf: 0, manualPcb: 0, eplDeduction: 0, is13thMonth: false, month: m,
       skbbkOptedOut: !!emp.skbbk_opted_out, isForeigner: !!emp.is_foreigner,
     eisExempt: !!emp.eis_exempt,
+    epfEmployerStatutoryOnly: !!emp.epf_employer_statutory_only,
       epfForeignerElected: !!emp.epf_foreigner_elected,
       epfOver60Contributing: !!emp.epf_over60_contributing,
       epfRetireeContract: !!emp.epf_retiree_contract,
@@ -156,6 +158,7 @@ export function bonusPcbForYear(args: BonusTaxArgs): number {
     voluntaryEpf: 0, manualPcb: 0, eplDeduction: 0, is13thMonth: true,
     skbbkOptedOut: !!emp.skbbk_opted_out, isForeigner: !!emp.is_foreigner,
     eisExempt: !!emp.eis_exempt,
+    epfEmployerStatutoryOnly: !!emp.epf_employer_statutory_only,
     epfForeignerElected: !!emp.epf_foreigner_elected,
     epfOver60Contributing: !!emp.epf_over60_contributing,
     epfRetireeContract: !!emp.epf_retiree_contract,

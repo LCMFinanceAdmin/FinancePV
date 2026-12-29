@@ -975,7 +975,7 @@ export default function PayrollEmployeePage() {
       month: is13 ? undefined : m,
       payrollCategory, isOrangAsli: emp.is_orang_asli,
       voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
-      skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, eisExempt: emp.eis_exempt, epfForeignerElected: emp.epf_foreigner_elected,
+      skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, eisExempt: emp.eis_exempt, epfEmployerStatutoryOnly: emp.epf_employer_statutory_only, epfForeignerElected: emp.epf_foreigner_elected,
       epfOver60Contributing: emp.epf_over60_contributing,
       epfRetireeContract: emp.epf_retiree_contract,
       manualPcb: 0, eplDeduction: 0, is13thMonth: is13,
@@ -1459,6 +1459,12 @@ export default function PayrollEmployeePage() {
                     ? `Opted out — ${MONTH_SHORT[rates.skbbk_mandatory_to_month - 1]} ${year} and earlier still deducted`
                     : "Opted out"} />
               <Field label="EPF at 60+" value={epfAgeNote(emp.dob, emp.epf_over60_contributing)} />
+              {/* Only where it is set: a row saying "the usual" against eighty
+                  records is eighty lines saying nothing. */}
+              {emp.epf_employer_statutory_only && (
+                <Field label="Employer EPF"
+                  value="Statutory rate only — LCM's 3% top-up is not part of this engagement. Applies past retirement age." />
+              )}
               {/* Only where it is true: a row reading "Malaysian" against
                   eighty records is eighty lines saying nothing. */}
               {emp.is_foreigner && (
@@ -3785,7 +3791,7 @@ function RevisionModal({ employeeId, latest, emp, payrollCategory, rates, bands,
       voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
       skbbkOptedOut: emp.skbbk_opted_out, epfOver60Contributing: emp.epf_over60_contributing,
       epfRetireeContract: emp.epf_retiree_contract,
-      isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected, eisExempt: emp.eis_exempt,
+      isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected, eisExempt: emp.eis_exempt, epfEmployerStatutoryOnly: emp.epf_employer_statutory_only,
       manualPcb: 0, eplDeduction: 0, is13thMonth: false, rates, bands,
     });
     return { before, after, from: priced(before), to: priced(after), effMonth, effYear };

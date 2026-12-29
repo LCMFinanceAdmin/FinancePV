@@ -66,7 +66,7 @@ const DUMP_SQL = `select json_build_object(
   'employees', (select coalesce(json_agg(row_to_json(e)),'[]'::json) from (
       select pe.id, pe.emp_no, pe.full_name, pe.dob, pe.date_commenced, pe.resigned_date,
              pe.is_orang_asli, pe.is_foreigner, pe.epf_foreigner_elected, pe.eis_exempt,
-             pe.epf_retiree_contract,
+             pe.epf_retiree_contract, pe.epf_employer_statutory_only,
              pe.epf_over60_contributing, pe.epf_voluntary_ee_amount, pe.skbbk_opted_out,
              pe.increment_month_override, p.category as payroll_category
         from payroll_employees pe left join people p on p.id = pe.person_id) e),
@@ -86,6 +86,7 @@ interface Employee {
   dob: string | null; date_commenced: string | null; resigned_date: string | null;
   is_orang_asli: boolean; is_foreigner: boolean | null; epf_foreigner_elected: boolean | null;
   eis_exempt: boolean | null; epf_retiree_contract: boolean | null;
+  epf_employer_statutory_only: boolean | null;
   epf_over60_contributing: boolean | null; epf_voluntary_ee_amount: number | string;
   skbbk_opted_out: boolean; increment_month_override: number | null;
   payroll_category: string | null;
@@ -194,7 +195,7 @@ function audit(p: Payload, onlyYear: number | null): Finding[] {
       gross, age: ageAt(emp.dob, year, is13 ? 12 : month), month: is13 ? undefined : month,
       payrollCategory: emp.payroll_category, isOrangAsli: emp.is_orang_asli,
       voluntaryEpf: n(emp.epf_voluntary_ee_amount),
-      skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner ?? false, eisExempt: emp.eis_exempt ?? false,
+      skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner ?? false, eisExempt: emp.eis_exempt ?? false, epfEmployerStatutoryOnly: emp.epf_employer_statutory_only ?? false,
       epfForeignerElected: emp.epf_foreigner_elected ?? false,
       epfOver60Contributing: emp.epf_over60_contributing ?? false,
       epfRetireeContract: emp.epf_retiree_contract ?? false,

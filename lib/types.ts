@@ -647,6 +647,14 @@ export interface PayrollEmployee {
    * forward. A fact about a person belongs on the person.
    */
   eis_exempt?: boolean;
+  /**
+   * The statutory employer EPF only, without LCM's 3% top-up — migration 325.
+   *
+   * Read past retirement age, where the top-up is what separates the 7% from
+   * the 4%. Below it the rate is the rate and this does nothing. Does not
+   * touch the employee's own contribution, SOCSO, EIS or SKBBK.
+   */
+  epf_employer_statutory_only?: boolean;
   /** Aged 60+ and still making their own EPF contribution. Ignored below 60 and from 75. */
   epf_over60_contributing: boolean;
   /**
@@ -676,6 +684,8 @@ export interface PayrollStatutoryRates {
   year: number;
   epf_ee_under60: number; epf_er_under60: number;
   epf_ee_over60: number; epf_er_over60: number;
+  /** The employer rate past retirement age without LCM's top-up — migration 325. */
+  epf_er_over60_statutory: number | null;
   epf_ee_orang_asli: number; epf_er_orang_asli: number;
   /** Above this wage EPF's table steps in RM100 and the employer rate drops a point. */
   epf_wage_threshold: number;

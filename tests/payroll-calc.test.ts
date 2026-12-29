@@ -169,6 +169,74 @@ test("an election to keep contributing still overrides a retiree's contract", ()
   assert.deepEqual([out.epf.ee, out.epf.er], [286, 416]);
 });
 
+// ── The employer's top-up, withheld ─────────────────────────────────────
+//
+// Past retirement age the employer rate is 7%: the 4% the statute asks for
+// and 3% LCM adds of its own accord. One engagement carries only the
+// statutory part, and had no way to say so -- it was thirteen keyed
+// adjustments for a single year, which is why the next year reverted.
+
+test("the statutory-only flag drops the employer to 4%, and nothing else moves", () => {
+  const full = line({ gross: 2600, age: 69, payrollCategory: "PASTOR",
+                      epfRetireeContract: true });
+  const bare = line({ gross: 2600, age: 69, payrollCategory: "PASTOR",
+                      epfRetireeContract: true, epfEmployerStatutoryOnly: true });
+  assert.equal(full.epf.er, 182, "the nominal 4% + 3%");
+  assert.equal(bare.epf.er, 104, "the statutory 4% alone");
+  // Everything else is untouched. The employee's own contribution is nil past
+  // retirement either way, so the test that matters is the rest of the line.
+  assert.equal(bare.epf.ee, full.epf.ee);
+  assert.deepEqual([bare.socso.ee, bare.socso.er], [full.socso.ee, full.socso.er]);
+  assert.deepEqual([bare.eis.ee, bare.eis.er], [full.eis.ee, full.eis.er]);
+  assert.equal(bare.skbbk, full.skbbk);
+  // The employer's share is not the employee's: the net cannot move.
+  assert.equal(bare.net, full.net);
+});
+
+test("it does nothing below retirement age, where the rate is the rate", () => {
+  // A pastor of 45 is on the under-60 rates and this flag has no business
+  // reaching them. If it ever does, somebody has moved the check out of the
+  // retired branch and is quietly underpaying a serving pastor's EPF.
+  const serving = line({ gross: 2600, age: 45, payrollCategory: "PASTOR" });
+  const flagged = line({ gross: 2600, age: 45, payrollCategory: "PASTOR",
+                         epfEmployerStatutoryOnly: true });
+  assert.deepEqual(flagged, serving);
+});
+
+test("an election to keep contributing puts them back on the full rates", () => {
+  // Electing to contribute means not retired for EPF, so the question of the
+  // top-up does not arise -- the ordinary rate applies to both sides.
+  const out = line({ gross: 2600, age: 69, payrollCategory: "PASTOR",
+                     epfRetireeContract: true, epfEmployerStatutoryOnly: true,
+                     epfOver60Contributing: true });
+  assert.deepEqual([out.epf.ee, out.epf.er], [286, 416]);
+});
+
+test("a schedule that does not distinguish the two keeps the top-up", () => {
+  // The fallback leans the safe way on purpose: a missing statutory figure
+  // must not be read as a reason to withhold LCM's 3% from somebody.
+  const out = line({ gross: 2600, age: 69, payrollCategory: "PASTOR",
+                     epfRetireeContract: true, epfEmployerStatutoryOnly: true,
+                     rates: { ...DEFAULT_RATES, epf_er_over60_statutory: null } });
+  assert.equal(out.epf.er, 182, "the full rate, not nought");
+});
+
+test("unset, nobody is affected", () => {
+  // The column defaults to false for all eighty-five. A statement must read
+  // the same the day after the migration as the day before it.
+  const before = line({ gross: 2600, age: 69, payrollCategory: "PASTOR",
+                        epfRetireeContract: true });
+  const after = line({ gross: 2600, age: 69, payrollCategory: "PASTOR",
+                       epfRetireeContract: true, epfEmployerStatutoryOnly: false });
+  assert.deepEqual(after, before);
+});
+
+test("past 75 it is nought either way, not 4%", () => {
+  const out = line({ gross: 2600, age: 76, payrollCategory: "PASTOR",
+                     epfEmployerStatutoryOnly: true });
+  assert.equal(out.epf.er, 0, "EPF closes to both sides at 75");
+});
+
 test("a retiree's contract does not reopen EPF after 75", () => {
   const out = line({ gross: 2600, age: 76, payrollCategory: "PASTOR",
                      epfRetireeContract: true });

@@ -51,6 +51,7 @@ interface Employee {
   epf_over60_contributing: boolean | null; increment_month_override: number | null;
   is_foreigner: boolean | null; epf_foreigner_elected: boolean | null;
   eis_exempt: boolean | null; epf_retiree_contract: boolean | null;
+  epf_employer_statutory_only: boolean | null;
 }
 interface Salary {
   employee_id: string; effective_from: string; created_at?: string;
@@ -86,6 +87,7 @@ const DUMP_SQL = `select json_build_object(
              employment_type, is_pastor, is_staff, is_orang_asli, person_id,
              epf_voluntary_ee_amount, skbbk_opted_out, epf_over60_contributing,
              is_foreigner, epf_foreigner_elected, eis_exempt, epf_retiree_contract,
+             epf_employer_statutory_only,
              increment_month_override, fixed_pcb
       from payroll_employees) e),
   'salaries', (select coalesce(json_agg(row_to_json(s)),'[]'::json) from (
@@ -186,7 +188,7 @@ function audit(p: Payload): Finding[] {
       payrollCategory: categoryByPerson[emp.person_id ?? ""] ?? null,
       isOrangAsli: emp.is_orang_asli,
       voluntaryEpf: n(emp.epf_voluntary_ee_amount),
-      skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, eisExempt: emp.eis_exempt, epfForeignerElected: emp.epf_foreigner_elected,
+      skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, eisExempt: emp.eis_exempt, epfEmployerStatutoryOnly: emp.epf_employer_statutory_only, epfForeignerElected: emp.epf_foreigner_elected,
       epfOver60Contributing: emp.epf_over60_contributing ?? false,
       epfRetireeContract: emp.epf_retiree_contract ?? false,
       manualPcb: 0, eplDeduction: 0, is13thMonth: is13th,

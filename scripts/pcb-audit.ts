@@ -67,6 +67,7 @@ interface Emp {
   skbbk_opted_out: boolean; epf_over60_contributing: boolean;
   is_foreigner: boolean; epf_foreigner_elected: boolean;
   eis_exempt: boolean | null; epf_retiree_contract: boolean | null;
+  epf_employer_statutory_only: boolean | null;
   is_pastor: boolean; is_staff: boolean; designation: string | null;
 }
 /** A standing allowance or deduction, as the table keys it. */
@@ -133,6 +134,10 @@ async function main() {
   const rates: RateConfig = {
     epf_ee_under60: n(rr.epf_ee_under60), epf_er_under60: n(rr.epf_er_under60),
     epf_ee_over60: n(rr.epf_ee_over60), epf_er_over60: n(rr.epf_er_over60),
+    // Mapped by hand here, so a column added to the schedule and not added
+    // to this line arrives as undefined and the rule quietly falls back.
+    epf_er_over60_statutory: rr.epf_er_over60_statutory == null
+      ? null : n(rr.epf_er_over60_statutory),
     epf_ee_orang_asli: n(rr.epf_ee_orang_asli), epf_er_orang_asli: n(rr.epf_er_orang_asli),
     socso_ee: n(rr.socso_ee), socso_er: n(rr.socso_er), socso_er_over60: n(rr.socso_er_over60),
     socso_ceiling: n(rr.socso_ceiling), eis_rate: n(rr.eis_rate), eis_ceiling: n(rr.eis_ceiling),
@@ -222,10 +227,14 @@ async function main() {
         employmentType: (emp.employment_type || "PERMANENT") as EmploymentType,
         isOrangAsli: emp.is_orang_asli, voluntaryEpf: n(emp.epf_voluntary_ee_amount),
         manualPcb: 0, eplDeduction: 0, is13thMonth: false, month: m,
-        skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, eisExempt: emp.eis_exempt,
+        skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner,
+        // The dump carries these as nullable, the engine wants a boolean or
+        // nothing, and a null here would read as "no" either way.
+        eisExempt: !!emp.eis_exempt,
+        epfEmployerStatutoryOnly: !!emp.epf_employer_statutory_only,
         epfForeignerElected: emp.epf_foreigner_elected,
         epfOver60Contributing: emp.epf_over60_contributing,
-        epfRetireeContract: emp.epf_retiree_contract,
+        epfRetireeContract: !!emp.epf_retiree_contract,
         customItems: itemsForRun(myItems, YEAR, m).map(toCalcItem),
         rates, bands,
       });

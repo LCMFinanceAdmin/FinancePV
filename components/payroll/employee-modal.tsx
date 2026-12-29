@@ -199,6 +199,7 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
   const [epfOver60, setEpfOver60] = useState(existing?.epf_over60_contributing ?? false);
   // Retirement as a fact about the engagement rather than about the birthday.
   const [epfRetiree, setEpfRetiree] = useState(existing?.epf_retiree_contract ?? false);
+  const [epfStatutoryOnly, setEpfStatutoryOnly] = useState(existing?.epf_employer_statutory_only ?? false);
   const [dateCommenced, setDateCommenced] = useState(existing?.date_commenced ?? "");
   // The date on the confirmation letter. Dated ahead is the point of it: a
   // confirmation keyed the day it happens is one that was remembered, and the
@@ -569,6 +570,7 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
         skbbk_opted_out: !inSkbbk,
         epf_over60_contributing: epfOver60,
         epf_retiree_contract: epfRetiree,
+        epf_employer_statutory_only: epfStatutoryOnly,
         date_commenced: dateCommenced || null,
         confirmed_on: confirmedOn || null,
         increment_month_override: incrementOverride ? parseInt(incrementOverride) : null,
@@ -1187,6 +1189,23 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
                 title="A pastor who has retired and been re-engaged on a retired pastor's terms: the church pays the nominal 4% + 3% and they contribute nothing, whatever their age. Not the same as being on a contract — a pastor still serving can be on one too. Ticking the box above overrides this, for somebody who has chosen to keep contributing.">
                 <input type="checkbox" checked={epfRetiree} onChange={e => setEpfRetiree(e.target.checked)} /> On a retired pastor&rsquo;s contract
               </label>
+              {/* Past retirement age the employer rate is 7%: the 4% the
+                  statute asks for and 3% LCM adds of its own accord. An
+                  engagement that carries only the statutory part had no way to
+                  say so, and was being kept as keyed adjustments for one year
+                  at a time -- which is why the next year went back to 7%. */}
+              <label className="flex items-center gap-1.5 text-sm text-stone-700"
+                title="Past retirement age LCM pays 7% - the 4% the statute requires plus 3% of its own. Ticked, this engagement carries the statutory 4% only. Does nothing below retirement age, and does not touch the employee's own contribution, SOCSO, EIS or SKBBK.">
+                <input type="checkbox" checked={epfStatutoryOnly} onChange={e => setEpfStatutoryOnly(e.target.checked)} /> Employer pays the statutory EPF only
+              </label>
+              {epfStatutoryOnly && (
+                <p className="basis-full text-[10.5px] leading-snug text-stone-500">
+                  Past retirement age the employer pays the statutory rate alone, without
+                  LCM&rsquo;s 3%. Below that age it changes nothing, because the ordinary
+                  rate already applies. Both figures are on the{" "}
+                  <b>Statutory Rates</b> page.
+                </p>
+              )}
               {isForeigner && (
                 <label className="flex items-center gap-1.5 text-sm text-stone-700"
                   title="A foreign employee is not an EPF member by default. Elected, they pay the employee rate and LCM the flat monthly sum — set both on the Statutory Rates page.">

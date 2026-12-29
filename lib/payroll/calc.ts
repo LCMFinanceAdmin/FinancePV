@@ -26,6 +26,8 @@ export type { AdjustmentCategory };
 export interface RateConfig {
   epf_ee_under60: number; epf_er_under60: number;
   epf_ee_over60: number; epf_er_over60: number;
+  /** Employer rate past retirement age WITHOUT LCM's top-up. Null: no distinction kept. */
+  epf_er_over60_statutory?: number | null;
   epf_ee_orang_asli: number; epf_er_orang_asli: number;
   socso_ee: number; socso_er: number; socso_er_over60: number; socso_ceiling: number;
   eis_rate: number; eis_ceiling: number;
@@ -122,6 +124,8 @@ export interface RateConfig {
 export const DEFAULT_RATES: RateConfig = {
   epf_ee_under60: 0.11, epf_er_under60: 0.16,
   epf_ee_over60: 0.0, epf_er_over60: 0.07,
+  // The statutory part of that 0.07; LCM adds the other three points.
+  epf_er_over60_statutory: 0.04,
   epf_ee_orang_asli: 0.11, epf_er_orang_asli: 0.13,
   socso_ee: 0.005, socso_er: 0.0175, socso_er_over60: 0.0125, socso_ceiling: 6000,
   eis_rate: 0.002, eis_ceiling: 6000,
@@ -267,6 +271,22 @@ export interface CalcInput {
    * a person belongs on the person.
    */
   eisExempt?: boolean;
+  /**
+   * This engagement carries the statutory employer EPF only, not LCM's 3%.
+   *
+   * Past retirement age the employer rate is 7% -- the 4% the statute asks
+   * for and 3% LCM adds of its own accord -- and every one of the eleven
+   * people past that age receives it. One engagement appears to carry only
+   * the statutory part, and until migration 325 there was no way to say so:
+   * it was thirteen keyed adjustments for a single year, reason
+   * "Employer 4%", which is why the next year reverted to 7%.
+   *
+   * Read only where the person is already past retirement age, or on a
+   * retiree's contract. Below that the rate is the rate and this does
+   * nothing. It does not touch the employee's own contribution, which past
+   * retirement is nil in any case, nor SOCSO, EIS or SKBBK.
+   */
+  epfEmployerStatutoryOnly?: boolean;
   /**
    * An employee aged 60 or over who has chosen to keep contributing to EPF.
    *
@@ -445,6 +465,7 @@ export function resolveEpfRates(
     gross: number; age: number; isOrangAsli: boolean;
     payrollCategory: string | null; epfRetireeContract?: boolean;
     epfOver60Contributing?: boolean; isForeigner?: boolean; epfForeignerElected?: boolean;
+    epfEmployerStatutoryOnly?: boolean;
   },
   rates: RateConfig = DEFAULT_RATES,
 ): EpfRates {
@@ -523,7 +544,14 @@ export function resolveEpfRates(
   }
   // Retired, and not contributing. The nominal employer rate is 4% statutory
   // plus LCM's three either side of the threshold, so it does not step.
-  return { ee: rates.epf_ee_over60, er: rates.epf_er_over60 };
+  //
+  // Unless the engagement carries only the statutory part. The fallback is
+  // the full rate deliberately: a schedule that does not distinguish the two
+  // must not be read as a reason to withhold the top-up from somebody.
+  const erRetired = input.epfEmployerStatutoryOnly
+    ? rates.epf_er_over60_statutory ?? rates.epf_er_over60
+    : rates.epf_er_over60;
+  return { ee: rates.epf_ee_over60, er: erRetired };
 }
 
 // Annual increment effective month: joined before July → effective Jan; after July → effective July.

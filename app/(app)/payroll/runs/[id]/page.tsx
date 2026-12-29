@@ -422,7 +422,7 @@ export default function PayrollRunDetailPage() {
         voluntaryEpf: Number(e.epf_voluntary_ee_amount) || 0,
         skbbkOptedOut: e.skbbk_opted_out, epfOver60Contributing: e.epf_over60_contributing,
         epfRetireeContract: e.epf_retiree_contract,
-        isForeigner: e.is_foreigner, epfForeignerElected: e.epf_foreigner_elected, eisExempt: e.eis_exempt,
+        isForeigner: e.is_foreigner, epfForeignerElected: e.epf_foreigner_elected, eisExempt: e.eis_exempt, epfEmployerStatutoryOnly: e.epf_employer_statutory_only,
         manualPcb: pcb[e.id] || 0, eplDeduction: epl, ptptnDeduction: ptptn,
         // Unpaid days come off after the statutory figures, so they are passed
         // rather than folded into the gross. A bonus has none.

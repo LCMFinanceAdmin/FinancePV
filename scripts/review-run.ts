@@ -224,7 +224,7 @@ const computed: { emp: PayrollEmployee; line: CalcLine }[] = d.employees
       voluntaryEpf: Number(e.epf_voluntary_ee_amount) || 0,
       skbbkOptedOut: e.skbbk_opted_out, epfOver60Contributing: e.epf_over60_contributing,
       epfRetireeContract: e.epf_retiree_contract,
-      isForeigner: e.is_foreigner, epfForeignerElected: e.epf_foreigner_elected, eisExempt: e.eis_exempt,
+      isForeigner: e.is_foreigner, epfForeignerElected: e.epf_foreigner_elected, eisExempt: e.eis_exempt, epfEmployerStatutoryOnly: e.epf_employer_statutory_only,
       // The seed the page starts each PCB box at: a figure keyed for this
       // month on the yearly sheet, else the standing monthly figure, and for
       // a 13th month never the standing figure — pcbForMonth decides, and
