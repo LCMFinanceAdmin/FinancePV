@@ -20,6 +20,7 @@
 
 import { useState, useEffect } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { inForceFor, inForceOrEarliest } from "@/lib/payroll/salary-in-force";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Wallet, Download, Loader2, TrendingUp, Landmark, HandCoins, Info, ReceiptText, FileSpreadsheet, FileText } from "lucide-react";
@@ -152,8 +153,13 @@ function MySalaryInner() {
 
   /** The salary that was in force for a given run, not today's. */
   function salaryFor(run: Run): PayrollSalary | null {
-    const end = new Date(run.year, (run.month === 13 ? 12 : run.month) - 1, 28);
-    return salaries.find(s => new Date(s.effective_from) <= end) ?? salaries[salaries.length - 1] ?? null;
+    // Was three separate near-misses of the shared rule: the 28th stood in for
+    // the month's end, so a rise dated the 29th was invisible; the fallback
+    // leant on the query's own order to mean "the earliest"; and two rows
+    // dated the same day were settled by whichever came back first. One
+    // person's own page and the yearly statement could differ on the same
+    // month, from the same rows.
+    return inForceOrEarliest(salaries, run.year, run.month);
   }
 
   async function downloadPayslip(run: Run) {
@@ -295,7 +301,11 @@ function MySalaryInner() {
     );
   }
 
-  const current = salaries[0] ?? null;
+  // In force today -- not simply the newest row on file. Two people carry a
+  // 2027 row already, and showing a rise that has not started as what they
+  // are paid now is the same mistake the registers page carried.
+  const now = new Date();
+  const current = inForceFor(salaries, now.getFullYear(), now.getMonth() + 1);
   const currentTotal = current
     ? Number(current.base_salary) + Number(current.stm_allowance ?? 0)
       + Number(current.experience_bonus ?? 0) + Number(current.family_allowance ?? 0)

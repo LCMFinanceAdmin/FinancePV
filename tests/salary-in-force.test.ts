@@ -5,7 +5,9 @@
 // about the date actually deciding.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inForceFor, inForceByPerson, monthEnd } from "@/lib/payroll/salary-in-force";
+import {
+  inForceFor, inForceByPerson, inForceOn, inForceOnByPerson, monthEnd,
+} from "@/lib/payroll/salary-in-force";
 
 const row = (effective_from: string, tag: string, created_at = "2026-01-01T00:00:00Z") =>
   ({ effective_from, tag, created_at });
@@ -168,4 +170,70 @@ test("a genuinely earlier row still wins over a later-keyed one", () => {
   const earlier = { effective_from: "2024-01-01", created_at: "2026-11-24T00:00:00", base: 1000 };
   const later = { effective_from: "2026-08-01", created_at: "2026-08-24T00:00:00", base: 5990 };
   assert.equal(inForceOrEarliest([later, earlier], 2023, 5)?.base, 1000);
+});
+
+// ── In force on a day, not a month ───────────────────────────────────────
+//
+// The registers page asks the question of a date, because a register quoting
+// the figures as at the 10th must not show a rise dated the 21st. It used to
+// ask it by hand, taking the last row an ascending query returned, which is
+// the shared rule only until two rows share a date.
+
+test("a day cutoff does not reach a rise later in its own month", () => {
+  const rows = [
+    { effective_from: "2026-01-01", tag: "before" },
+    { effective_from: "2026-10-21", tag: "the rise" },
+  ];
+  assert.equal(inForceOn(rows, "2026-10-10")?.tag, "before");
+  assert.equal(inForceOn(rows, "2026-10-21")?.tag, "the rise", "the day itself counts");
+  // And the month form still takes the whole month, which is its own rule.
+  assert.equal(inForceFor(rows, 2026, 10)?.tag, "the rise");
+});
+
+test("nothing in force yet is null, not the earliest", () => {
+  assert.equal(inForceOn([{ effective_from: "2026-05-01", tag: "first" }], "2026-04-30"), null);
+});
+
+test("two rows dated the same day: the one recorded later wins", () => {
+  // EMP-213's real shape. A 0.00 was recorded thirteen minutes before the
+  // figure, both effective the same day. Picking by query order meant a
+  // register, a payslip or the people list could show nought for somebody
+  // paid 2,500 -- and could show it differently on the next reload.
+  const rows = [
+    { effective_from: "2026-11-01", created_at: "2026-11-20T01:01:00Z", base: 0 },
+    { effective_from: "2026-11-01", created_at: "2026-11-20T01:13:00Z", base: 2500 },
+  ];
+  assert.equal(inForceOn(rows, "2026-12-31")?.base, 2500);
+  // Whichever order they arrive in.
+  assert.equal(inForceOn([...rows].reverse(), "2026-12-31")?.base, 2500);
+});
+
+test("the same tie-break, asked by month and by day, agrees", () => {
+  const rows = [
+    { effective_from: "2026-08-01", created_at: "2026-08-24T00:00:00Z", base: 7310 },
+    { effective_from: "2026-08-01", created_at: "2026-11-24T00:00:00Z", base: 5990 },
+  ];
+  assert.equal(inForceFor(rows, 2026, 9)?.base, 5990);
+  assert.equal(inForceOn(rows, monthEnd(2026, 9))?.base, 5990);
+  assert.equal(inForceOn(rows, "2026-09-10")?.base, 5990);
+});
+
+test("by person, on a day, keeps people apart", () => {
+  const rows = [
+    { employee_id: "a", effective_from: "2026-01-01", created_at: "2026-01-01T00:00:00Z", base: 1 },
+    { employee_id: "a", effective_from: "2026-01-01", created_at: "2026-02-01T00:00:00Z", base: 2 },
+    { employee_id: "b", effective_from: "2026-06-01", created_at: "2026-06-01T00:00:00Z", base: 3 },
+  ];
+  const out = inForceOnByPerson(rows, r => r.employee_id, "2026-03-01");
+  assert.equal(out.a?.base, 2, "the later recording of the tie");
+  assert.equal(out.b, undefined, "not in force yet, so absent rather than guessed");
+});
+
+test("inForceByPerson is the day form at the month's end", () => {
+  const rows = [
+    { employee_id: "a", effective_from: "2026-10-21", created_at: "2026-01-01T00:00:00Z", base: 9 },
+  ];
+  assert.deepEqual(
+    inForceByPerson(rows, r => r.employee_id, 2026, 10),
+    inForceOnByPerson(rows, r => r.employee_id, monthEnd(2026, 10)));
 });

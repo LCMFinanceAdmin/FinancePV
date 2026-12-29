@@ -27,6 +27,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { inForceOnByPerson } from "@/lib/payroll/salary-in-force";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { th, td, rowCls } from "@/lib/table-styles";
@@ -100,14 +101,10 @@ export default function RegistersPage() {
   const load = useCallback(async () => {
     const { data: { user } } = await supabase.auth.getUser();
     const [
-      { data: e }, { data: s }, { data: p }, { data: o }, { data: h },
+      { data: e }, { data: p }, { data: o }, { data: h },
       { data: pay }, { data: me },
     ] = await Promise.all([
       supabase.from("payroll_employees").select("*").order("full_name"),
-      // Every version; the one in force is picked below. Asking the database
-      // for "the latest" per employee needs a lateral join PostgREST cannot
-      // express, and the table is small.
-      supabase.from("payroll_salary").select("*").order("effective_from", { ascending: true }),
       supabase.from("people")
         .select("id,full_name,ordination,ministry_status,email,user_email,category")
         .order("full_name"),
@@ -138,13 +135,13 @@ export default function RegistersPage() {
   // The salary in force on the chosen date — not simply the newest row, or a
   // register dated last month would quote a rise that had not happened yet.
   useEffect(() => {
-    supabase.from("payroll_salary").select("*").order("effective_from", { ascending: true })
+    supabase.from("payroll_salary").select("*")
       .then(({ data }) => {
-        const byEmp: Record<string, Salary> = {};
-        for (const r of (data ?? []) as Salary[]) {
-          if (r.effective_from <= asAt) byEmp[r.employee_id] = r;
-        }
-        setSalaries(byEmp);
+        // Was: take the last row the query returned with a date at or before
+        // asAt. Two rows dated the same day left the answer to whatever order
+        // Postgres felt like, and twelve people have such a pair -- one of
+        // them a 0.00 recorded thirteen minutes before the real figure.
+        setSalaries(inForceOnByPerson((data ?? []) as Salary[], r => r.employee_id, asAt));
       });
   }, [supabase, asAt]);
 

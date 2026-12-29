@@ -44,7 +44,25 @@ export function inForceFor<T extends EffectiveDated>(
   year: number,
   month: number,
 ): T | null {
-  const cutoff = monthEnd(year, month);
+  return inForceOn(rows, monthEnd(year, month));
+}
+
+/**
+ * The version in force on a given day, or null if none had taken effect.
+ *
+ * The same question `inForceFor` asks, with the cutoff given as a date rather
+ * than derived from a payroll month. A register quoting the figures as at a
+ * particular day needs the day: month-end would show it a rise dated the 21st
+ * of a month whose 10th it is reporting.
+ *
+ * `inForceFor` is this function with the month's last day, so the tie-break
+ * below is the only one in the codebase and both questions get the same
+ * answer to it.
+ */
+export function inForceOn<T extends EffectiveDated>(
+  rows: readonly T[],
+  cutoff: string,
+): T | null {
   let best: T | null = null;
   for (const row of rows) {
     if (!row.effective_from || row.effective_from > cutoff) continue;
@@ -69,12 +87,21 @@ export function inForceByPerson<T extends EffectiveDated>(
   year: number,
   month: number,
 ): Record<string, T> {
+  return inForceOnByPerson(rows, keyOf, monthEnd(year, month));
+}
+
+/** `inForceByPerson`, with the cutoff given as a day. See `inForceOn`. */
+export function inForceOnByPerson<T extends EffectiveDated>(
+  rows: readonly T[],
+  keyOf: (row: T) => string,
+  cutoff: string,
+): Record<string, T> {
   const grouped: Record<string, T[]> = {};
   for (const row of rows) (grouped[keyOf(row)] ??= []).push(row);
 
   const out: Record<string, T> = {};
   for (const [key, list] of Object.entries(grouped)) {
-    const row = inForceFor(list, year, month);
+    const row = inForceOn(list, cutoff);
     if (row) out[key] = row;
   }
   return out;

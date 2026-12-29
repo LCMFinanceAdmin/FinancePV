@@ -4,6 +4,7 @@ import Link from "next/link";
 import {
   AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Building2, CalendarClock, CheckCircle2, ChevronRight, Church, Download, FileText, HandCoins, Pencil, Percent, Plus, Printer, Search, SlidersHorizontal, Table2, Trash2, UserX, Users, Wallet, X, GraduationCap } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
+import { inForceByPerson } from "@/lib/payroll/salary-in-force";
 import { formatCurrency } from "@/lib/utils";
 import { logPayrollAudit } from "@/lib/payroll/audit";
 import type { UserProfile, PayrollEmployee } from "@/lib/types";
@@ -204,12 +205,18 @@ export default function PayrollPage() {
     setEmployers((empr as Employer[]) ?? []);
     // latest salary per employee → gross preview
     const { data: sal } = await supabase.from("payroll_salary")
-      .select("employee_id,base_salary,stm_allowance,experience_bonus,family_allowance,increment_carried,increment_current,effective_from")
-      .order("effective_from", { ascending: false });
+      .select("employee_id,base_salary,stm_allowance,experience_bonus,family_allowance,increment_carried,increment_current,effective_from,created_at");
+    // Was: the first row per employee out of a descending query. That is the
+    // shared rule when no two rows share a date, and twelve people have a
+    // pair that does -- so for them the figure in this list came down to the
+    // order Postgres returned, and could differ from their own page.
+    const now = new Date();
+    const inForce = inForceByPerson(
+      (sal ?? []) as unknown as { employee_id: string; effective_from: string; created_at?: string }[],
+      r => r.employee_id, now.getFullYear(), now.getMonth() + 1);
     const seen: Record<string, number> = {};
-    for (const s of (sal as Record<string, number | string>[]) ?? []) {
-      const eid = s.employee_id as string;
-      if (eid in seen) continue;
+    for (const [eid, row] of Object.entries(inForce)) {
+      const s = row as unknown as Record<string, number | string>;
       seen[eid] = (Number(s.base_salary) + Number(s.increment_carried) + Number(s.increment_current)
         + Number(s.experience_bonus) + Number(s.family_allowance) + Number(s.stm_allowance));
     }
