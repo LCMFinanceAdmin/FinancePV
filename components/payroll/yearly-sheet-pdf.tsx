@@ -5,6 +5,7 @@ import type { PayrollEmployee, PayrollEmployeeCustomItem, PayrollAdjustment, Emp
 import { makeUpRows, otherInGrossByMonth } from "@/lib/payroll/gross-make-up";
 import { profileRows } from "@/lib/payroll/statement-profile";
 import { HEAD_WIDTH } from "@/lib/payroll/sheet-widths";
+import { deductionRows } from "@/lib/payroll/sheet-deductions";
 import { postingHistory, inYears, type PostingRow } from "@/lib/church/postings";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
 import { monthsLabel, MONTH_SHORT, num } from "@/lib/payroll/sheet-format";
@@ -115,10 +116,10 @@ const BASE = {
 
   // ── Revisions this year ─────────────────────────────────────────────────
   revBox: { border: `0.5 solid ${S300}`, borderRadius: 2, padding: "3 6", marginBottom: 7 },
-  revHd: { fontSize: 5, fontFamily: "Helvetica-Bold", color: S500, letterSpacing: 1, marginBottom: 2 },
+  revHd: { fontSize: 8, fontFamily: "Helvetica-Bold", color: S500, letterSpacing: 1, marginBottom: 2 },
   revLine: { flexDirection: "row", alignItems: "baseline", marginBottom: 1 },
-  revLab: { width: 42, fontSize: 5, fontFamily: "Helvetica-Bold", color: S500, letterSpacing: 0.5 },
-  revText: { flex: 1, fontSize: 6, color: S700 },
+  revLab: { width: 62, fontSize: 8, fontFamily: "Helvetica-Bold", color: S500, letterSpacing: 0.5 },
+  revText: { flex: 1, fontSize: 8.5, color: S700 },
   revB: { fontFamily: "Helvetica-Bold", color: S800 },
   tbl: { border: `1 solid ${S200}` },
   thr: { flexDirection: "row" },
@@ -157,23 +158,32 @@ const BASE = {
   tdAnnEpl: { fontSize: 6, padding: "3 2", textAlign: "right", fontFamily: "Helvetica-Bold", color: W, backgroundColor: R800, borderRight: `0.5 solid ${DB}` },
   tdAnnG: { fontSize: 6, padding: "3 2", textAlign: "right", fontFamily: "Helvetica-Bold", color: W, backgroundColor: G800, borderRight: `0.5 solid ${DB}` },
   tdAnnRed: { fontSize: 6, padding: "3 2", textAlign: "right", fontFamily: "Helvetica-Bold", color: W, backgroundColor: R800, borderRight: `0.5 solid ${DB}` },
-  notes: { flex: 1, marginTop: 5, borderTop: `0.5 solid ${S200}`, paddingTop: 3, fontSize: 5.5, color: S500 },
+  notes: { marginTop: 5, borderTop: `0.5 solid ${S200}`, paddingTop: 3, marginBottom: 5, fontSize: 8, color: S500 },
   nl: { marginBottom: 1.5 },
   // How the gross is arrived at. The table has no room for the five figures
   // the screen shows in columns, and this is the question asked about a
   // statement more than any other, so it is set out underneath instead.
   footRow: { flexDirection: "row", gap: 18, alignItems: "flex-start" },
-  mkBox: { width: 300, marginTop: 5, borderTop: `0.5 solid ${S200}`, paddingTop: 3 },
-  mkHd: { fontSize: 5, fontFamily: "Helvetica-Bold", color: S500, letterSpacing: 0.5, marginBottom: 1.5 },
-  mkRow: { flexDirection: "row", marginBottom: 1, alignItems: "baseline", maxWidth: 300 },
-  mkWhat: { flex: 1, fontSize: 5.5, color: S500 },
-  mkWhatB: { flex: 1, fontSize: 5.5, fontFamily: "Helvetica-Bold", color: S800 },
-  mkSum: { width: 54, fontSize: 5.5, fontFamily: "Helvetica-Bold", color: S800, textAlign: "right" },
+  // Three parts to two: the make-up and the block beside it share the row
+  // now, so neither can be a fixed 300 and both flex. The make-up carries
+  // the longer labels -- "Increment accumulated (since 2022)" -- which is
+  // why it takes the larger share.
+  mkBox: { flex: 3, marginTop: 5, borderTop: `0.5 solid ${S200}`, paddingTop: 3 },
+  dedBox: { flex: 2, marginTop: 5, borderTop: `0.5 solid ${S200}`, paddingTop: 3 },
+  mkHd: { fontSize: 7.4, fontFamily: "Helvetica-Bold", color: S500, letterSpacing: 0.5, marginBottom: 1.5 },
+  mkRow: { flexDirection: "row", marginBottom: 1, alignItems: "baseline" },
+  mkWhat: { flex: 1, fontSize: 8, color: S500 },
+  mkWhatB: { flex: 1, fontSize: 8, fontFamily: "Helvetica-Bold", color: S800 },
+  mkSum: { width: 72, fontSize: 8, fontFamily: "Helvetica-Bold", color: S800, textAlign: "right" },
+  // The two colours the sign is doing the work for: they go the same grey
+  // off a monochrome printer, which is what most of these meet.
+  mkTake: { width: 72, fontSize: 8, fontFamily: "Helvetica-Bold", color: R700, textAlign: "right" },
+  mkGive: { width: 72, fontSize: 8, fontFamily: "Helvetica-Bold", color: G700, textAlign: "right" },
   // The gross the block adds up to, in the palette's own blue — which is
   // the colour the printed sheet gives that one figure too.
-  mkSumB: { width: 54, fontSize: 5.5, fontFamily: "Helvetica-Bold", color: SHEET.gross, textAlign: "right" },
+  mkSumB: { width: 72, fontSize: 8, fontFamily: "Helvetica-Bold", color: SHEET.gross, textAlign: "right" },
   // The month a revision took effect, in italics beside the figure.
-  mkWhen: { width: 54, fontSize: 5, fontFamily: "Helvetica-Oblique", color: S500, paddingLeft: 4 },
+  mkWhen: { width: 74, fontSize: 7.4, fontFamily: "Helvetica-Oblique", color: S500, paddingLeft: 4 },
   mkTotal: { borderTop: `0.5 solid ${S200}`, paddingTop: 1.5, marginTop: 1 },
   // Absolutely positioned, so it takes no part in the layout and cannot be
   // the thing that tips a statement onto the page it is there to number.
@@ -342,6 +352,29 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
   const unpaidAnn = sum(l=>Number(l.unpaidLeave?.amount ?? 0));
   const hasUnpaid = unpaidAnn>0;
 
+  /**
+   * How wide the table comes out, and therefore how wide everything under
+   * it is.
+   *
+   * The columns are fixed points and are NOT scaled -- that is the whole
+   * design of this document, see stylesFor -- so this is a real width and
+   * the same one at any scale. The blocks below used to run the width of
+   * the page while the table ran to wherever its columns ended, which on a
+   * statement with no EPL, no PTPTN and no custom column is 590 against
+   * 796: the page read as two documents stacked. Now they share a box, and
+   * the box is centred under the two bands above, which are centred too.
+   */
+  const tableW = C.mo + C.gr + C.pcb + C.ee + C.er + C.se + C.sk + C.sr + C.ie + C.ir
+    + (hasEpl ? C.epl : 0) + (hasPtptn ? C.ptptn : 0) + (hasUnpaid ? C.unp : 0)
+    + customCols.length * C.cu + C.net + C.lcm;
+  const box = { width: tableW, alignSelf: "center" } as const;
+
+  /**
+   * What came off take-home, and what went on top of it -- the block beside
+   * the make-up, from the same rule the printed sheet reads.
+   */
+  const sideRows = deductionRows({ lines: allL, customItemsByMonth, customCols });
+
   const noRight = { borderRight: 0 } as const;
 
   return (
@@ -424,7 +457,7 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
           cost is now the bottom half of the sheet's. */}
 
       {/* Table */}
-      <View style={s.tbl}>
+      <View style={[s.tbl, box]}>
         {/* Scheme grouping above the columns. Widths are summed from the same
             C map the columns use, so the bands stay aligned if a width is
             ever retuned. The trailing blank covers EPL, any custom columns
@@ -559,8 +592,31 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
       {/* Revisions this year -- what was changed on this year, in the same
           three groups the printed sheet lists. The figures themselves are in
           the table above, in the cells the correction moved. */}
+      {/* Notes */}
+      {/* Whole or not at all. Split, the second page opened on a single
+          leftover line about green columns, which reads like a printing
+          fault rather than a footnote.
+
+          Above the revisions rather than beside the make-up, which is where
+          it sat until the block beside the make-up arrived and took the
+          room. The printed sheet has had them in this order all along. */}
+      <View style={[s.notes, box]} wrap={false}>
+        <Text style={s.nl}>EPF / SOCSO / EIS auto-calculated. PCB values as entered. Increment effective from {ML[effMonth-1]}.</Text>
+        {emp.confirmed_on && monthLines.some((_,i)=>isProbationMonth(emp, year, i+1)) && (
+          <Text style={s.nl}>
+            ° On the probation salary. Confirmed {fmtDate(emp.confirmed_on)} — the step up from
+            that month is the confirmation, not a correction.
+          </Text>
+        )}
+        {hasEpl && <Text style={[s.nl,{color:R700}]}>EPL (red): loan repayment deducted from net salary.</Text>}
+        {hasPtptn && <Text style={[s.nl,{color:R700}]}>PTPTN (red): withheld from pay and remitted to PTPTN — LCM is not the lender.{ptptnClosing === null || ptptnClosing === undefined ? "" : ` Our record of the debt at year end: RM ${n(ptptnClosing)}.`}</Text>}
+        {hasUnpaid && <Text style={[s.nl,{color:R700}]}>UNPAID: days taken without pay, at the month&rsquo;s gross over its calendar days. Taken off take-home after EPF, SOCSO and EIS, which stay on the full wage.</Text>}
+        {customCols.filter(c=>c.type==="allowance").length>0 && <Text style={[s.nl,{color:G700}]}>Green columns: special allowances.</Text>}
+        {customCols.filter(c=>c.type==="deduction").length>0 && <Text style={[s.nl,{color:R700}]}>Red columns: additional deductions.</Text>}
+      </View>
+
       {hasRevisions && (
-        <View style={s.revBox} wrap={false}>
+        <View style={[s.revBox, box]} wrap={false}>
           <Text style={s.revHd}>REVISIONS THIS YEAR</Text>
           {statRevisions.length > 0 && (
             <View style={s.revLine}>
@@ -599,12 +655,14 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
 
       {/* The make-up and the notes, side by side.
           
-          The make-up is a narrow list and the notes are a few short lines,
-          and stacked they cost the height of both on a page that has none
-          to spare — seven rows where there used to be two is what pushed
-          this onto a second sheet. Beside each other they cost the height
-          of the taller. */}
-      <View style={s.footRow}>
+          Two blocks that each answer one question about the figures above:
+          how the gross was arrived at, and what stands between the gross
+          and the net. Stacked they cost the height of both on a page that
+          has none to spare. Beside each other they cost the height of the
+          taller — measured on the printed sheet at zero, because the
+          make-up is the taller of the two on every statement that has
+          anything to put in the second. */}
+      <View style={[s.footRow, box]}>
       {/* How the gross is made up.
           
           One figure per part, as it stands at the end of the year, with the
@@ -652,24 +710,42 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
         </View>
       )}
 
-      {/* Notes */}
-      {/* Whole or not at all, like the block beside it. Split, the second
-          page opened on a single leftover line about green columns, which
-          reads like a printing fault rather than a footnote. */}
-      <View style={s.notes} wrap={false}>
-        <Text style={s.nl}>EPF / SOCSO / EIS auto-calculated. PCB values as entered. Increment effective from {ML[effMonth-1]}.</Text>
-        {emp.confirmed_on && monthLines.some((_,i)=>isProbationMonth(emp, year, i+1)) && (
-          <Text style={s.nl}>
-            ° On the probation salary. Confirmed {fmtDate(emp.confirmed_on)} — the step up from
-            that month is the confirmation, not a correction.
-          </Text>
-        )}
-        {hasEpl && <Text style={[s.nl,{color:R700}]}>EPL (red): loan repayment deducted from net salary.</Text>}
-        {hasPtptn && <Text style={[s.nl,{color:R700}]}>PTPTN (red): withheld from pay and remitted to PTPTN — LCM is not the lender.{ptptnClosing === null || ptptnClosing === undefined ? "" : ` Our record of the debt at year end: RM ${n(ptptnClosing)}.`}</Text>}
-        {hasUnpaid && <Text style={[s.nl,{color:R700}]}>UNPAID: days taken without pay, at the month&rsquo;s gross over its calendar days. Taken off take-home after EPF, SOCSO and EIS, which stay on the full wage.</Text>}
-        {customCols.filter(c=>c.type==="allowance").length>0 && <Text style={[s.nl,{color:G700}]}>Green columns: special allowances.</Text>}
-        {customCols.filter(c=>c.type==="deduction").length>0 && <Text style={[s.nl,{color:R700}]}>Red columns: additional deductions.</Text>}
-      </View>
+      {/* What came off take-home, and what went on top of it.
+
+          The make-up explains the gross; this explains the distance
+          between the gross and the net, which is the other question a
+          statement is read for and the one this document used to make
+          somebody answer by adding up a column of it themselves.
+
+          The rows come from lib/payroll/sheet-deductions, the same rule the
+          printed sheet reads, for the same reason the make-up beside it is
+          shared: an employee holds this PDF and the office holds the
+          printed sheet, and the two cannot be allowed to disagree. */}
+      {sideRows.length > 0 && (
+        <View style={s.dedBox} wrap={false}>
+          <Text style={s.mkHd}>DEDUCTIONS AND ALLOWANCES</Text>
+          {sideRows.map(r => (
+            <View key={r.key} style={s.mkRow}>
+              {/* The marker rides on the label, where there is room for it.
+                  In the note beside the figure it wrapped to a second line
+                  and took the figure out of line with the rows above. */}
+              <Text style={s.mkWhat}>{r.label}{r.inGross ? " \u00b7 in the gross" : ""}</Text>
+              {/* Signed, because a column of unsigned figures where some are
+                  taken and some are given is a column nobody can read.
+
+                  An ASCII hyphen, not the U+2212 the printed sheet uses:
+                  Helvetica here is WinAnsi-encoded and has no glyph for it,
+                  so it came out as nothing at all and every deduction read
+                  as a positive figure beside a COLA carrying its plus. A
+                  plain sign beats a missing one. */}
+              <Text style={r.give ? s.mkGive : s.mkTake}>
+                {r.give ? "+" : "-"}{n(r.annual)}
+              </Text>
+              <Text style={s.mkWhen}>{r.note}</Text>
+            </View>
+          ))}
+        </View>
+      )}
       </View>
 
       {/* Signatures */}
@@ -681,7 +757,7 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
           thing that identifies the sheet when a stack of them is being
           flipped through on paper, which is why it is set large and sits
           where the thumb is. */}
-      <View style={s.sigRow}>
+      <View style={[s.sigRow, box]}>
         <View style={s.whoBox}>
           <Text style={s.whoName}>{emp.full_name}</Text>
           <Text style={s.whoMeta}>

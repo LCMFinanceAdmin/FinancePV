@@ -24,6 +24,7 @@ import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@
 import { postingHistory, inYears, type PostingRow } from "@/lib/church/postings";
 import { profileRows } from "@/lib/payroll/statement-profile";
 import { MONTHS_WIDTH, HEAD_WIDTH } from "@/lib/payroll/sheet-widths";
+import { deductionRows } from "@/lib/payroll/sheet-deductions";
 import type { CalcLine, GrossBreakdown } from "@/lib/payroll/calc";
 import type {
   PayrollEmployee, PayrollEmployeeCustomItem, PayrollAdjustment, EmployeeLoan,
@@ -129,11 +130,6 @@ export function YearlySheetView({
     return allMonths().reduce((s, l) => s + fn(l), 0);
   }
 
-  /** "7 months" — said where a figure moved and no single amount is true. */
-  function monthsWord(n: number): string {
-    return `${n} month${n === 1 ? "" : "s"}`;
-  }
-
   const annualEpl = sum(l => l.eplDeduction);
   const hasEpl = annualEpl > 0;
   // PTPTN sits beside EPL and wears the same red, because the two are the same
@@ -168,71 +164,13 @@ export function YearlySheetView({
   /**
    * What came off take-home, and what went on top of it.
    *
-   * The block beside the make-up. The make-up explains the gross; this
-   * explains the distance between the gross and the net, which is the other
-   * question somebody asks of a statement and the one the sheet used to make
-   * them answer by adding up a column themselves.
-   *
-   * A band like this existed once and was taken out, because it was set at
-   * the 10px it wears on screen with no rule in the print stylesheet -- about
-   * five pixels on paper, which is not a size anybody reads. It comes back
-   * inside .ys-makeup so that the rules already written for that block cover
-   * this one too, and the same thing cannot happen twice.
-   *
-   * An item already inside the gross says so rather than being left out: it
-   * is a column in the table above and somebody looking for it here should
-   * find it, but adding it to the gross again is exactly the error this
-   * block could make that nobody would catch by looking.
+   * The block beside the make-up, from lib/payroll/sheet-deductions so that
+   * this and the PDF an employee is sent cannot disagree about it -- the
+   * same reason the make-up beside it is built from a shared rule.
    */
-  const inGrossLabels = new Set<string>();
-  for (const items of Object.values(customItemsByMonth)) {
-    for (const it of items) if (it.in_gross) inGrossLabels.add(`${it.label}|${it.type}`);
-  }
-  /** A figure repeated every month is worth saying once; one that moves is not. */
-  function perMonth(pick: (l: CalcLine) => number): { each: number | null; months: number } {
-    const paid = allMonths().filter(l => pick(l) > 0);
-    const first = paid.length ? pick(paid[0]) : 0;
-    const same = paid.length > 0 && paid.every(l => Math.abs(pick(l) - first) < 0.005);
-    return { each: same ? first : null, months: paid.length };
-  }
-  const sideRows: { key: string; label: string; annual: number; note: string; give: boolean }[] = [];
-  if (hasEpl) {
-    const { each, months } = perMonth(l => l.eplDeduction);
-    sideRows.push({
-      key: "epl", label: "EPL \u2014 loan repayment", annual: annualEpl, give: false,
-      note: each === null ? `${monthsWord(months)}` : `RM ${num(each)} \u00d7 ${months}`,
-    });
-  }
-  if (hasPtptn) {
-    const { each, months } = perMonth(l => l.ptptnDeduction);
-    sideRows.push({
-      key: "ptptn", label: "PTPTN", annual: annualPtptn, give: false,
-      note: each === null ? `${monthsWord(months)}` : `RM ${num(each)} \u00d7 ${months}`,
-    });
-  }
-  const unpaidDays = allMonths().reduce((t, l) => t + l.unpaidLeave.days, 0);
-  if (unpaidDays > 0) {
-    sideRows.push({
-      key: "unpaid", label: "Unpaid leave", give: false,
-      annual: allMonths().reduce((t, l) => t + l.unpaidLeave.amount, 0),
-      note: `${unpaidDays} day${unpaidDays === 1 ? "" : "s"}`,
-    });
-  }
-  for (const col of customCols) {
-    const total = customColTotal(col);
-    if (total === 0) continue;
-    const inGross = inGrossLabels.has(`${col.label}|${col.type}`);
-    const { each, months } = perMonth(l =>
-      (l.customItems ?? [])
-        .filter(i => i.label === col.label && i.type === col.type)
-        .reduce((t, i) => t + Number(i.amount), 0));
-    sideRows.push({
-      key: `${col.label}|${col.type}`, label: col.label, annual: total,
-      give: col.type === "allowance",
-      note: (each === null ? monthsWord(months) : `RM ${num(each)} \u00d7 ${months}`)
-        + (inGross ? " \u00b7 in the gross" : ""),
-    });
-  }
+  const sideRows = deductionRows({
+    lines: allMonths(), customItemsByMonth, customCols,
+  });
 
   /**
    * The make-up block: the figures as they stand, and when each got there.
@@ -739,8 +677,12 @@ export function YearlySheetView({
               <tbody>
                 {sideRows.map(r => (
                   <tr key={r.key}>
+                    {/* The marker rides on the label, where there is room
+                        for it. Beside the figure it wrapped the PDF's note
+                        onto a second line and took that figure out of line
+                        with the rows above; the two say it the same way. */}
                     <td className="ys-mk-what border border-stone-200 px-3 py-1 text-stone-600 whitespace-nowrap">
-                      {r.label}
+                      {r.label}{r.inGross ? " \u00b7 in the gross" : ""}
                     </td>
                     {/* The sign is the first thing read, and it is the thing
                         the colour was carrying on its own: green and red go
