@@ -35,6 +35,7 @@
     "preview:verification": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/preview-verification.tsx",
     "preview:increment-note": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/preview-increment-note.tsx",
     "audit:adjustments": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/audit-adjustments.ts",
+    "audit:statutory": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/audit-statutory.ts",
     "audit:pcb": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/pcb-audit.ts",
     "preview:ea": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/preview-ea.ts",
     "verify:year-sheet": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./scripts/helpers/register-tsx.mjs scripts/verify-year-sheet.ts"
