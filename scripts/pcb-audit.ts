@@ -221,7 +221,7 @@ async function main() {
         employmentType: (emp.employment_type || "PERMANENT") as EmploymentType,
         isOrangAsli: emp.is_orang_asli, voluntaryEpf: n(emp.epf_voluntary_ee_amount),
         manualPcb: 0, eplDeduction: 0, is13thMonth: false, month: m,
-        skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner,
+        skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, eisExempt: emp.eis_exempt,
         epfForeignerElected: emp.epf_foreigner_elected,
         epfOver60Contributing: emp.epf_over60_contributing,
         epfRetireeContract: emp.epf_retiree_contract,

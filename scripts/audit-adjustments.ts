@@ -192,7 +192,7 @@ function audit(p: Payload, onlyYear: number | null): Finding[] {
       gross, age: ageAt(emp.dob, year, is13 ? 12 : month), month: is13 ? undefined : month,
       payrollCategory: emp.payroll_category, isOrangAsli: emp.is_orang_asli,
       voluntaryEpf: n(emp.epf_voluntary_ee_amount),
-      skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner ?? false,
+      skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner ?? false, eisExempt: emp.eis_exempt ?? false,
       epfForeignerElected: emp.epf_foreigner_elected ?? false,
       epfOver60Contributing: emp.epf_over60_contributing ?? false,
       epfRetireeContract: emp.epf_retiree_contract ?? false,

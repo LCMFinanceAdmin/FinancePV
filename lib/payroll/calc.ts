@@ -253,6 +253,21 @@ export interface CalcInput {
    */
   epfForeignerElected?: boolean;
   /**
+   * Outside EIS, without any of the other consequences of nationality.
+   *
+   * `isForeigner` stops EIS, but it also stops EPF -- a foreign national is
+   * not a member of the scheme by default -- and drops SOCSO to employment
+   * injury only. Two of our pastors are foreign nationals whom LCM pays full
+   * EPF as a matter of church policy, so reaching for that flag to stop
+   * RM 75 of EIS would have taken RM 6,000 a year of employer EPF with it.
+   *
+   * This stops EIS and nothing else. It was being done with twelve keyed
+   * adjustments a year until 2027 charged the EIS again, because the
+   * corrections were for 2026 and nothing carried them forward. A fact about
+   * a person belongs on the person.
+   */
+  eisExempt?: boolean;
+  /**
    * An employee aged 60 or over who has chosen to keep contributing to EPF.
    *
    * Past 60 the employee's own contribution becomes a choice. Step out and
@@ -1217,7 +1232,11 @@ export function calcLine(input: CalcInput): CalcLine {
     // national is outside the scheme, so neither side contributes — the same
     // shape as the 60+ rule beside it, for a different reason. SOCSO is
     // untouched by it: foreign workers have been covered there since 2019.
-    const inEis = !over60 && !input.isForeigner;
+    //
+    // `eisExempt` is the third way out, and the only one that leads nowhere
+    // else: it says this person is outside EIS while leaving their EPF and
+    // their SOCSO exactly as they are. See the field for whose case that is.
+    const inEis = !over60 && !input.isForeigner && !input.eisExempt;
 
     // Category 2 — employment injury only, and no employee share. Two groups
     // reach it for unrelated reasons: anyone of 60, who is past the

@@ -187,6 +187,7 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
   // only thing that keeps a foreign employee out of a scheme that will never
   // pay out to them — it used to be two corrections a month, keyed by hand.
   const [isForeigner, setIsForeigner] = useState(existing?.is_foreigner ?? false);
+  const [eisExempt, setEisExempt] = useState(existing?.eis_exempt ?? false);
   // EPF is an election for a foreign national, not a status: without it
   // neither side contributes, because they are not a member at all.
   const [epfElected, setEpfElected] = useState(existing?.epf_foreigner_elected ?? false);
@@ -561,6 +562,9 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
         previous_service_to: firstJoined ? (previousTo || null) : null,
         is_orang_asli: isOrangAsli,
         is_foreigner: isForeigner,
+        // Redundant beside "Foreign national", which already stops EIS, so it
+        // is not also stored there: one fact, one place.
+        eis_exempt: !isForeigner && eisExempt,
         epf_foreigner_elected: isForeigner && epfElected,
         skbbk_opted_out: !inSkbbk,
         epf_over60_contributing: epfOver60,
@@ -886,9 +890,31 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
                 title="Neither a Malaysian citizen nor a permanent resident. A permanent resident is not a foreigner here.">
                 <input type="checkbox" checked={isForeigner} onChange={e => setIsForeigner(e.target.checked)} /> Foreign national
               </label>
+              {/* For the foreign national LCM pays EPF to anyway. "Foreign
+                  national" above is the whole truth about them and would
+                  stop their EPF, so the EIS half is offered on its own.
+                  Hidden when that box is ticked, which already does it. */}
+              {!isForeigner && (
+                <label className="flex items-center gap-1.5 text-sm text-stone-700"
+                  title="Outside EIS, with EPF and SOCSO left exactly as they are. For a foreign national LCM pays EPF to as a matter of policy.">
+                  <input type="checkbox" checked={eisExempt} onChange={e => setEisExempt(e.target.checked)} /> Outside EIS
+                </label>
+              )}
               {isOrangAsli && (
                 <span className="basis-full text-[10.5px] leading-snug text-stone-500">
                   Orang Asli carry the bare statutory EPF employer rate and no 13th month.
+                </span>
+              )}
+              {isForeigner && (
+                <span className="basis-full text-[10.5px] leading-snug text-stone-500">
+                  A foreign national is outside EIS, is SOCSO Category 2 (injury only, no employee
+                  share), and is not an EPF member unless they have elected — so ticking this stops
+                  EPF on both sides. To stop EIS only, leave it and tick <b>Outside EIS</b>.
+                </span>
+              )}
+              {eisExempt && !isForeigner && (
+                <span className="basis-full text-[10.5px] leading-snug text-stone-500">
+                  Outside EIS from now on, in every year. EPF and SOCSO are untouched.
                 </span>
               )}
             </div>

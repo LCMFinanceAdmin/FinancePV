@@ -305,6 +305,72 @@ test("being 60 and a foreigner is not two reasons for one exclusion", () => {
   assert.equal(out.socso.er, 36.9, "still the employer's injury rate");
 });
 
+// ── Outside EIS, and nothing else ────────────────────────────────────────
+//
+// For the foreign national LCM pays full EPF to as a matter of church
+// policy. `isForeigner` is true of them and would also stop that EPF -- on
+// one of our pastors, RM 6,000 a year of it -- so the EIS part is set on its
+// own. These tests are what stops the two flags quietly converging again.
+
+test("eisExempt stops EIS on both sides", () => {
+  const out = line({ gross: 3000, age: 40, eisExempt: true, bands: BANDS });
+  assert.equal(out.eis.ee, 0);
+  assert.equal(out.eis.er, 0);
+  assert.ok(line({ gross: 3000, age: 40, bands: BANDS }).eis.ee > 0,
+    "and there was EIS there to stop");
+});
+
+test("it leaves EPF exactly where it was — the whole point of it", () => {
+  // If this ever fails, somebody has routed eisExempt through the EPF
+  // branch and a pastor has silently lost the employer's 13%.
+  const here = line({ gross: 3000, age: 40, bands: BANDS });
+  const exempt = line({ gross: 3000, age: 40, eisExempt: true, bands: BANDS });
+  assert.equal(exempt.epf.ee, here.epf.ee);
+  assert.equal(exempt.epf.er, here.epf.er);
+  assert.ok(here.epf.er > 0, "and there was employer EPF to keep");
+});
+
+test("it leaves SOCSO alone, both shares", () => {
+  // `isForeigner` drops SOCSO to injury only, which removes the employee's
+  // share. This must not: the person is covered by SOCSO as before.
+  const here = line({ gross: 3000, age: 40, bands: BANDS });
+  const exempt = line({ gross: 3000, age: 40, eisExempt: true, bands: BANDS });
+  assert.equal(exempt.socso.ee, here.socso.ee);
+  assert.equal(exempt.socso.er, here.socso.er);
+  assert.ok(here.socso.ee > 0, "and there was an employee share to keep");
+});
+
+test("it leaves SKBBK and the net's other parts alone", () => {
+  const here = line({ gross: 3000, age: 40, bands: BANDS });
+  const exempt = line({ gross: 3000, age: 40, eisExempt: true, bands: BANDS });
+  assert.equal(exempt.skbbk, here.skbbk);
+  // The net rises by exactly the EIS that is no longer taken, and by nothing
+  // else. Any other difference means this flag reached somewhere it should
+  // not have.
+  assert.equal(exempt.net, here.net + here.eis.ee);
+});
+
+test("the rate fallback honours it too, not only the schedule", () => {
+  const out = line({ gross: 3000, age: 40, eisExempt: true });
+  assert.equal(out.eis.ee, 0);
+  assert.equal(out.eis.er, 0);
+  assert.ok(line({ gross: 3000, age: 40 }).eis.ee > 0, "and the same wage without it pays");
+});
+
+test("set beside isForeigner it changes nothing, because that already stops EIS", () => {
+  const both = line({ gross: 3000, age: 40, isForeigner: true, eisExempt: true, bands: BANDS });
+  const just = line({ gross: 3000, age: 40, isForeigner: true, bands: BANDS });
+  assert.deepEqual(both, just);
+});
+
+test("unset, nobody is affected", () => {
+  // The column defaults to false for all eighty-five. A statement must read
+  // the same the day after the migration as the day before it.
+  const before = line({ gross: 3000, age: 40, bands: BANDS });
+  const after = line({ gross: 3000, age: 40, eisExempt: false, bands: BANDS });
+  assert.deepEqual(after, before);
+});
+
 // ── SOCSO and EPF for a foreign worker ───────────────────────────────────
 
 test("a foreign worker is SOCSO Category 2 — the employer pays, they do not", () => {

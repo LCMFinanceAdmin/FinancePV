@@ -975,7 +975,7 @@ export default function PayrollEmployeePage() {
       month: is13 ? undefined : m,
       payrollCategory, isOrangAsli: emp.is_orang_asli,
       voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
-      skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected,
+      skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, eisExempt: emp.eis_exempt, epfForeignerElected: emp.epf_foreigner_elected,
       epfOver60Contributing: emp.epf_over60_contributing,
       epfRetireeContract: emp.epf_retiree_contract,
       manualPcb: 0, eplDeduction: 0, is13thMonth: is13,
@@ -1465,6 +1465,13 @@ export default function PayrollEmployeePage() {
                 <Field label="Nationality"
                   value={"Foreign national — no EIS; SOCSO is Category 2 (injury only); EPF "
                     + (emp.epf_foreigner_elected ? "elected, employer pays the flat sum" : "not elected, so neither side contributes")} />
+              )}
+              {/* Shown only where it is set, and only where Nationality is
+                  not already saying it: the two reach the same place and a
+                  record carrying both would read as two separate reasons. */}
+              {emp.eis_exempt && !emp.is_foreigner && (
+                <Field label="EIS"
+                  value="Outside the scheme — a foreign national on LCM's own EPF terms. EPF and SOCSO are unaffected." />
               )}
               <Field label="TIN (Tax)" value={emp.tin || "—"} />
               <Field label="Employer Tax Ref" value={emp.employer_tax_ref || "—"} />
@@ -3778,7 +3785,7 @@ function RevisionModal({ employeeId, latest, emp, payrollCategory, rates, bands,
       voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
       skbbkOptedOut: emp.skbbk_opted_out, epfOver60Contributing: emp.epf_over60_contributing,
       epfRetireeContract: emp.epf_retiree_contract,
-      isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected,
+      isForeigner: emp.is_foreigner, epfForeignerElected: emp.epf_foreigner_elected, eisExempt: emp.eis_exempt,
       manualPcb: 0, eplDeduction: 0, is13thMonth: false, rates, bands,
     });
     return { before, after, from: priced(before), to: priced(after), effMonth, effYear };

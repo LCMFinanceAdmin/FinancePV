@@ -615,8 +615,16 @@ export interface PayrollEmployee {
    *
    * EIS (Act 800) covers citizens and PRs, so nothing is contributed either
    * side for somebody flagged here. A permanent resident is NOT a foreigner
-   * for this purpose. Governs EIS alone: SOCSO has covered foreign workers
-   * since 2019, and EPF is an election, so neither follows from this.
+   * for this purpose.
+   *
+   * IT DOES NOT GOVERN EIS ALONE, whatever this comment used to say. Read
+   * calc.ts: a foreign national is not an EPF member unless they have
+   * elected, so setting this stops EPF on both sides; and SOCSO drops to
+   * employment injury only, which removes the employee's share. On one of
+   * our pastors that is RM 6,000 a year of employer EPF.
+   *
+   * Somebody who is outside EIS and whose EPF and SOCSO are to be left alone
+   * wants `eis_exempt` below, not this.
    */
   is_foreigner?: boolean;
   /**
@@ -627,6 +635,18 @@ export interface PayrollEmployee {
    * employee pays a rate and the employer a flat monthly sum in ringgit.
    */
   epf_foreigner_elected?: boolean;
+  /**
+   * Outside EIS, and nothing else follows — migration 324.
+   *
+   * For a foreign national whom LCM pays full EPF as a matter of church
+   * policy: `is_foreigner` would be true of them and would also stop that
+   * EPF, so the EIS part is separated out and set on its own.
+   *
+   * It was twelve keyed adjustments a year until 2027 charged the EIS again,
+   * because the corrections belonged to 2026 and nothing carried them
+   * forward. A fact about a person belongs on the person.
+   */
+  eis_exempt?: boolean;
   /** Aged 60+ and still making their own EPF contribution. Ignored below 60 and from 75. */
   epf_over60_contributing: boolean;
   /**
