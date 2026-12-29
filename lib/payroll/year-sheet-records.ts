@@ -216,6 +216,23 @@ export function yearSheetEngine(src: YearSheetSource): YearSheetEngine {
     const amounts: number[] = [];
     if (own > 0) {
       for (let i = 0; i < due; i++) amounts.push(own);
+    } else if (emp.employment_type === "CONTRACT") {
+      // NOBODY ON A CONTRACT RECEIVES ONE. increment-scale.ts states it:
+      // "an increment is a decision the church makes, not an arithmetic
+      // consequence -- somebody on a contract does not receive one at all".
+      //
+      // This guard is the whole reason that sentence is in the codebase. All
+      // eleven contract workers on the live payroll have empty increment
+      // columns, and without this the rule above read those eleven empty
+      // records as a gap to be filled and awarded every one of them from the
+      // scale. The columns were not a gap. They were the policy, recorded
+      // correctly, and the fix mistook one for the other.
+      //
+      // A contract worker who HAS a figure on file still continues it -- that
+      // branch is above this one, because a figure somebody keyed is a
+      // decision somebody made, and this is only about what to do in the
+      // absence of one.
+      return null;
     } else {
       const schedule = incrementSchedule(emp.date_commenced, { year, month: effMonth }, {
         category: payrollCategory,

@@ -32,12 +32,13 @@ const salary = (over: Partial<Salary> & { effective_from: string }) => ({
 /** The gross of one month, for a person built from these few facts. */
 function monthlyGross(opts: {
   year: number; category: string | null; dateCommenced: string;
-  salaries: Salary[]; countFrom?: string | null;
+  salaries: Salary[]; countFrom?: string | null; employmentType?: string;
 }): number {
   const sheet = yearSheetEngine({
     emp: {
       date_commenced: opts.dateCommenced, increment_month_override: null,
       increment_count_from: opts.countFrom ?? null, dob: "1980-05-05",
+      employment_type: opts.employmentType ?? "PERMANENT",
       is_orang_asli: false, skbbk_opted_out: false, marital_status: "SINGLE",
       spouse_working: false, children_under_18: 0, children_in_college: 0,
     } as Parameters<typeof yearSheetEngine>[0]["emp"],
@@ -148,4 +149,34 @@ test("before 2027 only the stored column is projected, once", () => {
     year: 2026, category: "PASTOR", dateCommenced: "2020-01-01", salaries: rows,
   });
   assert.equal(g, 2300 + 90 + 90, "one award added, though three periods had passed");
+});
+
+// ── 5. A contract is not a gap in the record ─────────────────────────────
+
+test("nobody on a contract is awarded from the scale", () => {
+  // increment-scale.ts: "somebody on a contract does not receive one at all".
+  // All eleven contract workers on the live payroll have empty increment
+  // columns, and the first version of this rule read all eleven as gaps and
+  // awarded every one. The columns were the policy, not a gap.
+  const rows = [salary({ effective_from: "2026-01-01" })];
+  const permanent = monthlyGross({
+    year: 2027, category: "PASTOR", dateCommenced: "2020-01-01", salaries: rows,
+  });
+  const contract = monthlyGross({
+    year: 2027, category: "PASTOR", dateCommenced: "2020-01-01", salaries: rows,
+    employmentType: "CONTRACT",
+  });
+  assert.equal(permanent, 2300 + 90, "a permanent pastor with nothing on file: the scale");
+  assert.equal(contract, 2300, "a contract pastor: nothing, and nothing assumed");
+});
+
+test("a contract worker who HAS a figure keeps receiving it", () => {
+  // The precedence matters. A keyed figure is a decision somebody made, and
+  // the contract guard is only about the absence of one.
+  const g = monthlyGross({
+    year: 2027, category: "PASTOR", dateCommenced: "2020-01-01",
+    employmentType: "CONTRACT",
+    salaries: [salary({ effective_from: "2026-01-01", increment_current: 110 })],
+  });
+  assert.equal(g, 2300 + 110 + 110, "their own figure, carried and current");
 });
