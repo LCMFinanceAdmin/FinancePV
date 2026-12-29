@@ -28,6 +28,23 @@ import type {
   PayrollEmployee, PayrollEmployeeCustomItem, PayrollAdjustment, EmployeeLoan,
 } from "@/lib/types";
 
+/**
+ * How much of the page the months table takes.
+ *
+ * Stretched to fill it, twelve columns of eight-character figures carried
+ * about seventy points of air each, and a row read left to right -- the
+ * gross, the five things that come off it, the net -- was read across four
+ * inches of nothing. Three quarters is where the PDF attachment has always
+ * drawn it (590pt of 796 usable), so this is the two renderings of the same
+ * statement agreeing rather than a new opinion about either.
+ *
+ * A target, not a cap. A statement carrying EPL, PTPTN and three custom
+ * columns needs more room than this and takes it: no browser lays a table
+ * out narrower than the figures in it, which is what keeps a column from
+ * wrapping "2,710.00" onto two lines to honour a percentage.
+ */
+const MONTHS_WIDTH = "75%";
+
 export interface YearlySheetViewProps {
   emp: PayrollEmployee;
   /**
@@ -343,7 +360,8 @@ export function YearlySheetView({
 
         {/* Yearly table */}
         <div className="overflow-x-auto mb-5">
-          <table className="ys-months w-full text-[12px] border-collapse" style={{ minWidth: 900 }}>
+          <table className="ys-months mx-auto text-[12px] border-collapse"
+            style={{ width: MONTHS_WIDTH, minWidth: 900 }}>
             <thead>
               <tr className="bg-[#4a6da7] text-white">
                 <th rowSpan={2} className="border border-[#3d5c8f] px-2 py-1.5 text-left align-bottom">Month</th>

@@ -20,6 +20,8 @@ import { join } from "node:path";
 import { YearlySheetsModal } from "../components/payroll/yearly-sheets-modal.tsx";
 import { SummaryFilterDialog, ALL } from "../components/payroll/summary-filter-dialog.tsx";
 import { StatementJumpBar } from "../components/payroll/statement-jump-bar.tsx";
+import { StatementFullBar } from "../components/payroll/statement-full-bar.tsx";
+import { SCREEN_ZOOM } from "../lib/payroll/sheet-zoom.ts";
 import { searchPeople } from "../lib/payroll/employee-search.ts";
 import type { PayrollEmployee } from "../lib/types.ts";
 
@@ -73,6 +75,19 @@ const body = renderToStaticMarkup(h(Fragment, null,
   // Full height, because the panel inside is 96vh: in a shorter frame it is
   // centred on a box smaller than itself and the toolbar — the part worth
   // looking at — is clipped off the top.
+  // Full screen's floating bar, which the viewer reaches only after reading
+  // a year for eighty-five people and somebody pressing F.
+  section("Full screen — the bar that replaces both bands of chrome",
+    h("div", { className: "flex justify-center bg-stone-200/70 p-5" },
+      h(StatementFullBar, {
+        name: "ADELINE LOW HUI CHING", empNo: "EMP-177",
+        index: 0, total: 85, onStep: noop,
+        year: 2026, years: [2027, 2026, 2025, 2024], onYear: noop,
+        zoom: SCREEN_ZOOM, onZoom: noop,
+        onPrint: noop, onPdf: noop, busy: false, canOutput: true,
+        editHref: "/payroll/id-0",
+        onLeaveFull: noop, onClose: noop,
+      }))),
   section("The viewer — zoom, full screen, Print and PDF",
     h("div", { className: "h-screen" },
       h(YearlySheetsModal, { employees: people, filterNote: "pastor · office", onClose: noop }))),

@@ -27,6 +27,7 @@ import { renderOnOnePage } from "@/lib/payroll/pdf-scale";
 import { statementFileName, batchFileName, mergePdfs, downloadBlob } from "@/lib/payroll/sheet-pdf-batch";
 import { searchPeople } from "@/lib/payroll/employee-search";
 import { StatementJumpBar } from "@/components/payroll/statement-jump-bar";
+import { StatementFullBar } from "@/components/payroll/statement-full-bar";
 import { SCREEN_ZOOM, isZoomKey, zoomForKey, isTyping } from "@/lib/payroll/sheet-zoom";
 import { SheetZoomControl } from "@/components/payroll/sheet-zoom-control";
 import { PRINTABLE, paperStyle, sheetStyle } from "@/lib/payroll/sheet-paper";
@@ -315,6 +316,12 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
           : "rounded-2xl w-full max-w-[1500px] h-[96vh]"}`}
         onClick={e => e.stopPropagation()}>
 
+        {/* The window's own header and the toolbar under it both go in full
+            screen: the point of filling the window is more rows of figures,
+            and two bands of chrome across the top is about a third of a
+            statement. StatementFullBar takes over, floating over the paper
+            where it costs nothing. */}
+        {!full && (
         <div className="flex items-start justify-between gap-4 px-5 py-3 border-b border-stone-100 shrink-0">
           <div className="min-w-0">
             <h2 className="text-lg font-bold text-stone-800 flex items-center gap-2">
@@ -350,6 +357,7 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
             </button>
           </div>
         </div>
+        )}
 
         {pdfJob && (
           <div className="mx-5 mt-3 flex items-center gap-3 rounded-xl border border-violet-200 bg-violet-50 px-3.5 py-2 text-sm text-violet-900 shrink-0">
@@ -376,6 +384,7 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
           </div>
         )}
 
+        {!full && (
         <div className="flex items-center justify-between gap-3 px-5 py-2.5 border-b border-stone-100 bg-stone-50/60 shrink-0">
           <div className="flex items-center gap-1.5">
             <button onClick={() => step(-1)} disabled={index === 0 || total === 0}
@@ -444,8 +453,33 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
             </button>
           </div>
         </div>
+        )}
 
         <div className="flex-1 min-h-0 overflow-auto bg-stone-200/70">
+          {/*
+            Pinned over the paper rather than above it. A sticky box of no
+            height takes no room in the column and does not move when the
+            sheet is scrolled, which is the whole trick: the bar stays put
+            while eighty-five pages go past under it.
+          */}
+          {full && (
+            <div className="sticky top-0 z-20 flex h-0 justify-center">
+              <div className="mt-3">
+                <StatementFullBar
+                  name={current?.emp.full_name ?? null}
+                  empNo={current?.emp.emp_no ?? null}
+                  index={index} total={total} onStep={step}
+                  year={year} years={years} onYear={setYear}
+                  zoom={zoom} onZoom={setZoom}
+                  onPrint={() => { if (current && !empty) setPrintSet([current]); }}
+                  onPdf={() => { if (current && !empty) makePdf([current], statementFileName(current.emp, year)); }}
+                  busy={!!printSet || !!pdfJob}
+                  canOutput={!!current && !empty}
+                  editHref={current ? `/payroll/${current.emp.id}` : null}
+                  onLeaveFull={() => setFull(false)} onClose={onClose} />
+              </div>
+            </div>
+          )}
           {loading ? (
             <div className="h-full flex flex-col items-center justify-center gap-2 text-stone-500">
               <Loader2 size={22} className="animate-spin" />
