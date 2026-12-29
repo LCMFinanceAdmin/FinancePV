@@ -41,11 +41,15 @@ export function statementFileName(
  * which is which without opening either; two files both called
  * "Salary_Statements_2026" do not.
  */
-export function batchFileName(year: number, count: number, filterNote?: string | null): string {
+export function batchFileName(
+  year: number, count: number, filterNote?: string | null,
+  /** "zip" for the archive of one file per employee. */
+  ext: "pdf" | "zip" = "pdf",
+): string {
   const note = (filterNote ?? "").trim()
     .replace(/·/g, " ").replace(UNSAFE, "").replace(/[^A-Za-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
-  return ["Salary_Statements", year, note, count].filter(Boolean).join("_") + ".pdf";
+  return ["Salary_Statements", year, note, count].filter(Boolean).join("_") + "." + ext;
 }
 
 /**

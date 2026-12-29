@@ -21,6 +21,7 @@ import { YearlySheetsModal } from "../components/payroll/yearly-sheets-modal.tsx
 import { SummaryFilterDialog, ALL } from "../components/payroll/summary-filter-dialog.tsx";
 import { StatementJumpBar } from "../components/payroll/statement-jump-bar.tsx";
 import { StatementFullBar } from "../components/payroll/statement-full-bar.tsx";
+import { StatementPicker } from "../components/payroll/statement-picker.tsx";
 import { SCREEN_ZOOM } from "../lib/payroll/sheet-zoom.ts";
 import { searchPeople } from "../lib/payroll/employee-search.ts";
 import type { PayrollEmployee } from "../lib/types.ts";
@@ -88,7 +89,22 @@ const body = renderToStaticMarkup(h(Fragment, null,
         editHref: "/payroll/id-0",
         onLeaveFull: noop, onClose: noop,
       }))),
-  section("The viewer — zoom, full screen, Print and PDF",
+  // The picker open, with somebody unticked and somebody who has no salary
+  // on record — the two states that decide what the batch buttons act on.
+  // The viewer reaches this only after reading a year for eighty-five.
+  section("Choosing who is in the batch — one unticked, one with nothing to print",
+    h("div", { className: "flex h-96 items-start justify-end p-4" },
+      h(StatementPicker, {
+        people: [
+          { id: "id-0", full_name: "ADELINE LOW HUI CHING", emp_no: "EMP-177", printable: true },
+          { id: "id-1", full_name: "ALVIN TAN WEI JIANH", emp_no: "EMP-155", printable: true },
+          { id: "id-2", full_name: "AMELIA A/P JALI", emp_no: "EMP-156", printable: false },
+          { id: "id-3", full_name: "LOW KAR MUN", emp_no: "EMP-203", printable: true },
+        ],
+        selected: new Set(["id-0", "id-3"]),
+        onChange: noop, open: true, onOpen: noop,
+      }))),
+  section("The viewer — the picker, Print and the two ways to be handed PDFs",
     h("div", { className: "h-screen" },
       h(YearlySheetsModal, { employees: people, filterNote: "pastor · office", onClose: noop }))),
   section("The summary dialog — All is the default, every option carries its count",

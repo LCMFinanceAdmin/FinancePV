@@ -23,6 +23,10 @@ test("the stack carries its filter in the name", () => {
   // Two files called Salary_Statements_2026 in one folder tell you nothing.
   assert.equal(batchFileName(2026, 12, "Pastor"), "Salary_Statements_2026_Pastor_12.pdf");
   assert.equal(batchFileName(2026, 85, null), "Salary_Statements_2026_85.pdf");
+  // The archive of one file per employee takes the same name, so the two
+  // sit beside each other in a folder and say which is which.
+  assert.equal(batchFileName(2026, 85, null, "zip"), "Salary_Statements_2026_85.zip");
+  assert.equal(batchFileName(2026, 12, "Pastor", "zip"), "Salary_Statements_2026_Pastor_12.zip");
 });
 
 test("a filter note full of punctuation becomes a usable name", () => {

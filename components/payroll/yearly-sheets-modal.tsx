@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft, ChevronRight, Loader2, Printer, Users, X,
-  Download, Maximize2, Minimize2,
+  Download, Maximize2, Minimize2, FileArchive, Files,
 } from "lucide-react";
 import { loadYearSheets, type YearSheetBundle } from "@/lib/payroll/year-sheet-batch";
 import { YearlySheetView } from "@/components/payroll/yearly-sheet-view";
@@ -25,6 +25,8 @@ import { holdSheetCss, isolateForPrint, releaseFromPrint, fitSheet } from "@/lib
 import { YearlySheetPDF } from "@/components/payroll/yearly-sheet-pdf";
 import { renderOnOnePage } from "@/lib/payroll/pdf-scale";
 import { statementFileName, batchFileName, mergePdfs, downloadBlob } from "@/lib/payroll/sheet-pdf-batch";
+import { zipBlob, type ZipEntry } from "@/lib/payroll/zip";
+import { StatementPicker } from "@/components/payroll/statement-picker";
 import { searchPeople } from "@/lib/payroll/employee-search";
 import { StatementJumpBar } from "@/components/payroll/statement-jump-bar";
 import { StatementFullBar } from "@/components/payroll/statement-full-bar";
@@ -98,6 +100,25 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
   const [query, setQuery] = useState("");
   const [picking, setPicking] = useState(false);
   /**
+   * Who is in the batch.
+   *
+   * `null` means everybody on the list who has a salary on record, which is
+   * the default and almost always the answer. It is held as null rather than
+   * as a set of all of them on purpose: the directory's filter can change
+   * behind this window, and a set would leave the new arrival silently
+   * unticked. A batch quietly short of a statement is the failure this
+   * screen exists to prevent.
+   *
+   * Tagged with the year it was made against, the same way the records and
+   * the cursor are: a different year is a different set of people with a
+   * salary, so the old ticks simply stop matching rather than needing an
+   * effect to go and blank them.
+   */
+  const [picked, setPicked] = useState<{ year: number; ids: Set<string> } | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  /** Shown after a batch lands, because a download gives no other sign. */
+  const [done, setDone] = useState<string | null>(null);
+  /**
    * A PDF being built, and how far along.
    *
    * Eighty-five statements are drawn one at a time so the window keeps
@@ -125,6 +146,13 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
   const scale = fit && sheetKey && fit.key === sheetKey ? fit.scale : null;
   const empty = !!current && current.sheet.monthLines.length === 0;
   const printable = bundles?.filter(b => b.sheet.monthLines.length > 0) ?? [];
+  /** The stack the batch buttons act on: the ticked ones, in list order. */
+  const chosen = picked?.year === year ? picked.ids : null;
+  const batch = chosen === null ? printable : printable.filter(b => chosen.has(b.emp.id));
+  const people = (bundles ?? []).map(b => ({
+    id: b.emp.id, full_name: b.emp.full_name, emp_no: b.emp.emp_no,
+    printable: b.sheet.monthLines.length > 0,
+  }));
 
   // One stylesheet for every sheet on screen, the employee page's included.
   useEffect(() => holdSheetCss(), []);
@@ -269,22 +297,46 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
    * pages and push others onto a second. Between sheets the loop yields, so
    * the count on screen moves and Cancel is heard.
    */
-  const makePdf = useCallback(async (stack: YearSheetBundle[], fileName: string) => {
+  const makePdf = useCallback(async (
+    stack: YearSheetBundle[],
+    /**
+     * How it is handed over.
+     *
+     * "one" binds the stack into a single file: the copy that is filed, and
+     * the one the auditor is given. "each" is a file per employee in an
+     * archive, because these are handed to the employees themselves, and
+     * eighty-five people cannot be given one PDF with everybody's pay in
+     * it. Same pages either way -- only the binding differs.
+     */
+    deliver: { kind: "one" | "each"; fileName: string },
+  ) => {
     if (!stack.length) return;
     cancelPdf.current = false;
     setPdfJob({ done: 0, total: stack.length });
+    setDone(null);
     try {
-      const parts: Blob[] = [];
+      const parts: { blob: Blob; name: string }[] = [];
       for (const b of stack) {
         if (cancelPdf.current) return;
         const { blob } = await renderOnOnePage(scale => (
           <YearlySheetPDF {...pdfProps(b)} scale={scale} />
         ));
-        parts.push(blob);
+        parts.push({ blob, name: statementFileName(b.emp, year) });
         setPdfJob({ done: parts.length, total: stack.length });
       }
       if (cancelPdf.current) return;
-      downloadBlob(await mergePdfs(parts), fileName);
+      if (deliver.kind === "one") {
+        downloadBlob(await mergePdfs(parts.map(p => p.blob)), deliver.fileName);
+      } else {
+        const entries: ZipEntry[] = [];
+        for (const p of parts) {
+          entries.push({ name: p.name, bytes: new Uint8Array(await p.blob.arrayBuffer()) });
+        }
+        // Stamped with the moment the stack was opened, like every sheet in
+        // it: unzipped, the files carry the date the batch was produced.
+        downloadBlob(zipBlob(entries, producedAt), deliver.fileName);
+      }
+      setDone(deliver.fileName);
     } catch (e: unknown) {
       blame(year, e);
     } finally {
@@ -292,7 +344,7 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
     }
     // pdfProps closes over `year`, which is in the deps already.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [year, blame]);
+  }, [year, blame, producedAt]);
 
   /** The people behind the suggestions, and where each sits in the stack. */
   const suggestions = useMemo(
@@ -333,6 +385,7 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
               {bundles && printable.length !== employees.length
                 ? ` · ${employees.length - printable.length} with no salary on record for ${year}`
                 : ""}
+              {chosen !== null ? ` · ${batch.length} chosen for the batch` : ""}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -374,6 +427,17 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
             <button onClick={() => { cancelPdf.current = true; }}
               className="shrink-0 rounded-lg border border-violet-300 px-2.5 py-1 text-xs font-semibold hover:bg-violet-100">
               Cancel
+            </button>
+          </div>
+        )}
+
+        {done && !pdfJob && (
+          <div className="mx-5 mt-3 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-sm text-emerald-900 shrink-0">
+            {/* A download that lands in a folder gives no sign it happened.
+                Naming the file is what lets somebody go and find it. */}
+            <span className="min-w-0 truncate"><span className="font-semibold">Downloaded</span> {done}</span>
+            <button onClick={() => setDone(null)} className="shrink-0 text-emerald-600 hover:text-emerald-800" aria-label="Dismiss">
+              <X size={14} />
             </button>
           </div>
         )}
@@ -422,35 +486,80 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
 
             <span className="mx-0.5 h-5 w-px bg-stone-200" />
 
+            {/*
+              THE ONE ON SCREEN, as icons beside zoom and full screen.
+
+              They read "Print" and "PDF" until the batch buttons beside
+              them stopped saying "all" -- the batch can be a subset now, so
+              "Print all" would be a lie -- and two buttons both marked
+              Print is the sort of thing that sends eighty-five pages to a
+              printer that was wanted for one. The icons group them with the
+              other controls for the sheet on screen; the coloured pair with
+              a count in it is the batch. StatementFullBar does the same.
+            */}
             <button onClick={() => { if (current && !empty) setPrintSet([current]); }}
               disabled={!current || empty || !!printSet || !!pdfJob}
-              className="flex items-center gap-1.5 border border-stone-200 bg-white text-stone-600 px-2.5 py-1.5 rounded-lg text-sm font-semibold hover:border-[#4a6da7]/40 hover:text-[#4a6da7] disabled:opacity-35"
-              title="Print the statement on screen">
-              <Printer size={15} /> Print
+              className="rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-stone-500 hover:text-[#4a6da7] disabled:opacity-35"
+              title="Print this one statement" aria-label="Print this one statement">
+              <Printer size={15} />
             </button>
-            <button onClick={() => { if (current && !empty) makePdf([current], statementFileName(current.emp, year)); }}
+            <button onClick={() => { if (current && !empty) makePdf([current], { kind: "one", fileName: statementFileName(current.emp, year) }); }}
               disabled={!current || empty || !!printSet || !!pdfJob}
-              className="flex items-center gap-1.5 border border-stone-200 bg-white text-stone-600 px-2.5 py-1.5 rounded-lg text-sm font-semibold hover:border-[#4a6da7]/40 hover:text-[#4a6da7] disabled:opacity-35"
-              title="Download this statement as a PDF">
-              <Download size={15} /> PDF
+              className="rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-stone-500 hover:text-[#4a6da7] disabled:opacity-35"
+              title="Download this one statement as a PDF" aria-label="Download this one statement as a PDF">
+              <Download size={15} />
             </button>
-            <button onClick={() => { if (printable.length) setPrintSet(printable); }}
-              disabled={!bundles || !!printSet || !!pdfJob || printable.length === 0}
-              className="flex items-center gap-1.5 bg-[#4a6da7] text-white px-3 py-1.5 rounded-lg text-sm font-semibold hover:bg-[#3d5c8f] disabled:opacity-40"
-              title={`One pass, ${printable.length} page${printable.length === 1 ? "" : "s"}, in the order of the list`}>
+
+            <span className="mx-0.5 h-5 w-px bg-stone-200" />
+            {/*
+              Who is in the batch — see components/payroll/statement-picker.
+              The directory's filter picks the stack; this is for the times
+              a year does not go out in one act, which is most of them.
+            */}
+            <StatementPicker people={people} selected={chosen}
+              onChange={ids => setPicked(ids === null ? null : { year, ids })}
+              open={choosing} onOpen={setChoosing}
+              disabled={!bundles || !!printSet || !!pdfJob} />
+
+            <button onClick={() => { if (batch.length) setPrintSet(batch); }}
+              disabled={!bundles || !!printSet || !!pdfJob || batch.length === 0}
+              className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-[#4a6da7] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#3d5c8f] disabled:opacity-40"
+              title={`One pass, ${batch.length} page${batch.length === 1 ? "" : "s"}, in the order of the list`}>
               {printSet && printSet.length > 1 ? <Loader2 size={15} className="animate-spin" /> : <Printer size={15} />}
-              Print all ({printable.length})
+              Print ({batch.length})
             </button>
-            {/* The one Finance actually asked for: a file to attach, to
-                file, to hand the auditor. A print dialog does not give you
-                a file you can name. */}
-            <button onClick={() => makePdf(printable, batchFileName(year, printable.length, filterNote))}
-              disabled={!bundles || !!printSet || !!pdfJob || printable.length === 0}
-              className="flex items-center gap-1.5 bg-[#7c3aed] text-white px-3 py-1.5 rounded-lg text-sm font-semibold hover:bg-[#6d28d9] disabled:opacity-40"
-              title={`One PDF, ${printable.length} page${printable.length === 1 ? "" : "s"}, in the order of the list`}>
-              {pdfJob ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
-              PDF all ({printable.length})
-            </button>
+
+            {/*
+              TWO WAYS TO BE HANDED THE SAME PAGES.
+
+              One file is the copy that is filed and the copy the auditor is
+              given. Separate files are what goes to the employees, and the
+              reason the archive exists: eighty-five people cannot each be
+              handed one PDF with everybody's pay in it, and eighty-five
+              downloads is not a thing to do to anybody either.
+            */}
+            <div className="flex overflow-hidden rounded-lg">
+              <button onClick={() => makePdf(batch, {
+                  kind: "each",
+                  fileName: batchFileName(year, batch.length, filterNote, "zip"),
+                })}
+                disabled={!bundles || !!printSet || !!pdfJob || batch.length === 0}
+                className="flex items-center gap-1.5 whitespace-nowrap bg-[#7c3aed] px-3 py-1.5 text-sm font-semibold text-white hover:bg-[#6d28d9] disabled:opacity-40"
+                title={`A .zip holding ${batch.length} PDF${batch.length === 1 ? "" : "s"}, one per employee, named for them`}>
+                {pdfJob ? <Loader2 size={15} className="animate-spin" /> : <Files size={15} />}
+                PDFs ({batch.length})
+              </button>
+              <span className="w-px bg-white/30" />
+              <button onClick={() => makePdf(batch, {
+                  kind: "one",
+                  fileName: batchFileName(year, batch.length, filterNote),
+                })}
+                disabled={!bundles || !!printSet || !!pdfJob || batch.length === 0}
+                className="flex items-center gap-1.5 bg-[#7c3aed] px-2.5 py-1.5 text-sm font-semibold text-white hover:bg-[#6d28d9] disabled:opacity-40"
+                title={`Instead, one PDF of ${batch.length} page${batch.length === 1 ? "" : "s"} — the copy to file`}>
+                <FileArchive size={15} />
+              </button>
+            </div>
           </div>
         </div>
         )}
@@ -472,7 +581,7 @@ export function YearlySheetsModal({ employees, filterNote, onClose }: {
                   year={year} years={years} onYear={setYear}
                   zoom={zoom} onZoom={setZoom}
                   onPrint={() => { if (current && !empty) setPrintSet([current]); }}
-                  onPdf={() => { if (current && !empty) makePdf([current], statementFileName(current.emp, year)); }}
+                  onPdf={() => { if (current && !empty) makePdf([current], { kind: "one", fileName: statementFileName(current.emp, year) }); }}
                   busy={!!printSet || !!pdfJob}
                   canOutput={!!current && !empty}
                   editHref={current ? `/payroll/${current.emp.id}` : null}
