@@ -1405,7 +1405,45 @@ export function calcLine(input: CalcInput): CalcLine {
   };
 }
 
-// Age at a given year/month (1-based month), from a date-of-birth ISO string.
+/**
+ * Age at a given year/month (1-based month), from a date-of-birth ISO string.
+ *
+ * SOMEBODY COUNTS AS THEIR NEW AGE FROM THE FIRST DAY OF THEIR BIRTHDAY
+ * MONTH. Born the 7th of October, they are 60 for the whole of October,
+ * including the first six days of it. The day of the month is never read.
+ *
+ * That is not a rounding convenience. It decides the month in which EIS
+ * stops, the month the employee's SOCSO share stops and PERKESO's Category 2
+ * begins, the month EPF steps down at the retirement age, and the month EPF
+ * closes at 75. Every one of those is a statutory boundary and this line is
+ * where the payroll puts it.
+ *
+ * AND IT IS NOT SETTLED. Finance has keyed the other reading once. For one
+ * employee who reached 60 partway through a month in 2026, three adjustments
+ * put the EIS, both sides, and the employee's SOCSO share back for that
+ * month -- contributing through the birthday month and stopping the month
+ * after. It is the only disagreement the over-60 audit finds in the whole of
+ * 2026, and nothing in this codebase, the migrations or docs/ says which
+ * reading was chosen or by whom. The convention here arrived as a side
+ * effect of computing age by month, not as anybody's decision.
+ *
+ * That month is also internally contradictory as it stands: the employer is
+ * already at the injury-only rate while the employee's own share is back on.
+ * PERKESO's Category 2 is injury only AND no employee share, so those two go
+ * together on either reading of the boundary.
+ *
+ * PERKESO's own published tables say what the rates are at 60 and are silent
+ * on the month the change lands in. Secondary payroll guidance splits both
+ * ways. Until somebody puts the question to PERKESO, this comment is the only
+ * record that a decision is owed. It falls due again twice in late 2027,
+ * when two more people reach 60 partway through a month.
+ *
+ * If the answer turns out to be the month after, the fix belongs on the rate
+ * schedule beside `epf_step_down_age`, not in a second copy of this helper --
+ * and that year's three adjustments come out in the same breath, because the
+ * rule would then give natively what they were keyed to add. They come out on
+ * the other reading too; only the rule's default differs.
+ */
 export function ageAt(dob: string | null, year: number, month: number): number {
   if (!dob) return 0;
   const d = new Date(dob);
