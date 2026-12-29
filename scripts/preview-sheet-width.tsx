@@ -100,9 +100,16 @@ const grossParts = Array.from({ length: 12 }, (_, i) => {
   );
 });
 
+// The awkward case rather than a tidy one, the way the other statement
+// preview does it. A career older than the engagement being paid, so the
+// profile carries the long "current engagement" note; a posting with no
+// dates, which is how sixty-nine of the rows in production were entered.
+// Both are text that wraps, and wrapping is what the narrowed bands above
+// the table cost height to.
 const postings = [
   { congregation: "Bangsar Lutheran Church", role: "Pastor", start_date: "2022-04-01", end_date: null, is_primary: true },
-  { congregation: "Kajang Lutheran Church", role: "Assistant Pastor", start_date: null, end_date: null, is_primary: false },
+  { congregation: "Petaling Jaya Lutheran Church", role: "Assistant Pastor", start_date: "2012-06-01", end_date: "2022-03-31", is_primary: false },
+  { congregation: "Kajang Lutheran Church", role: "Vicar", start_date: null, end_date: null, is_primary: false },
 ];
 
 const sheetProps = {
@@ -112,7 +119,7 @@ const sheetProps = {
   qualificationLabel: "Bachelor of Divinity", qualificationAmount: 2130,
   ptptnClosing: null,
   adjustments: [] as never, loans: [] as never,
-  dateJoined: "2022-04-01", postings,
+  dateJoined: "2012-06-01", postings,
   producedStamp: "28 Dec 2026, 09:00 AM",
 };
 

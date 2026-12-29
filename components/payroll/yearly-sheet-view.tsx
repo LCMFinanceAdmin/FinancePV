@@ -45,6 +45,24 @@ import type {
  */
 const MONTHS_WIDTH = "75%";
 
+/**
+ * How much of the page the two bands above the table take.
+ *
+ * The profile and the postings, which are label-and-value rather than
+ * figures: stretched across the page a label sat four inches from the thing
+ * it labelled, and the eye had to travel the width of A4 to read "Bank" and
+ * the account number as one fact.
+ *
+ * Narrower than the months table below them on purpose. A figure cannot wrap
+ * -- 2,710.00 has nowhere to break -- so the table takes whatever width it
+ * is given and the columns simply close up. These do wrap, at every space,
+ * so the room taken off them comes back as height. The sheet is then fitted
+ * to its page by shrinking the type, which means width taken off these two
+ * is paid for by every figure in the table getting smaller. Two thirds is
+ * where that stops being a good trade.
+ */
+const HEAD_WIDTH = "65%";
+
 export interface YearlySheetViewProps {
   emp: PayrollEmployee;
   /**
@@ -251,7 +269,8 @@ export function YearlySheetView({
         </div>
 
         {/* Employee profile table */}
-        <div className="border border-stone-300 rounded-lg overflow-hidden mb-4">
+        <div className="border border-stone-300 rounded-lg overflow-hidden mb-4 mx-auto"
+          style={{ width: HEAD_WIDTH }}>
           <div className="ys-caption bg-[#4a6da7] text-white px-3 py-1.5 text-xs font-bold uppercase tracking-wider">Employee Profile</div>
           <table className="w-full text-[12px] border-collapse">
             <tbody>
@@ -317,7 +336,7 @@ export function YearlySheetView({
             put "since when" — and a cumulative figure that quietly skipped
             them would look complete while being short by years. */}
         {served.postings.length > 0 && (
-          <div className="ys-postings ys-keep mb-5">
+          <div className="ys-postings ys-keep mb-5 mx-auto" style={{ width: HEAD_WIDTH }}>
             <div className="text-[10px] font-black uppercase tracking-widest text-stone-400 mb-2">
               Postings
             </div>
