@@ -1,0 +1,16 @@
+{
+  // The scripts folder is excluded from tsconfig.json, so nothing typechecked
+  // it. That is how three audits came to read employee columns their own types
+  // never declared -- epf_retiree_contract among them, which seven people
+  // have -- and how a reference to an undeclared `rl` sat in pcb-audit until
+  // it threw at the end of a complete run.
+  //
+  //   npm run typecheck:scripts
+  //
+  // The scripts import with explicit .ts extensions because node's type
+  // stripper wants them, which is the one option that has to be added here.
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "allowImportingTsExtensions": true, "noEmit": true },
+  "include": ["scripts/**/*.ts"],
+  "exclude": ["node_modules"]
+}

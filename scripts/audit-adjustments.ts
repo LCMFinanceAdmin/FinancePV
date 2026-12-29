@@ -66,6 +66,7 @@ const DUMP_SQL = `select json_build_object(
   'employees', (select coalesce(json_agg(row_to_json(e)),'[]'::json) from (
       select pe.id, pe.emp_no, pe.full_name, pe.dob, pe.date_commenced, pe.resigned_date,
              pe.is_orang_asli, pe.is_foreigner, pe.epf_foreigner_elected, pe.eis_exempt,
+             pe.epf_retiree_contract,
              pe.epf_over60_contributing, pe.epf_voluntary_ee_amount, pe.skbbk_opted_out,
              pe.increment_month_override, p.category as payroll_category
         from payroll_employees pe left join people p on p.id = pe.person_id) e),
@@ -84,7 +85,7 @@ interface Employee {
   id: string; emp_no: string; full_name: string;
   dob: string | null; date_commenced: string | null; resigned_date: string | null;
   is_orang_asli: boolean; is_foreigner: boolean | null; epf_foreigner_elected: boolean | null;
-  eis_exempt: boolean | null;
+  eis_exempt: boolean | null; epf_retiree_contract: boolean | null;
   epf_over60_contributing: boolean | null; epf_voluntary_ee_amount: number | string;
   skbbk_opted_out: boolean; increment_month_override: number | null;
   payroll_category: string | null;

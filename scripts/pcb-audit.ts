@@ -66,6 +66,7 @@ interface Emp {
   epf_voluntary_ee_amount: string | number; fixed_pcb: string | number | null;
   skbbk_opted_out: boolean; epf_over60_contributing: boolean;
   is_foreigner: boolean; epf_foreigner_elected: boolean;
+  eis_exempt: boolean | null; epf_retiree_contract: boolean | null;
   is_pastor: boolean; is_staff: boolean; designation: string | null;
 }
 /** A standing allowance or deduction, as the table keys it. */
@@ -348,7 +349,8 @@ async function main() {
     "RECOMMENDED to key is the next whole ringgit above the exact monthly figure, plus one -- withholding slightly over is refunded, withholding under is charged for.",
     "Category 1 single, 2 married with a spouse who does not work, 3 married with one who does.",
     "Statutory rates are keyed for " + rateYear + " and stand in for " + YEAR + "; the app does the same, so these match the sheet.",
-    "PCB bands and reliefs for " + YEAR + ": " + String(rl.note ?? ""),
+    "PCB bands and reliefs for " + YEAR + ": "
+      + String((reliefRows[0] as { note?: string }).note ?? ""),
     "Where the record is thin the calculation leans towards overstating the liability. Every lean is listed, never hidden.",
     customItemRows === null
       ? "NOT COUNTED: standing items in the gross -- custom-items.json was missing from the dump, so any figure for somebody carrying one is LOW."

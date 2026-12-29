@@ -49,6 +49,8 @@ interface Employee {
   is_pastor: boolean; is_staff: boolean; is_orang_asli: boolean;
   epf_voluntary_ee_amount: number | string; skbbk_opted_out: boolean;
   epf_over60_contributing: boolean | null; increment_month_override: number | null;
+  is_foreigner: boolean | null; epf_foreigner_elected: boolean | null;
+  eis_exempt: boolean | null; epf_retiree_contract: boolean | null;
 }
 interface Salary {
   employee_id: string; effective_from: string; created_at?: string;
@@ -83,6 +85,7 @@ const DUMP_SQL = `select json_build_object(
       select id, emp_no, full_name, dob, date_commenced, resigned_date, status,
              employment_type, is_pastor, is_staff, is_orang_asli, person_id,
              epf_voluntary_ee_amount, skbbk_opted_out, epf_over60_contributing,
+             is_foreigner, epf_foreigner_elected, eis_exempt, epf_retiree_contract,
              increment_month_override, fixed_pcb
       from payroll_employees) e),
   'salaries', (select coalesce(json_agg(row_to_json(s)),'[]'::json) from (
