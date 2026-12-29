@@ -129,6 +129,11 @@ export function YearlySheetView({
     return allMonths().reduce((s, l) => s + fn(l), 0);
   }
 
+  /** "7 months" — said where a figure moved and no single amount is true. */
+  function monthsWord(n: number): string {
+    return `${n} month${n === 1 ? "" : "s"}`;
+  }
+
   const annualEpl = sum(l => l.eplDeduction);
   const hasEpl = annualEpl > 0;
   // PTPTN sits beside EPL and wears the same red, because the two are the same
@@ -159,6 +164,75 @@ export function YearlySheetView({
   const ym = (d: { year: number; month: number }) => `${MONTH_SHORT[d.month - 1]} ${d.year}`;
   const revLabel = "ys-rev-lab w-[76px] shrink-0 text-[9.5px] font-bold uppercase tracking-wider text-stone-400";
 
+
+  /**
+   * What came off take-home, and what went on top of it.
+   *
+   * The block beside the make-up. The make-up explains the gross; this
+   * explains the distance between the gross and the net, which is the other
+   * question somebody asks of a statement and the one the sheet used to make
+   * them answer by adding up a column themselves.
+   *
+   * A band like this existed once and was taken out, because it was set at
+   * the 10px it wears on screen with no rule in the print stylesheet -- about
+   * five pixels on paper, which is not a size anybody reads. It comes back
+   * inside .ys-makeup so that the rules already written for that block cover
+   * this one too, and the same thing cannot happen twice.
+   *
+   * An item already inside the gross says so rather than being left out: it
+   * is a column in the table above and somebody looking for it here should
+   * find it, but adding it to the gross again is exactly the error this
+   * block could make that nobody would catch by looking.
+   */
+  const inGrossLabels = new Set<string>();
+  for (const items of Object.values(customItemsByMonth)) {
+    for (const it of items) if (it.in_gross) inGrossLabels.add(`${it.label}|${it.type}`);
+  }
+  /** A figure repeated every month is worth saying once; one that moves is not. */
+  function perMonth(pick: (l: CalcLine) => number): { each: number | null; months: number } {
+    const paid = allMonths().filter(l => pick(l) > 0);
+    const first = paid.length ? pick(paid[0]) : 0;
+    const same = paid.length > 0 && paid.every(l => Math.abs(pick(l) - first) < 0.005);
+    return { each: same ? first : null, months: paid.length };
+  }
+  const sideRows: { key: string; label: string; annual: number; note: string; give: boolean }[] = [];
+  if (hasEpl) {
+    const { each, months } = perMonth(l => l.eplDeduction);
+    sideRows.push({
+      key: "epl", label: "EPL \u2014 loan repayment", annual: annualEpl, give: false,
+      note: each === null ? `${monthsWord(months)}` : `RM ${num(each)} \u00d7 ${months}`,
+    });
+  }
+  if (hasPtptn) {
+    const { each, months } = perMonth(l => l.ptptnDeduction);
+    sideRows.push({
+      key: "ptptn", label: "PTPTN", annual: annualPtptn, give: false,
+      note: each === null ? `${monthsWord(months)}` : `RM ${num(each)} \u00d7 ${months}`,
+    });
+  }
+  const unpaidDays = allMonths().reduce((t, l) => t + l.unpaidLeave.days, 0);
+  if (unpaidDays > 0) {
+    sideRows.push({
+      key: "unpaid", label: "Unpaid leave", give: false,
+      annual: allMonths().reduce((t, l) => t + l.unpaidLeave.amount, 0),
+      note: `${unpaidDays} day${unpaidDays === 1 ? "" : "s"}`,
+    });
+  }
+  for (const col of customCols) {
+    const total = customColTotal(col);
+    if (total === 0) continue;
+    const inGross = inGrossLabels.has(`${col.label}|${col.type}`);
+    const { each, months } = perMonth(l =>
+      (l.customItems ?? [])
+        .filter(i => i.label === col.label && i.type === col.type)
+        .reduce((t, i) => t + Number(i.amount), 0));
+    sideRows.push({
+      key: `${col.label}|${col.type}`, label: col.label, annual: total,
+      give: col.type === "allowance",
+      note: (each === null ? monthsWord(months) : `RM ${num(each)} \u00d7 ${months}`)
+        + (inGross ? " \u00b7 in the gross" : ""),
+    });
+  }
 
   /**
    * The make-up block: the figures as they stand, and when each got there.
@@ -343,10 +417,32 @@ export function YearlySheetView({
           </div>
         )}
 
+        {/*
+          The table and everything under it share one box, and the box is
+          what carries the width.
+
+          Setting the width on the table and again on the blocks below it
+          does not align them: the table takes whatever its columns need, so
+          a statement with EPL, PTPTN and a custom column comes out wider
+          than the three quarters asked for while the notes under it stay at
+          exactly three quarters. Measured on this one: 911 against 785.
+
+          So the box is three quarters, min-width min-content, and everything
+          inside it is full width of the box. The box widens when the table
+          needs it to and the notes, the two blocks and the signature widen
+          with it, which is what "aligned" has to mean when one of the things
+          being aligned decides its own size.
+
+          No overflow-x on the wrapper any more. A scrolling box has a
+          min-content width of nothing, so it would have hidden the table's
+          own minimum from the box above and the whole arrangement would
+          quietly collapse to three quarters with the table spilling out.
+        */}
+        <div className="mx-auto" style={{ width: MONTHS_WIDTH, minWidth: "min-content" }}>
+
         {/* Yearly table */}
-        <div className="overflow-x-auto mb-5">
-          <table className="ys-months mx-auto text-[12px] border-collapse"
-            style={{ width: MONTHS_WIDTH, minWidth: 900 }}>
+        <div className="mb-5">
+          <table className="ys-months w-full text-[12px] border-collapse">
             <thead>
               <tr className="bg-[#4a6da7] text-white">
                 <th rowSpan={2} className="border border-[#3d5c8f] px-2 py-1.5 text-left align-bottom">Month</th>
@@ -572,8 +668,10 @@ export function YearlySheetView({
             lib/payroll/gross-make-up: this year's increment is the last
             figure, so the block reads as the step from what they were on to
             what they are on now rather than as five things in a list. */}
-        {makeUp.length > 0 && (
-          <div className="ys-makeup ys-keep mt-5 border-t border-stone-200 pt-3">
+        {(makeUp.length > 0 || sideRows.length > 0) && (
+          <div className="ys-makeup ys-keep mt-5 border-t border-stone-200 pt-3 flex items-start gap-8">
+          {makeUp.length > 0 && (
+          <div>
             <div className="ys-mk-head text-[10px] font-black uppercase tracking-widest text-stone-400 mb-2">
               How the gross is made up
             </div>
@@ -618,6 +716,50 @@ export function YearlySheetView({
               </tbody>
             </table>
           </div>
+          )}
+
+          {/*
+            What came off the gross, and what went on top of it, beside the
+            block that explains the gross itself. The two answer the two
+            questions a statement is read for -- why this gross, and why this
+            net -- and side by side they take the height of one.
+
+            Inside .ys-makeup on purpose: the print stylesheet restates that
+            block's type for paper, and a block added outside it comes out at
+            the size it wears on screen, which on a sheet scaled to fit is
+            about five pixels. That is what happened to the band this
+            replaces.
+          */}
+          {sideRows.length > 0 && (
+          <div>
+            <div className="ys-mk-head text-[10px] font-black uppercase tracking-widest text-stone-400 mb-2">
+              Deductions and allowances
+            </div>
+            <table className="ys-mk-table border-collapse text-[12px]">
+              <tbody>
+                {sideRows.map(r => (
+                  <tr key={r.key}>
+                    <td className="ys-mk-what border border-stone-200 px-3 py-1 text-stone-600 whitespace-nowrap">
+                      {r.label}
+                    </td>
+                    {/* The sign is the first thing read, and it is the thing
+                        the colour was carrying on its own: green and red go
+                        the same mid-grey off a monochrome printer, which is
+                        what most of these are printed on. */}
+                    <td className={`ys-mk-sum border border-stone-200 px-3 py-1 text-right tabular-nums font-semibold ${
+                      r.give ? "text-green-700" : "text-red-700"}`}>
+                      {r.give ? "+" : "\u2212"}{num(r.annual)}
+                    </td>
+                    <td className="ys-mk-when border border-stone-200 px-3 py-1 text-[11px] italic text-stone-400 whitespace-nowrap">
+                      {r.note}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          )}
+          </div>
         )}
 
         {/* Signature section */}
@@ -641,6 +783,8 @@ export function YearlySheetView({
             <div className="text-[13px] text-stone-600">Prepared by / Finance Executive</div>
             <div className="text-[12px] text-stone-400 mt-0.5">Date: {producedStamp}</div>
           </div>
+        </div>
+
         </div>
     </div>
   );

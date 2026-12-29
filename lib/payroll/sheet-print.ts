@@ -80,20 +80,27 @@ export const SHEET_PRINT_CSS = `
       .ys-sheet .ys-head .ys-head-title { font-size: 45px !important; }
       .ys-sheet .ys-head .ys-head-name  { font-size: 30px !important; }
       .ys-sheet .ys-caption { font-size: 22px !important; }
+      /* The three explanatory blocks under the table were each set a few
+         points below it, on the reasoning that a footnote is a footnote.
+         On paper, after the sheet is scaled to fit, that put them at about
+         ten pixels against the table's twelve -- and they are the part a
+         reader has to read, where the table is a part they scan. Raised
+         deliberately above the table: the figures are dense and tolerate
+         being small, the prose explaining them does not. */
       .ys-sheet .ys-notes,
-      .ys-sheet .ys-notes p { font-size: 20px !important; }
+      .ys-sheet .ys-notes p { font-size: 28px !important; }
       /* Print scales the type and not the widths, so a block added without a
          rule here comes out at half the size of its own heading. */
       .ys-sheet .ys-revisions div,
-      .ys-sheet .ys-revisions span { font-size: 19px !important; }
-      .ys-sheet .ys-revisions .ys-rev-head { font-size: 17px !important; }
+      .ys-sheet .ys-revisions span { font-size: 29px !important; }
+      .ys-sheet .ys-revisions .ys-rev-head { font-size: 27px !important; }
       /* The label column is sized for the 9.5px it wears on screen. Print
          scales the type and not the width, so "STATUTORY" ran straight under
          the first box; the column has to be restated at the size it is
          actually set in. */
       .ys-sheet .ys-revisions .ys-rev-lab {
-        width: 140px !important;
-        font-size: 17px !important;
+        width: 200px !important;
+        font-size: 27px !important;
       }
       /* The make-up block, which prints at the size of the notes around it
          rather than the 10px it wears on screen.
@@ -105,9 +112,9 @@ export const SHEET_PRINT_CSS = `
          size of its own heading, next to figures three times its height.
          The two fixed columns are restated for the same reason ys-rev-lab is:
          they are sized for the 10px they are set in on screen. */
-      .ys-sheet .ys-makeup td { font-size: 19px !important; }
-      .ys-sheet .ys-makeup .ys-mk-head { font-size: 17px !important; }
-      .ys-sheet .ys-makeup .ys-mk-when { font-size: 17px !important; }
+      .ys-sheet .ys-makeup td { font-size: 27px !important; }
+      .ys-sheet .ys-makeup .ys-mk-head { font-size: 25px !important; }
+      .ys-sheet .ys-makeup .ys-mk-when { font-size: 25px !important; }
       /* No fixed widths here any more. They were sized for three columns of
          divs; the block is a table now, and a table sizes its own columns
          around labels that must not wrap. Forcing a width back on would

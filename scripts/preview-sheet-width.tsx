@@ -64,17 +64,22 @@ const salary = {
   effective_from: `${YEAR}-01-01`,
 } as unknown as PayrollSalary;
 
-// A custom allowance inside the gross, which is what gives the make-up block
-// underneath the table something to explain.
+// Two custom items: an allowance that is part of the gross, which the
+// make-up block has to find there, and a deduction that is not, which only
+// the block beside it can explain.
+const item = (m: number, n: number, label: string,
+              type: "allowance" | "deduction", amount: number, inGross: boolean) => ({
+  id: `c${m}-${n}`, employee_id: "preview", year: YEAR, month: m,
+  label, type, amount, in_gross: inGross, in_thirteenth: false,
+  is_recurring: true, recur_until_year: null, recur_until_month: null,
+  created_by: null, created_at: "",
+} as PayrollEmployeeCustomItem);
 const customItemsByMonth: Record<number, PayrollEmployeeCustomItem[]> = {};
 for (let m = 1; m <= 12; m++) {
-  customItemsByMonth[m] = [{
-    id: `c${m}`, employee_id: "preview", year: YEAR, month: m,
-    label: "COLA", type: "allowance", amount: 180,
-    in_gross: true, in_thirteenth: false,
-    is_recurring: true, recur_until_year: null, recur_until_month: null,
-    created_by: null, created_at: "",
-  }];
+  customItemsByMonth[m] = [
+    item(m, 1, "COLA", "allowance", 180, true),
+    item(m, 2, "Welfare fund", "deduction", 25, false),
+  ];
 }
 
 const monthLines = Array.from({ length: 12 }, (_, i) => {
@@ -84,10 +89,17 @@ const monthLines = Array.from({ length: 12 }, (_, i) => {
       monthDays(emp.date_commenced, null, YEAR, month),
       { year: YEAR, effectiveFrom: salary.effective_from }),
     age: 56, month, payrollCategory: "HQ_STAFF", isOrangAsli: false,
-    voluntaryEpf: 0, manualPcb: 0, eplDeduction: 0, ptptnDeduction: 0,
-    unpaidLeave: { days: 0, daysInMonth: new Date(YEAR, month, 0).getDate() },
+    // A loan under repayment, a PTPTN deduction and a fortnight unpaid in
+    // September: between them they fill every row the block beside the
+    // make-up can draw.
+    voluntaryEpf: 0, manualPcb: 0,
+    eplDeduction: 280, ptptnDeduction: 120,
+    unpaidLeave: { days: month === 9 ? 14 : 0, daysInMonth: new Date(YEAR, month, 0).getDate() },
     is13thMonth: false, bands: BANDS,
-    customItems: [{ label: "COLA", type: "allowance" as const, amount: 180, inGross: true }],
+    customItems: [
+      { label: "COLA", type: "allowance" as const, amount: 180, inGross: true },
+      { label: "Welfare fund", type: "deduction" as const, amount: 25, inGross: false },
+    ],
   });
 });
 
