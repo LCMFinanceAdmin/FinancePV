@@ -1289,7 +1289,8 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
               )}
               <p className="text-[11px] text-stone-400 mt-1">
                 Nothing is deleted. The record, its salary history and its
-                statements stay, under Employees → Archived.
+                statements stay &mdash; switch the employee list from Active to
+                Former to find them.
               </p>
             </Section>
           )}
