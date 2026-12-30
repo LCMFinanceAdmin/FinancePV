@@ -360,8 +360,19 @@ export default function SalaryCorrectionsPage() {
                 <div className="shrink-0 text-right">
                   <p className="text-[13px] font-bold tabular-nums text-stone-800">{formatCurrency(Number(c.net))}</p>
                   <p className="text-[11px] text-stone-500">
+                    {/* The number was styled like a link and was not one, so
+                        there was no way from a correction to the voucher that
+                        pays it -- and amending one is done on the voucher's own
+                        page, where the change is recorded against it. A voucher
+                        that has been hard-deleted leaves a number with nothing
+                        left to open, so that one is not offered. */}
                     {c.pv_no
-                      ? <span className="font-mono text-[#4a6da7]">{c.pv_no}</span>
+                      ? c.pv_id
+                        ? <Link href={`/my-pvs/${c.pv_id}`}
+                            className="font-mono text-[#4a6da7] underline-offset-2 hover:underline">
+                            {c.pv_no}
+                          </Link>
+                        : <span className="font-mono text-stone-400">{c.pv_no}</span>
                       : <span className="text-amber-700">no voucher raised</span>}
                     {" · "}{formatCurrency(Number(c.cost))} to LCM
                   </p>
