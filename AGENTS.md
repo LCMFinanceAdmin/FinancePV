@@ -92,16 +92,36 @@ after — that is migration 248, and `canWriteLines` on the budget page follows
 it. Changing a budget already in force is a `budget_change_requests` row that
 one of the Treasurer, Bishop, Secretary, GM or a Finance Executive decides.
 
-Every one of those decisions **cites a resolution from the EXCO register**
-(`exco_meetings` → `exco_resolutions`, migration 265). The four decision
-functions take a `p_resolution uuid` and read the reference and date off the
-register; the older typed-text forms still exist and refuse with "reload the
-page". `resolution_ref` / `resolution_date` stay on the decision rows, written
-from the register, so reports read the same columns as before. A resolution a
-decision stands on cannot be deleted (FK is `ON DELETE RESTRICT`).
+Every one of those decisions **may carry the paper behind it** — the minutes of
+the meeting that agreed it, or the email or message behind a change settled
+afterwards. `evidence_kind` / `evidence_meeting_id` / `evidence_url` /
+`evidence_name` / `evidence_note` sit on `budget_proposals`,
+`budget_change_requests` and `budget_edit_windows`, written by
+`attach_budget_evidence(...)` (migration 331). `evidence_url` holds a **path**
+inside the private `budget-evidence` bucket, not a URL: read it back with
+`createSignedUrl`. `components/budget/evidence-attach.tsx` is the control, and
+every budget dialog uses it.
 
-The register is at `/church/resolutions`; `components/exco/resolution-picker.tsx`
-is what every citation field should use.
+**Attaching is optional**, asked for deliberately: a budget in force can be
+changed with nothing recording what authorised it. Don't add a gate without
+asking — this was a decision, not an oversight.
+
+This replaced a citation into the EXCO register (migration 265), where every
+decision had to name a resolution. `cite_resolution()` now returns nothing for
+a NULL and still verifies one that IS given, so the decision functions keep
+their `p_resolution uuid` parameter and are passed `null`. Nothing was dropped:
+`exco_resolutions`, `resolution_ref` and `resolution_date` all remain, empty
+and unused, so reports reading those columns still work and this is reversible.
+
+`/church/resolutions` is now **EXCO Minutes** — meetings, and the minutes filed
+against each, uploaded to the same bucket. Minutes filed there are what the
+budget dialogs offer. `resolution-picker.tsx` is gone; `KEEPS_REGISTER` lives in
+`lib/exco-register.ts`.
+
+**Budget papers go in `budget-evidence`, never `signatures`.** The budget line
+uploader wrote to `signatures`, which has no INSERT policy, and then built a
+`getPublicUrl()` from a private bucket — so every upload was refused and would
+not have opened anyway. Migration 332 fixed it.
 
 ### BAM Worksheet → PV
 When a BEM submits a PV from a worksheet, the edge function uses `worksheet_bem_signature_data` (not `finance_signature_data`) to detect the worksheet origin and correctly attribute the signature to the BEM slot, not the Finance Executive slot.
