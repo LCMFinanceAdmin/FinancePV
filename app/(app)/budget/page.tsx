@@ -12,7 +12,8 @@ import {
   type BudgetPeriod, type ReportLine,
 } from "@/components/budget/budget-report-html";
 import { sameBudgetLine, SPENT_STATUSES, IN_FLIGHT_STATUSES } from "@/lib/budget-line";
-import { ResolutionPicker } from "@/components/exco/resolution-picker";
+import { EvidenceAttach, emptyEvidence, saveEvidence, type BudgetEvidence }
+  from "@/components/budget/evidence-attach";
 
 const MINISTRIES = [
   "Mission", "Social Concern", "Education", "Stewardship", "Orang Asli",
@@ -260,14 +261,15 @@ function BudgetInner() {
   const [quickEdit, setQuickEdit] = useState<{ id: string; value: string } | null>(null);
   const [decisionModal, setDecisionModal] = useState<"APPROVE" | "REJECT" | null>(null);
   const [decisionNote, setDecisionNote] = useState("");
-  // The EXCO resolution the decision was taken under. It was two typed boxes,
-  // so three spellings of one meeting were three meetings as far as the app was
-  // concerned and nothing stopped a reference to a sitting that never happened.
-  // It is now a pointer into the register (migration 265), and the decision
-  // functions refuse an id that is not in it. The citation is carried alongside
-  // only so a toast and a notification can say it out loud.
-  const [resolutionId, setResolutionId] = useState<string | null>(null);
-  const [resolutionCite, setResolutionCite] = useState("");
+  // The paper a decision stands on. This was a citation into the EXCO register
+  // (migration 265): whoever decided had to pick a resolution, and the decision
+  // functions refused an id that was not in it. The Secretary keeps the minutes
+  // on paper, so that meant re-keying a pointer to a document that already
+  // existed, and the pointer was only as true as the typing. Migration 331
+  // swapped it for the document itself -- minutes, or the email or message
+  // behind a change agreed after the meeting. Attaching is not compulsory,
+  // which was asked for deliberately; nothing below refuses without it.
+  const [evidence, setEvidence] = useState<BudgetEvidence>(emptyEvidence);
   // The allocation, while the budget is still being drafted. Held as text so a
   // half-typed figure doesn't keep re-rendering as a number.
   const [allocationInput, setAllocationInput] = useState("");
@@ -482,11 +484,15 @@ function BudgetInner() {
   async function uploadDoc(file: File) {
     setUploadingDoc(true);
     try {
-      const path = `budget-docs/${Date.now()}-${file.name}`;
-      const { error } = await supabase.storage.from("signatures").upload(path, file, { upsert: true });
+      // This used to write to the 'signatures' bucket, which has no INSERT
+      // policy, and then build a getPublicUrl() from a private bucket. So every
+      // upload was refused and would not have opened had it landed: the bucket
+      // held nothing at all. Migration 332 made a bucket for budget papers that
+      // accepts the write; the path is kept, and read back with a signed URL.
+      const path = `${selectedMinistry.replace(/[^a-zA-Z0-9]+/g, "-")}/${Date.now()}-${file.name.replace(/[^\w.\-]+/g, "_")}`;
+      const { error } = await supabase.storage.from("budget-evidence").upload(path, file);
       if (error) { showToast("Upload failed: " + error.message, false); return; }
-      const { data: { publicUrl } } = supabase.storage.from("signatures").getPublicUrl(path);
-      setItemForm(f => ({ ...f, document_url: publicUrl, document_name: file.name }));
+      setItemForm(f => ({ ...f, document_url: path, document_name: file.name }));
       showToast("Document uploaded");
     } finally {
       setUploadingDoc(false);
@@ -830,14 +836,20 @@ function BudgetInner() {
    * function's job is only to ask and to say what happened.
    */
   async function openEditWindow() {
-    if (!resolutionId) { showToast("Cite the resolution this stands on", false); return; }
     setWindowBusy(true);
     try {
-      const { error } = await supabase.rpc("open_budget_edit_window", {
+      const { data: windowId, error } = await supabase.rpc("open_budget_edit_window", {
         p_ministry: selectedMinistry, p_year: selectedYear,
-        p_resolution: resolutionId, p_days: windowDays, p_note: windowNote.trim() || null,
+        p_resolution: null, p_days: windowDays, p_note: windowNote.trim() || null,
       });
       if (error) { showToast("Error: " + error.message, false); return; }
+
+      // The papers go on afterwards, so a failure to file them cannot undo a
+      // window that is already open. The officer is told either way.
+      if (windowId) {
+        const bad = await saveEvidence(supabase, "edit_window", windowId as string, evidence);
+        if (bad) showToast("Opened, but the attachment did not save: " + bad, false);
+      }
 
       // The ministry is told, or it will never know the door is open.
       const { data: holders } = await supabase.from("user_roles").select("email")
@@ -852,7 +864,7 @@ function BudgetInner() {
           read: false, created_at: now,
         })));
       }
-      setWindowModal(false); setWindowNote(""); setResolutionId(null); setResolutionCite("");
+      setWindowModal(false); setWindowNote(""); setEvidence(emptyEvidence);
       showToast(`${selectedMinistry} can edit its ${selectedYear} budget for ${windowDays} day${windowDays === 1 ? "" : "s"}`);
       await loadBudgetData(selectedMinistry, selectedYear);
     } finally {
@@ -879,37 +891,33 @@ function BudgetInner() {
     setProposalBusy(true);
     try {
       if (decision === "APPROVE") {
-        if (!resolutionId) {
-          showToast("Cite the EXCO resolution that decided this", false);
-          return;
-        }
         // A DB function so the lines go live in the same transaction as the
         // status change — otherwise a failure between the two would leave the
         // year either double-budgeted or empty. It checks the caller and the
-        // resolution for itself: this form is a convenience, not the control.
+        // proposal's status for itself: this form is a convenience, not the
+        // control.
         const { error } = await supabase.rpc("approve_budget_proposal", {
           proposal: proposal.id,
           decided_by_email: userEmail,
-          p_resolution: resolutionId,
+          p_resolution: null,
           note: decisionNote || null,
         });
         if (error) { showToast("Error: " + error.message, false); return; }
         showToast(`${selectedMinistry} ${selectedYear} budget approved — now live`);
       } else {
         if (!decisionNote.trim()) { showToast("Give a reason so the EXCO can revise it", false); return; }
-        if (!resolutionId) {
-          showToast("Cite the EXCO resolution that decided this", false);
-          return;
-        }
         const { error } = await supabase.rpc("reject_budget_proposal", {
           proposal: proposal.id,
           decided_by_email: userEmail,
-          p_resolution: resolutionId,
+          p_resolution: null,
           note: decisionNote.trim(),
         });
         if (error) { showToast("Error: " + error.message, false); return; }
         showToast("Sent back to the EXCO for revision");
       }
+
+      const bad = await saveEvidence(supabase, "proposal", proposal.id, evidence);
+      if (bad) showToast("Decided, but the attachment did not save: " + bad, false);
 
       await supabase.from("notifications").insert({
         recipient_email: proposal.created_by,
@@ -1095,17 +1103,15 @@ function BudgetInner() {
   async function approveChangeRequest(req: ChangeRequest) {
     setSaving(true);
     try {
-      if (!resolutionId) {
-        showToast("Cite the EXCO resolution that decided this", false);
-        return;
-      }
       const { error } = await supabase.rpc("apply_budget_change_request", {
         request: req.id,
         p_year: selectedYear,
-        p_resolution: resolutionId,
+        p_resolution: null,
       });
       if (error) { showToast("Error applying: " + error.message, false); return; }
-      await notifyRequesterOfDecision(req, "approved", resolutionCite);
+      const bad = await saveEvidence(supabase, "change_request", req.id, evidence);
+      if (bad) showToast("Applied, but the attachment did not save: " + bad, false);
+      await notifyRequesterOfDecision(req, "approved", evidence.note.trim());
       showToast("Approved and applied to budget");
       setReviewModal(null);
       await loadBudgetData(selectedMinistry);
@@ -1115,16 +1121,14 @@ function BudgetInner() {
   }
 
   async function rejectChangeRequest(req: ChangeRequest) {
-    if (!resolutionId) {
-      showToast("Cite the EXCO resolution that decided this", false);
-      return;
-    }
     const { error } = await supabase.rpc("decline_budget_change_request", {
       request: req.id,
       reason: rejectionReason,
-      p_resolution: resolutionId,
+      p_resolution: null,
     });
     if (error) { showToast("Error: " + error.message, false); return; }
+    const bad = await saveEvidence(supabase, "change_request", req.id, evidence);
+    if (bad) showToast("Declined, but the attachment did not save: " + bad, false);
     await notifyRequesterOfDecision(req, "declined", rejectionReason.trim());
     showToast("Change request declined");
     setReviewModal(null);
@@ -1355,13 +1359,13 @@ function BudgetInner() {
               {proposal.status === "SUBMITTED" && canDecideProposal && (
                 <>
                   <button
-                    onClick={() => { setDecisionNote(""); setResolutionId(null); setResolutionCite(""); setDecisionModal("APPROVE"); }}
+                    onClick={() => { setDecisionNote(""); setEvidence(emptyEvidence); setDecisionModal("APPROVE"); }}
                     disabled={proposalBusy}
                     className="rounded-xl bg-green-600 px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-green-700 disabled:opacity-50">
                     ✓ Approve budget
                   </button>
                   <button
-                    onClick={() => { setDecisionNote(""); setResolutionId(null); setResolutionCite(""); setDecisionModal("REJECT"); }}
+                    onClick={() => { setDecisionNote(""); setEvidence(emptyEvidence); setDecisionModal("REJECT"); }}
                     disabled={proposalBusy}
                     className="rounded-xl border border-red-300 bg-white px-3.5 py-2 text-sm font-semibold text-red-600 transition-colors hover:bg-red-50 disabled:opacity-50">
                     Send back
@@ -1414,7 +1418,7 @@ function BudgetInner() {
                       </div>
                     </div>
                     <button
-                      onClick={() => { setResolutionId(null); setResolutionCite(""); setReviewModal(req); setRejectionReason(""); }}
+                      onClick={() => { setEvidence(emptyEvidence); setReviewModal(req); setRejectionReason(""); }}
                       className="shrink-0 text-xs font-semibold px-3 py-1.5 rounded-lg bg-amber-600 text-white hover:bg-amber-700 transition-colors"
                     >
                       Review
@@ -1465,7 +1469,7 @@ function BudgetInner() {
                 {" "}{selectedYear} budget to it for a few days instead of deciding a change request for each line.
               </p>
               <button
-                onClick={() => { setResolutionId(null); setResolutionCite(""); setWindowNote(""); setWindowDays(3); setWindowModal(true); }}
+                onClick={() => { setEvidence(emptyEvidence); setWindowNote(""); setWindowDays(3); setWindowModal(true); }}
                 className="shrink-0 rounded-xl border border-teal-400 bg-white px-3.5 py-2 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-50">
                 Open for editing
               </button>
@@ -1498,14 +1502,11 @@ function BudgetInner() {
                     </div>
                   </div>
 
-                  <ResolutionPicker
-                    value={resolutionId}
-                    onChange={(id, cite) => { setResolutionId(id); setResolutionCite(cite); }}
-                    role={userRole}
-                    suggestSubject={`${selectedMinistry} ${selectedYear} budget opened for revision`}
-                    suggestMinistry={selectedMinistry}
-                    suggestAmount={totalBudget}
-                    hint="Opening a budget that is already in force is a budget decision like any other, and it is cited the same way — so the figures and the minute book can be checked against each other afterwards."
+                  <EvidenceAttach
+                    value={evidence}
+                    onChange={setEvidence}
+                    ministry={selectedMinistry}
+                    hint="Opening a budget already in force is worth a record. If the EXCO agreed it, attach the minutes; if it was settled afterwards, attach the email or message."
                   />
 
                   <div>
@@ -1522,7 +1523,7 @@ function BudgetInner() {
                     className="flex-1 rounded-lg bg-stone-100 py-2 text-sm font-semibold text-stone-700 transition-colors hover:bg-stone-200">
                     Cancel
                   </button>
-                  <button onClick={openEditWindow} disabled={windowBusy || !resolutionId}
+                  <button onClick={openEditWindow} disabled={windowBusy}
                     className="flex-1 rounded-lg bg-teal-600 py-2 text-sm font-semibold text-white transition-colors hover:bg-teal-700 disabled:bg-stone-300">
                     {windowBusy ? "Opening…" : `Open for ${windowDays} day${windowDays === 1 ? "" : "s"}`}
                   </button>
@@ -1856,17 +1857,12 @@ function BudgetInner() {
                   approved for {proposal.ministry} that year are replaced by this proposal.
                 </div>
               )}
-              {(
-                <ResolutionPicker
-                  value={resolutionId}
-                  onChange={(id, cite) => { setResolutionId(id); setResolutionCite(cite); }}
-                  role={userRole}
-                  suggestSubject={`${selectedYear} budget for ${selectedMinistry} ${decisionModal === "APPROVE" ? "approved" : "sent back for revision"}`}
-                  suggestMinistry={selectedMinistry}
-                  suggestAmount={proposal?.allocation ?? totalBudget}
-                  hint="The EXCO decides the budget by vote at a meeting held for it, and sending one back is that meeting's decision too. Citing the meeting is what lets the figures and the minute book be checked against each other."
-                />
-              )}
+              <EvidenceAttach
+                value={evidence}
+                onChange={setEvidence}
+                ministry={selectedMinistry}
+                hint="The minutes of the meeting that agreed this budget, if they are to hand. The figures and the minute book can then be checked against each other."
+              />
               <div>
                 <label className="mb-1 block text-xs font-semibold text-stone-600">
                   {decisionModal === "APPROVE"
@@ -2356,15 +2352,11 @@ function BudgetInner() {
                 </div>
               </div>
 
-              <ResolutionPicker
-                value={resolutionId}
-                onChange={(id, cite) => { setResolutionId(id); setResolutionCite(cite); }}
-                role={userRole}
-                suggestSubject={`${String(reviewModal.proposed_data?.project_name ?? "Budget change")} — ${reviewModal.ministry}`}
-                suggestMinistry={reviewModal.ministry}
-                suggestAmount={Number(reviewModal.proposed_data?.estimated_expenses ?? 0)
-                            || Number(reviewModal.proposed_data?.estimated_income ?? 0) || null}
-                hint="A change to an approved budget changes what the EXCO approved, so it carries the same authority. Required either way — approving or declining."
+              <EvidenceAttach
+                value={evidence}
+                onChange={setEvidence}
+                ministry={reviewModal.ministry}
+                hint="This changes a budget the Treasurer has already approved. If there is an email or a message agreeing to it, attach that — it is what shows the change was allowed."
               />
 
               <div>
