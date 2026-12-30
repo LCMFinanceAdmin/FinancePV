@@ -77,7 +77,16 @@ function expected(
   emp: PayrollEmployee, person: { category?: string | null } | undefined,
   gross: number, year: number, month: number,
   rates: Record<string, number | null>, bands: readonly Record<string, number | null>[],
+  /** No wages were paid this month, so there is nothing to contribute on. */
+  wholeMonthUnpaid = false,
 ): Expected {
+  // EPF, SOCSO, EIS and SKBBK stop together for a month with nothing paid --
+  // calc.ts states why, and this has to agree with it or every such month
+  // reads as four missed contributions. PCB is keyed by hand and left alone,
+  // which is why it is not in this list.
+  if (wholeMonthUnpaid) {
+    return { epfEe: 0, epfEr: 0, socsoEe: 0, socsoEr: 0, eisEe: 0, eisEr: 0, skbbk: 0 };
+  }
   const e = emp as unknown as Record<string, unknown>;
   const age = ageOn(emp.dob, year, month);
   const threshold = Number(rates.epf_wage_threshold ?? 5000);
@@ -172,6 +181,9 @@ interface Fault { emp: string; name: string; month: number; what: string;
   sheet: number; rule: number }
 const faults: Fault[] = [];
 const adjusted: string[] = [];
+/** Months with nothing paid. Checked -- the contributions must be nil -- and
+    reported, so a nil month reads as a decision rather than an omission. */
+const fullyUnpaid: string[] = [];
 let employees = 0, monthsChecked = 0, figuresChecked = 0;
 
 /** Per employee, what the year came to -- for the tax and increment checks. */
@@ -241,7 +253,14 @@ for (const emp of d.employees as unknown as PayrollEmployee[]) {
       return;
     }
     if (line.gross <= 0) return;
-    const x = expected(emp, person, line.gross, YEAR, m, rates, bands);
+    // Asked here rather than imported from calc.ts, which this file is
+    // independent of on purpose. It is one comparison and it has to agree
+    // with calc's isWholeMonthUnpaid; if the two ever part company that is
+    // a finding, not a nuisance.
+    const daysInMonth = new Date(YEAR, m, 0).getDate();
+    const unpaid = line.unpaidLeave.days > 0 && line.unpaidLeave.days >= daysInMonth;
+    if (unpaid) fullyUnpaid.push(`${emp.emp_no} ${MONTHS[m - 1]}`);
+    const x = expected(emp, person, line.gross, YEAR, m, rates, bands, unpaid);
     monthsChecked++;
     const pairs: [string, number, number][] = [
       ["EPF employee", line.epf.ee, x.epfEe],
@@ -290,6 +309,10 @@ for (const emp of d.employees as unknown as PayrollEmployee[]) {
 
 console.log(`\nStatutory audit of the ${YEAR} statements`);
 console.log(`${employees} employees · ${monthsChecked} months · ${figuresChecked} figures recomputed from the schedule\n`);
+if (fullyUnpaid.length) {
+  console.log(`Months with no wages paid, contributions correctly nil: ${fullyUnpaid.length}`);
+  console.log(`  ${fullyUnpaid.join(", ")}\n`);
+}
 if (adjusted.length) {
   console.log(`Months carrying a correction, excluded from the comparison: ${adjusted.length}`);
   console.log(`  ${adjusted.join(", ")}\n`);

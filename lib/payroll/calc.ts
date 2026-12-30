@@ -860,6 +860,20 @@ export function monthDays(
  * somebody who left in April is still in its population. How much of a bonus
  * that earns them is `thirteenthMonthFor`'s question, not this one.
  */
+/**
+ * A month with no wages at all, as the schemes see it.
+ *
+ * Exported because the statutory audit has to ask the same question. It fed
+ * the unpaid days into the engine, then checked what came back against a
+ * schedule applied to the headline gross -- so four months of somebody's
+ * full-month unpaid leave came back as sixteen contributions the payroll had
+ * "missed", when stopping them is the documented rule. A verifier that does
+ * not know the rule it is verifying reports the rule as the fault.
+ */
+export function isWholeMonthUnpaid(days: number, daysInMonth: number): boolean {
+  return days > 0 && daysInMonth > 0 && days >= daysInMonth;
+}
+
 export function owedForRunMonth(
   emp: { status: string; date_commenced: string | null; resigned_date: string | null },
   year: number,
@@ -1233,7 +1247,7 @@ export function calcLine(input: CalcInput): CalcLine {
    * hand, so a figure sitting on a month like this is Finance's to clear, and
    * zeroing what somebody typed would be the system overruling them.
    */
-  const wholeMonthUnpaid = unpaidDays > 0 && unpaidDays >= unpaidDaysInMonth;
+  const wholeMonthUnpaid = isWholeMonthUnpaid(unpaidDays, unpaidDaysInMonth);
 
   // EPF — applies to both normal and 13th-month
   const epfRates = resolveEpfRates(input, rates);

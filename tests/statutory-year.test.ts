@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { scheduleYearFor, ratesForYear, bandsForYear, scheduleFor,
          type RateRow } from "@/lib/payroll/statutory-year";
-import { calcLine, type ContributionBand } from "@/lib/payroll/calc";
+import { calcLine, isWholeMonthUnpaid, type ContributionBand } from "@/lib/payroll/calc";
+import { readFileSync } from "node:fs";
 
 const rate = (year: number, over: Partial<RateRow> = {}): RateRow => ({
   year,
@@ -109,4 +110,27 @@ test("an employee who opted out still has nothing deducted", () => {
   });
   assert.equal(line.skbbk, 0, "an opt-out is an opt-out, inherited schedule or not");
   assert.equal(line.socso.ee, 13.75, "but SOCSO is unaffected by it");
+});
+
+test("the statutory audit knows that a month with no wages carries no contributions", () => {
+  // The rule itself. EPF, SOCSO, EIS and SKBBK stop together when nothing was
+  // paid -- carrying them produced a negative net, the employee owing the
+  // church their own SKBBK out of a salary they never received.
+  assert.equal(isWholeMonthUnpaid(31, 31), true, "a whole month");
+  assert.equal(isWholeMonthUnpaid(30, 31), false, "all but a day is still a paid month");
+  assert.equal(isWholeMonthUnpaid(0, 31), false, "no unpaid days at all");
+  assert.equal(isWholeMonthUnpaid(5, 0), false, "no month to be unpaid in");
+
+  // And the audit has to know it. It fed the unpaid days into the engine and
+  // then checked what came back against a schedule applied to the headline
+  // gross, so four months of somebody's full-month unpaid leave were reported
+  // as sixteen contributions the payroll had missed. A verifier that does not
+  // know the rule it is verifying reports the rule as the fault.
+  const audit = readFileSync("scripts/audit-statutory.ts", "utf8");
+  assert.match(audit, /line\.unpaidLeave\.days >= daysInMonth/,
+    "the audit should ask whether the month was paid at all");
+  assert.match(audit, /expected\([^)]*\bunpaid\b[^)]*\)/s,
+    "and pass the answer to what it expects");
+  assert.match(audit, /if \(wholeMonthUnpaid\) \{\s*return \{ epfEe: 0/,
+    "expecting nil for every scheme on such a month");
 });
