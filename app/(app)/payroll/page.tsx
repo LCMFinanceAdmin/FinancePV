@@ -16,6 +16,7 @@ import {
   type PeopleTag, type NumRange, type PeopleFilter,
   TAG_GROUP,
 } from "@/lib/payroll/people-filter";
+import { stillOnStrength, leavingNote } from "@/lib/payroll/employment";
 import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
 import { summaryRow, summaryTotals, summaryCsv, serviceLabel, pctLabel,
          type SummaryRow } from "@/lib/payroll/people-summary";
@@ -76,7 +77,8 @@ const TAGS: { key: PeopleTag; label: string; hint: string }[] = [
     hint: "engaged on a retired pastor’s contract — migration 304’s flag. One person holds it, and they are 69: under the pastoral retirement age, which is why it exists" },
   { key: "NO_EPF",   label: "No EPF",
     hint: "the employee half has stopped — on a retiree contract, or past their own retirement age (70 for a ministry role, 60 otherwise) without electing to keep contributing" },
-  { key: "RESIGNED", label: "Resigned", hint: "has left — shown even while the toggle says Active" },
+  { key: "RESIGNED", label: "Resigned", hint: "left of their own accord — shown even while the toggle says Active" },
+  { key: "RETIRED",  label: "Retired",  hint: "reached retirement — shown even while the toggle says Active" },
   { key: "OFFICE",   label: "Office",   hint: "posted to the office" },
   { key: "CHURCH",   label: "Church",   hint: "posted to a church" },
 ];
@@ -119,7 +121,7 @@ export default function PayrollPage() {
    * people did I print?" -- the stack is the list that was on screen.
    */
   const [sheetList, setSheetList] = useState<PayrollEmployee[] | null>(null);
-  const [showStatus, setShowStatus] = useState<"ACTIVE" | "RESIGNED" | "ALL">("ACTIVE");
+  const [showStatus, setShowStatus] = useState<"ACTIVE" | "FORMER" | "ALL">("ACTIVE");
   /**
    * Several at once. One chip at a time could not answer the questions the
    * directory is actually asked -- "the pastors and the contract staff", "who
@@ -457,7 +459,10 @@ export default function PayrollPage() {
   const paged = sorted.slice(pageStart, pageStart + PER_PAGE);
 
   // ── Dashboard derivations ──
-  const activeEmps = employees.filter(e => e.status === "ACTIVE");
+  // On the books today, which is not the same as flagged ACTIVE: a leaving
+  // date set for next quarter is somebody still being paid this one, and the
+  // headline count is what the office reads as "how many staff have we got".
+  const activeEmps = employees.filter(e => stillOnStrength(e));
   const missingList = activeEmps.filter(missingDetails);
   const latestFinal = runs.find(r => ["FINALIZED", "PAID"].includes(r.status));
   const today = new Date();
@@ -623,7 +628,7 @@ export default function PayrollPage() {
               className="w-full border-2 border-stone-800 rounded-xl pl-9 pr-3 py-2.5 text-sm outline-none focus:border-[#2f5b9c] bg-white" />
           </div>
           <div className="inline-flex rounded-xl border border-stone-200 overflow-hidden text-sm font-semibold bg-white">
-            {([["ACTIVE", "Active"], ["RESIGNED", "Former"], ["ALL", "All"]] as const).map(([val, label]) => (
+            {([["ACTIVE", "Active"], ["FORMER", "Former"], ["ALL", "All"]] as const).map(([val, label]) => (
               <button key={val} onClick={() => setShowStatus(val)}
                 className={`px-3.5 py-2.5 transition-colors ${showStatus === val ? "bg-[#4a6da7] text-white" : "text-stone-500 hover:bg-stone-50"}`}>
                 {label}
@@ -919,7 +924,15 @@ export default function PayrollPage() {
                     {e.employment_type === "CONTRACT" && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium">Contract</span>}
                     {e.is_orang_asli && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-teal-100 text-teal-700 font-medium">Orang Asli</span>}
                     {e.skbbk_opted_out && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-stone-200 text-stone-600 font-medium">No SKBBK</span>}
-                    {e.status === "RESIGNED" && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-red-100 text-red-600 font-medium flex items-center gap-0.5"><UserX size={9} /> Resigned</span>}
+                    {/* The date, not just the word. Amber while the day is
+                        still ahead -- that person is on this month's payroll
+                        and the badge should not read like an exit. */}
+                    {leavingNote(e) && (
+                      <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium flex items-center gap-0.5 ${
+                        stillOnStrength(e) ? "bg-amber-100 text-amber-700" : "bg-red-100 text-red-600"}`}>
+                        <UserX size={9} /> {leavingNote(e)}
+                      </span>
+                    )}
                   </div>
                   <div className="text-xs text-stone-400 mt-0.5 truncate">{e.designation || "—"} · {postingLabel(e)}</div>
                 </div>

@@ -24,6 +24,9 @@ import { IncrementScaleNote } from "@/components/payroll/increment-scale-note";
 import { incrementEffectiveMonth } from "@/lib/payroll/calc";
 import type { UserProfile, PayrollEmployee, EmploymentType, PostingType, PayrollEmployeeCustomItem } from "@/lib/types";
 import { itemAppliesToMonth } from "@/lib/payroll/custom-items";
+import {
+  EMPLOYMENT_STATUSES, isLeavingStatus, todayIso, type EmploymentStatus,
+} from "@/lib/payroll/employment";
 
 /** Said the same way in both forms, because it is the same decision. */
 const THIRTEENTH_HELP = "Tick for wages owed for an earlier period — a salary difference, arrears — where a thirteenth of the salary being corrected was owed as well. Leave off for money that pays for an arrangement while it lasts, such as a secondment or cost-of-living allowance: part of the gross, and not paid a thirteenth time.";
@@ -38,6 +41,11 @@ interface Employer {
 const MONTH_SHORT_DIR = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec","13th"];
 function monthShortDir(m: number): string { return MONTH_SHORT_DIR[m - 1] ?? String(m); }
 
+
+/** 30 Apr 2026 -- for the sentence under the leaving date. */
+const fmtDay = (iso: string) =>
+  new Date(iso + "T00:00:00").toLocaleDateString("en-MY",
+    { day: "numeric", month: "short", year: "numeric" });
 
 // Marital-status options encode spouse-working for the Married variants.
 function fmtLongDate(iso: string): string {
@@ -222,7 +230,8 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
   const [bankAcct, setBankAcct] = useState(existing?.bank_acct ?? "");
   const [phoneNo, setPhoneNo] = useState(existing?.phone_no ?? "");
   const [empEmail, setEmpEmail] = useState(existing?.email ?? "");
-  const [status, setStatus] = useState(existing?.status ?? "ACTIVE");
+  const [status, setStatus] = useState<EmploymentStatus>(
+    (existing?.status as EmploymentStatus) ?? "ACTIVE");
   const [resignedDate, setResignedDate] = useState(existing?.resigned_date ?? "");
 
   // salary fields (used in both add and edit modes)
@@ -592,7 +601,9 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
         phone_no: phoneNo.trim(),
         email: empEmail.trim(),
         status,
-        resigned_date: status === "RESIGNED" ? (resignedDate || null) : null,
+        // Kept for a retirement as much as a resignation. Read on the status
+        // alone, a retirement date was taken and thrown away in the same save.
+        resigned_date: isLeavingStatus(status) ? (resignedDate || null) : null,
       };
 
       const baseAmt = parseFloat(baseSalary) || 0;
@@ -636,7 +647,9 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
         }
         await logPayrollAudit(supabase, {
           action: "EMPLOYEE_UPDATED", entity: fullName.trim(), employeeId: existing!.id,
-          detail: status === "RESIGNED" ? `Record updated — status RESIGNED (${resignedDate || "no date"})` : "Record updated",
+          detail: isLeavingStatus(status)
+            ? `Record updated — status ${status} (last day ${resignedDate || "not recorded"})`
+            : "Record updated",
         });
       } else {
         // Per employer: LCM numbers run EMP-001, the Trustees TRU-001, and the
@@ -1243,20 +1256,41 @@ export function EmployeeModal({ user, existing, departments, onClose, onSaved }:
           {/* Lifecycle (edit only) */}
           {isEdit && (
             <Section tone="status" title="Employment Status" icon={<UserX size={12} />}
-              hint="Resigned employees are left out of new payroll runs.">
+              hint="Somebody who has left is archived from their last day, with their record kept.">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className={labelCls}>Status</label>
-                  <select className={inputCls} value={status} onChange={e => setStatus(e.target.value as "ACTIVE" | "RESIGNED")}>
-                    <option value="ACTIVE">Active</option>
-                    <option value="RESIGNED">Resigned</option>
+                  <select className={inputCls} value={status}
+                    onChange={e => setStatus(e.target.value as EmploymentStatus)}>
+                    {EMPLOYMENT_STATUSES.map(o => (
+                      <option key={o.key} value={o.key}>{o.label}</option>
+                    ))}
                   </select>
                 </div>
-                {status === "RESIGNED" && (
-                  <div><label className={labelCls}>Resignation Date</label><input type="date" className={inputCls} value={resignedDate ?? ""} onChange={e => setResignedDate(e.target.value)} /></div>
+                {isLeavingStatus(status) && (
+                  <div>
+                    <label className={labelCls}>Last day</label>
+                    <input type="date" className={inputCls} value={resignedDate ?? ""}
+                      onChange={e => setResignedDate(e.target.value)} />
+                  </div>
                 )}
               </div>
-              <p className="text-[11px] text-stone-400 mt-1">Resigned employees are excluded from new payroll runs.</p>
+              {/* What setting this actually does, in the tense the date calls
+                  for. A future date is the ordinary case for a retirement,
+                  which is usually known months ahead. */}
+              {isLeavingStatus(status) && (
+                <p className="text-[11px] text-stone-500 mt-1.5">
+                  {!resignedDate
+                    ? "Set the last day. Without one they are archived straight away and left out of every run, because a leaving date nobody recorded cannot be paid against."
+                    : resignedDate >= todayIso()
+                      ? `Still on the payroll until ${fmtDay(resignedDate)}, paid to that day — the month they leave is worked out pro rata. Archived the day after.`
+                      : `Archived. Paid to ${fmtDay(resignedDate)} and nothing after; the salary statement for that year already reads this way.`}
+                </p>
+              )}
+              <p className="text-[11px] text-stone-400 mt-1">
+                Nothing is deleted. The record, its salary history and its
+                statements stay, under Employees → Archived.
+              </p>
             </Section>
           )}
 

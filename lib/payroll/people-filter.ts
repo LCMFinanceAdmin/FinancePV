@@ -13,9 +13,13 @@
  * error. It is the kind of thing that has to be tested rather than eyeballed.
  */
 
+import {
+  stillOnStrength, todayIso, type Leavable,
+} from "@/lib/payroll/employment";
+
 export type PeopleTag =
   | "PASTOR" | "STAFF" | "CONTRACT" | "OFFICE" | "CHURCH" | "RETIREE" | "NO_EPF"
-  | "RESIGNED";
+  | "RESIGNED" | "RETIRED";
 
 /**
  * Chips in the same group ask the same question, so they widen each other;
@@ -30,7 +34,7 @@ export const TAG_GROUP: Record<PeopleTag, string> = {
   PASTOR: "roll", STAFF: "roll",
   CONTRACT: "terms", RETIREE: "terms",
   NO_EPF: "epf",
-  RESIGNED: "status",
+  RESIGNED: "status", RETIRED: "status",
   OFFICE: "posting", CHURCH: "posting",
 };
 
@@ -44,8 +48,11 @@ export function rangeIsSet(r: NumRange): boolean {
 }
 
 /** Only the fields the filter reads, so a test does not need a whole record. */
-export interface FilterablePerson {
-  status: "ACTIVE" | "RESIGNED";
+export interface FilterablePerson extends Leavable {
+  /** ACTIVE, RESIGNED or RETIRED -- see lib/payroll/employment. */
+  status: string;
+  /** The last day worked, whatever the reason. Null while they are here. */
+  resigned_date: string | null;
   employer_id: string | null;
   is_pastor: boolean;
   is_staff: boolean;
@@ -79,7 +86,12 @@ export interface PersonFacts {
 
 export interface PeopleFilter {
   search: string;
-  status: "ACTIVE" | "RESIGNED" | "ALL";
+  /**
+   * FORMER is "has left", not "was marked as having left". Somebody carrying
+   * a retirement date three months off is still on the strength, and belongs
+   * under Active until the day arrives.
+   */
+  status: "ACTIVE" | "FORMER" | "ALL";
   employerId: string;
   /** Empty means no tag filter. Several means ANY of them — "either". */
   tags: readonly PeopleTag[];
@@ -150,13 +162,13 @@ function tagHolds(p: FilterablePerson, facts: PersonFacts, t: PeopleTag): boolea
   if (t === "CONTRACT") return p.employment_type === "CONTRACT";
   if (t === "OFFICE") return p.posting_type === "OFFICE";
   if (t === "CHURCH") return p.posting_type === "CHURCH";
-  // There is no RETIRED status in the schema; a retiree here is somebody
-  // engaged on a retired pastor's contract -- migration 304, the flag EPF
-  // reads. One person holds it, and they are 69: under the pastoral
-  // retirement age, which is the whole reason the flag exists.
+  // Not the same thing as the Retired chip below. This one is somebody
+  // engaged ON a retired pastor's contract -- migration 304, the flag EPF
+  // reads -- who is working. "Retired" is somebody who has stopped.
   if (t === "RETIREE") return p.epf_retiree_contract;
   if (t === "NO_EPF") return facts.contributesEpf === false;
   if (t === "RESIGNED") return p.status === "RESIGNED";
+  if (t === "RETIRED") return p.status === "RETIRED";
   return false;
 }
 
@@ -182,11 +194,19 @@ export function matchesTags(
 
 export function matchesFilter(
   p: FilterablePerson, facts: PersonFacts, f: PeopleFilter, missingDetails: boolean,
+  /** The day "still here" is judged against. Injectable so tests can fix it. */
+  on: string = todayIso(),
 ): boolean {
   // A tag that selects former staff has to be able to show them, or ticking
   // "Resigned" under "Active" returns nothing and looks broken.
-  const wantsResigned = f.tags.includes("RESIGNED");
-  if (f.status !== "ALL" && !wantsResigned && p.status !== f.status) return false;
+  const wantsLeavers = f.tags.includes("RESIGNED") || f.tags.includes("RETIRED");
+  if (f.status !== "ALL" && !wantsLeavers) {
+    // Asked of the date, not the flag: a leaving date that has not arrived
+    // is somebody still being paid, and dropping them out of Active the
+    // moment it was keyed took them off the payroll months early.
+    const here = stillOnStrength(p, on);
+    if (f.status === "ACTIVE" ? !here : here) return false;
+  }
   if (f.employerId && p.employer_id !== f.employerId) return false;
   if (!matchesTags(p, facts, f.tags)) return false;
   if (f.missingOnly && !missingDetails) return false;

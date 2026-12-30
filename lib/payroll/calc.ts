@@ -19,6 +19,7 @@
 // mixed within one payslip: a wage either finds a band or it does not.
 
 import type { AdjustmentCategory } from "@/lib/types";
+import { isLeavingStatus } from "@/lib/payroll/employment";
 
 export type { AdjustmentCategory };
 
@@ -866,7 +867,11 @@ export function owedForRunMonth(
   month: number,
 ): boolean {
   if (emp.status === "ACTIVE") return true;
-  if (emp.status !== "RESIGNED") return false;
+  // Resigned or retired -- the reason differs, the arithmetic does not. Left
+  // reading RESIGNED alone, adding retirement to the dropdown would have
+  // dropped a retiree out of every run the moment the status was keyed,
+  // months before the date they were still being paid to.
+  if (!isLeavingStatus(emp.status)) return false;
   if (!emp.resigned_date) return false;
   if (month === 13) return emp.resigned_date >= `${year}-01-01`;
   return monthDays(emp.date_commenced, emp.resigned_date, year, month).daysPaid > 0;

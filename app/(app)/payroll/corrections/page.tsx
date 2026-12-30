@@ -93,7 +93,10 @@ export default function SalaryCorrectionsPage() {
       (me as { role?: string } | null)?.role ?? ""));
 
     const [{ data: emps }, { data: rows }] = await Promise.all([
-      supabase.from("payroll_employees").select("*").eq("status", "ACTIVE").order("emp_no"),
+      // Everybody, not only the current staff. A correction is for a year
+      // that has already run, and the person most likely to be owed one is
+      // the person who left before anybody noticed.
+      supabase.from("payroll_employees").select("*").order("emp_no"),
       supabase.from("payroll_salary_corrections").select("*").order("created_at", { ascending: false }),
     ]);
     setEmployees((emps ?? []) as PayrollEmployee[]);

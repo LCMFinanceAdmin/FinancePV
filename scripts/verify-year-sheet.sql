@@ -1,7 +1,14 @@
 -- Everything a year of the salary sheet is worked out from, for every active
 -- employee, in one object. Read by scripts/verify-year-sheet.ts.
 select json_build_object(
-  'employees',   (select coalesce(json_agg(to_jsonb(e)),'[]') from payroll_employees e where e.status = 'ACTIVE'),
+  -- Everybody, including the people who have left.
+  --
+  -- This said status = 'ACTIVE', so somebody who resigned in April had their
+  -- January-to-April pay checked by nothing at all -- the verifier reported
+  -- that every sheet added up while silently holding three people out of the
+  -- population it was adding up. A statement nobody checks is not honoured,
+  -- it is unexamined, and a leaver's is the one most likely to be wrong.
+  'employees',   (select coalesce(json_agg(to_jsonb(e)),'[]') from payroll_employees e),
   'salaries',    (select coalesce(json_agg(to_jsonb(s) order by s.effective_from desc, s.created_at desc),'[]') from payroll_salary s),
   'loans',       (select coalesce(json_agg(to_jsonb(l)),'[]') from employee_loans l),
   'repayments',  (select coalesce(json_agg(to_jsonb(r)),'[]') from loan_repayments r),

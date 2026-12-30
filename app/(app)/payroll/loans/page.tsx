@@ -16,6 +16,7 @@ import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
 import { formatCurrency } from "@/lib/utils";
 import { scheduleToSettlement, totalRepayable, outstandingAfter } from "@/lib/payroll/loan";
 import { logPayrollAudit } from "@/lib/payroll/audit";
+import { stillOnStrength } from "@/lib/payroll/employment";
 import { SignaturePad } from "@/components/ui/signature-pad";
 import type { UserProfile, PayrollEmployee, EmployeeLoan, PVApproval, LoanStatus, LoanSignature, LoanSignatures, LoanRepayment, PayrollSalary } from "@/lib/types";
 
@@ -375,7 +376,10 @@ export default function PayrollLoansPage() {
     setLoans((ln as EmployeeLoan[]) ?? []);
     setRepayments((reps as LoanRepayment[]) ?? []);
     const list = (emps as PayrollEmployee[]) ?? [];
-    setEmployees(list.filter(e => e.status === "ACTIVE"));
+    // Still on the books today. Read on the flag alone, somebody with a
+    // retirement three months out dropped off the list of people a loan can
+    // be repaid by, while their salary was still paying one.
+    setEmployees(list.filter(e => stillOnStrength(e)));
     setEmpById(Object.fromEntries(list.map(e => [e.id, e])));
     setCategoryByPerson(Object.fromEntries(
       ((persons as { id: string; category: string | null }[]) ?? [])
