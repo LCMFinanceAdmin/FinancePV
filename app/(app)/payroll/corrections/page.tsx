@@ -18,7 +18,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { ArrowLeft, Banknote, Calculator, FileText, Loader2, AlertTriangle } from "lucide-react";
+import { ArrowLeft, Banknote, Calculator, FileText, Loader2, AlertTriangle, Pencil } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
 import { loadYearSheets } from "@/lib/payroll/year-sheet-batch";
@@ -84,6 +84,16 @@ export default function SalaryCorrectionsPage() {
    */
   const [pvDate, setPvDate] = useState(today());
   const [worked, setWorked] = useState<Worked | null>(null);
+  /**
+   * The correction being amended, where one is.
+   *
+   * Amending is not editing the figures. It is putting the same question to
+   * the engine again with something changed -- nearly always the month it runs
+   * from, which is the thing that goes wrong -- so the form above is the form,
+   * and this only says where the answer gets written when it comes back. Null
+   * while a new one is being worked out.
+   */
+  const [amending, setAmending] = useState<PayrollSalaryCorrectionWithVoucher | null>(null);
 
   const say = (m: string) => { setToast(m); setTimeout(() => setToast(""), 4000); };
 
@@ -115,17 +125,15 @@ export default function SalaryCorrectionsPage() {
      * reads the correction and not the voucher Finance raised for it.
      */
     const pvIds = corrections.map(c => c.pv_id).filter((id): id is string => !!id);
-    const live: Record<string, PVStatus> = {};
+    type LiveVoucher = { id: string; status: PVStatus; amount: number };
+    const live: Record<string, LiveVoucher> = {};
     if (pvIds.length > 0) {
-      const { data: pvRows } = await supabase.from("pvs").select("id,status").in("id", pvIds);
-      for (const pv of (pvRows ?? []) as { id: string; status: PVStatus }[]) live[pv.id] = pv.status;
+      const { data: pvRows } = await supabase.from("pvs").select("id,status,amount").in("id", pvIds);
+      for (const pv of (pvRows ?? []) as LiveVoucher[]) live[pv.id] = pv;
     }
 
     setEmployees((emps ?? []) as PayrollEmployee[]);
-    setPast(corrections.map(c => ({
-      ...c,
-      pv: c.pv_id && live[c.pv_id] ? { id: c.pv_id, status: live[c.pv_id] } : null,
-    })));
+    setPast(corrections.map(c => ({ ...c, pv: c.pv_id ? live[c.pv_id] ?? null : null })));
     setLoading(false);
   }, [supabase]);
 
@@ -202,6 +210,9 @@ export default function SalaryCorrectionsPage() {
         employee_id: w.emp.id, year: w.year, from_month: w.fromMonth,
         period_label: period, reason: reason.trim() || basis, basis,
         salary_id: w.salaryId,
+        // The inputs, so this can be re-asked of the engine if it is ever
+        // amended, rather than read back out of the basis sentence.
+        was_basic: w.wasBasic, should_be: w.shouldBe,
         gross: t.gross, epf_ee: t.epfEe, epf_er: t.epfEr,
         socso_ee: t.socsoEe, socso_er: t.socsoEr, skbbk: t.skbbk,
         eis_ee: t.eisEe, eis_er: t.eisEr, pcb: t.pcb, net: t.net, cost: t.cost,
@@ -257,6 +268,95 @@ export default function SalaryCorrectionsPage() {
     } finally { setBusy(false); }
   }
 
+  /** Put a correction back in the form it was worked out in. */
+  function beginAmend(c: PayrollSalaryCorrectionWithVoucher) {
+    setAmending(c);
+    setEmpId(c.employee_id);
+    setYear(c.year);
+    setFromMonth(c.from_month);
+    // Null on anything raised before migration 335, which is asked for again
+    // in the header rather than guessed at from the prose.
+    setShouldBe(c.should_be == null ? "" : String(Number(c.should_be)));
+    setReason(c.reason ?? "");
+    setWorked(null); setErr("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function stopAmend() {
+    setAmending(null); setWorked(null); setErr("");
+    setShouldBe(""); setReason("");
+  }
+
+  /**
+   * Write a re-worked answer over the correction it replaces.
+   *
+   * The voucher is deliberately not touched. A voucher's amount is changed on
+   * the voucher's own page, where admin-action records the figure that moved
+   * against it and clears any signatory's approval if it did -- an amount that
+   * moves quietly underneath a signature is the one thing that must not happen
+   * from here. So this says what the voucher now has to become, and the list
+   * goes on saying so for as long as the two disagree.
+   */
+  async function saveAmendment(w: Worked, c: PayrollSalaryCorrectionWithVoucher) {
+    setBusy(true); setErr("");
+    try {
+      const t = w.arrears.total;
+      const period = arrearsPeriod(w.arrears.lines, w.year);
+      const basis =
+        `Basic ${formatCurrency(w.wasBasic)} \u2192 ${formatCurrency(w.shouldBe)} from `
+        + `${MONTHS[w.fromMonth - 1]} ${w.year}. The year rebuilt on that basic, less the year as it stands.`;
+
+      // .select() rather than a bare update. A row the policy refuses comes
+      // back as no error and no rows, which on screen is a save that simply
+      // did not happen -- so the rows are counted and the refusal is said.
+      const { data: saved, error } = await supabase.from("payroll_salary_corrections").update({
+        year: w.year, from_month: w.fromMonth,
+        period_label: period, reason: reason.trim() || basis, basis,
+        salary_id: w.salaryId, was_basic: w.wasBasic, should_be: w.shouldBe,
+        gross: t.gross, epf_ee: t.epfEe, epf_er: t.epfEr,
+        socso_ee: t.socsoEe, socso_er: t.socsoEr, skbbk: t.skbbk,
+        eis_ee: t.eisEe, eis_er: t.eisEr, pcb: t.pcb, net: t.net, cost: t.cost,
+        lines: w.arrears.lines,
+      }).eq("id", c.id).select("id");
+      if (error) { setErr(error.message); return; }
+      if (!saved || saved.length === 0) {
+        setErr("Nothing was saved \u2014 the database refused the change, which it does silently. "
+          + "Your account may not be allowed to amend a correction.");
+        return;
+      }
+
+      // The row is not its own history: what it used to say survives only here.
+      await logPayrollAudit(supabase, {
+        action: "SALARY_CORRECTION", employeeId: w.emp.id, entity: w.emp.full_name,
+        detail:
+          `Arrears amended to ${period}, was ${c.period_label ?? c.year}. `
+          + `Gross ${formatCurrency(Number(c.gross))} \u2192 ${formatCurrency(t.gross)}, `
+          + `net ${formatCurrency(Number(c.net))} \u2192 ${formatCurrency(t.net)}, `
+          + `cost to LCM ${formatCurrency(Number(c.cost))} \u2192 ${formatCurrency(t.cost)}. `
+          + basis
+          + (c.pv_no ? ` Voucher ${c.pv_no} to be amended to ${formatCurrency(t.net)}.` : ""),
+      });
+
+      say(c.pv_no && Math.abs(Number(c.net) - t.net) > 0.004
+        ? `Amended. ${c.pv_no} still pays ${formatCurrency(Number(c.net))} \u2014 amend it to ${formatCurrency(t.net)}.`
+        : "Amended.");
+      stopAmend();
+      void load();
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "Could not save the amendment.");
+    } finally { setBusy(false); }
+  }
+
+  /**
+   * A correction and its voucher disagreeing about what is owed.
+   *
+   * Amending one does not amend the other, for the reason above, so the gap
+   * between them is real and somebody has to close it. It is said on the row
+   * rather than left to be noticed.
+   */
+  const outOfStep = (c: PayrollSalaryCorrectionWithVoucher) =>
+    !!c.pv && Math.abs(Number(c.pv.amount) - Number(c.net)) > 0.004;
+
   const fld = FLD;
   const empOf = (id: string) => employees.find(e => e.id === id);
 
@@ -285,12 +385,42 @@ export default function SalaryCorrectionsPage() {
       )}
 
       {canEdit && (
-        <div className="rounded-2xl border border-stone-200 bg-white p-4">
-          <h2 className="mb-3 text-sm font-bold text-stone-700">Work out what is owed</h2>
+        <div className={`rounded-2xl border bg-white p-4 ${
+          amending ? "border-[#4a6da7]/40 ring-1 ring-[#4a6da7]/15" : "border-stone-200"}`}>
+          {amending ? (
+            <div className="mb-3">
+              <h2 className="text-sm font-bold text-stone-700">
+                Amending a correction — {empOf(amending.employee_id)?.full_name ?? "—"}
+              </h2>
+              <p className="mt-1 text-[11.5px] leading-relaxed text-stone-500">
+                It covers {amending.period_label ?? amending.year} and owes{" "}
+                {formatCurrency(Number(amending.net))}. Change what was wrong and work it out
+                again — the answer replaces this one, worked through the same engine
+                rather than edited figure by figure.
+                {amending.pv_no && <> The voucher, <b>{amending.pv_no}</b>, is amended on its own page.</>}
+              </p>
+              {amending.should_be == null && (
+                <p className="mt-1.5 text-[11.5px] font-medium text-amber-700">
+                  This one was raised before the basic was kept on the row, so it needs
+                  entering again. Its basis reads: {amending.basis ?? "—"}
+                </p>
+              )}
+              <button onClick={stopAmend} disabled={busy}
+                className="mt-1.5 text-[11.5px] font-semibold text-stone-500 hover:text-stone-700 disabled:opacity-40">
+                Stop amending
+              </button>
+            </div>
+          ) : (
+            <h2 className="mb-3 text-sm font-bold text-stone-700">Work out what is owed</h2>
+          )}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="sm:col-span-2">
               <label className={lbl}>Whose salary</label>
-              <select className={fld} value={empId} onChange={e => { setEmpId(e.target.value); setWorked(null); }}>
+              {/* Locked while amending: the row belongs to one person, and
+                  moving it to another is not an amendment to anything. */}
+              <select className={`${fld} disabled:bg-stone-100 disabled:text-stone-500`}
+                value={empId} disabled={!!amending}
+                onChange={e => { setEmpId(e.target.value); setWorked(null); }}>
                 <option value="">Choose somebody…</option>
                 {employees.map(e => (
                   <option key={e.id} value={e.id}>{e.emp_no} — {e.full_name}</option>
@@ -331,7 +461,8 @@ export default function SalaryCorrectionsPage() {
 
       {worked && (
         <WorkedOut w={worked} busy={busy} pvDate={pvDate} onPvDate={setPvDate}
-          onSave={saveAndRaise} onDiscard={() => setWorked(null)} />
+          amending={amending} onSave={saveAndRaise} onAmend={saveAmendment}
+          onDiscard={() => (amending ? stopAmend() : setWorked(null))} />
       )}
 
       <div className="rounded-2xl border border-stone-200 bg-white p-4">
@@ -348,43 +479,66 @@ export default function SalaryCorrectionsPage() {
         ) : (
           <ul className="divide-y divide-stone-100">
             {past.map(c => (
-              <li key={c.id} className="flex flex-wrap items-baseline justify-between gap-2 py-2.5">
-                <div className="min-w-0">
-                  <p className="truncate text-[13px] font-semibold text-stone-700">
-                    {empOf(c.employee_id)?.full_name ?? "—"}
-                  </p>
-                  <p className="text-[11.5px] text-stone-500">
-                    {c.period_label ?? `${c.year}`} · {c.reason}
-                  </p>
-                </div>
-                <div className="shrink-0 text-right">
-                  <p className="text-[13px] font-bold tabular-nums text-stone-800">{formatCurrency(Number(c.net))}</p>
-                  <p className="text-[11px] text-stone-500">
-                    {/* The number was styled like a link and was not one, so
-                        there was no way from a correction to the voucher that
-                        pays it -- and amending one is done on the voucher's own
-                        page, where the change is recorded against it. A voucher
-                        that has been hard-deleted leaves a number with nothing
-                        left to open, so that one is not offered. */}
-                    {c.pv_no
-                      ? c.pv_id
-                        ? <Link href={`/my-pvs/${c.pv_id}`}
-                            className="font-mono text-[#4a6da7] underline-offset-2 hover:underline">
-                            {c.pv_no}
-                          </Link>
-                        : <span className="font-mono text-stone-400">{c.pv_no}</span>
-                      : <span className="text-amber-700">no voucher raised</span>}
-                    {" · "}{formatCurrency(Number(c.cost))} to LCM
-                  </p>
-                  {/* Where the voucher has got to, as it stands rather than as
-                      it stood when it was raised. Absent, not guessed, when
-                      there is no voucher or none this reader may see. */}
-                  {c.pv && (
-                    <p className="mt-1 flex justify-end">
-                      <StatusBadge status={c.pv.status} />
+              <li key={c.id} className="py-2.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-[13px] font-semibold text-stone-700">
+                      {empOf(c.employee_id)?.full_name ?? "—"}
                     </p>
-                  )}
+                    <p className="text-[11.5px] text-stone-500">
+                      {c.period_label ?? `${c.year}`} · {c.reason}
+                    </p>
+                    {/* Amending puts this correction back in the form above and
+                        asks the engine again. Nothing here edits a figure. */}
+                    {canEdit && (
+                      <button onClick={() => beginAmend(c)} disabled={busy}
+                        className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#4a6da7] hover:underline disabled:opacity-40">
+                        <Pencil size={11} /> Amend
+                      </button>
+                    )}
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <p className="text-[13px] font-bold tabular-nums text-stone-800">{formatCurrency(Number(c.net))}</p>
+                    <p className="text-[11px] text-stone-500">
+                      {/* The number was styled like a link and was not one, so
+                          there was no way from a correction to the voucher that
+                          pays it -- and amending one is done on the voucher's own
+                          page, where the change is recorded against it. A voucher
+                          that has been hard-deleted leaves a number with nothing
+                          left to open, so that one is not offered. */}
+                      {c.pv_no
+                        ? c.pv_id
+                          ? <Link href={`/my-pvs/${c.pv_id}`}
+                              className="font-mono text-[#4a6da7] underline-offset-2 hover:underline">
+                              {c.pv_no}
+                            </Link>
+                          : <span className="font-mono text-stone-400">{c.pv_no}</span>
+                        : <span className="text-amber-700">no voucher raised</span>}
+                      {" · "}{formatCurrency(Number(c.cost))} to LCM
+                    </p>
+                    {/* Where the voucher has got to, as it stands rather than as
+                        it stood when it was raised. Absent, not guessed, when
+                        there is no voucher or none this reader may see. */}
+                    {c.pv && (
+                      <p className="mt-1 flex justify-end">
+                        <StatusBadge status={c.pv.status} />
+                      </p>
+                    )}
+                  </div>
                 </div>
+                {/* The record and the payment disagreeing about what is owed.
+                    Amending a correction does not amend its voucher -- that is
+                    done on the voucher, where the change is recorded against it
+                    -- so between the two this is the only thing that knows. */}
+                {outOfStep(c) && c.pv && (
+                  <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5">
+                    <AlertTriangle size={12} className="mt-0.5 shrink-0 text-amber-600" />
+                    <p className="text-[11px] leading-relaxed text-amber-900">
+                      This says <b>{formatCurrency(Number(c.net))}</b> is owed, and {c.pv_no} pays{" "}
+                      <b>{formatCurrency(Number(c.pv.amount))}</b>. Amend the voucher to match.
+                    </p>
+                  </div>
+                )}
               </li>
             ))}
           </ul>
@@ -394,12 +548,20 @@ export default function SalaryCorrectionsPage() {
   );
 }
 
-/** The breakdown, and the two things that can be done with it. */
-function WorkedOut({ w, busy, pvDate, onPvDate, onSave, onDiscard }: {
+/**
+ * The breakdown, and what can be done with it.
+ *
+ * Three things when it is new -- record it with a voucher, record it alone,
+ * throw it away -- and one when it is replacing a correction already on
+ * record, because the voucher is not this panel's to raise twice.
+ */
+function WorkedOut({ w, busy, pvDate, onPvDate, amending, onSave, onAmend, onDiscard }: {
   w: Worked; busy: boolean;
   pvDate: string;
   onPvDate: (d: string) => void;
+  amending: PayrollSalaryCorrectionWithVoucher | null;
   onSave: (w: Worked, raise: boolean) => void;
+  onAmend: (w: Worked, c: PayrollSalaryCorrectionWithVoucher) => void;
   onDiscard: () => void;
 }) {
   const t = w.arrears.total;
@@ -467,7 +629,8 @@ function WorkedOut({ w, busy, pvDate, onPvDate, onSave, onDiscard }: {
       <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
         <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-600" />
         <p className="text-[11.5px] leading-relaxed text-amber-900">
-          The voucher pays <b>{formatCurrency(t.net)}</b> to {w.emp.full_name}. Still to remit
+          {amending ? "Once amended the voucher pays " : "The voucher pays "}
+          <b>{formatCurrency(t.net)}</b> to {w.emp.full_name}. Still to remit
           on top of it, with the month&rsquo;s normal payments:{" "}
           <b>EPF {formatCurrency(w.arrears.remit.epf)}</b> (employee {money(t.epfEe)}, employer{" "}
           {money(t.epfEr)}), <b>PERKESO {formatCurrency(w.arrears.remit.socso)}</b> (SOCSO and
@@ -478,32 +641,59 @@ function WorkedOut({ w, busy, pvDate, onPvDate, onSave, onDiscard }: {
 
       {/* Beside the buttons rather than up in the form: it says nothing about
           what is owed, only about the voucher that pays it, and changing it
-          must not throw away a working-out. */}
-      <div className="mt-3 flex flex-wrap items-end gap-3">
-        <div>
-          <label className={lbl} htmlFor="pv-dated">Voucher dated</label>
-          <input id="pv-dated" type="date" value={pvDate} disabled={busy}
-            onChange={e => onPvDate(e.target.value)}
-            className="w-44 rounded-lg border border-stone-300 px-2.5 py-1.5 text-sm" />
+          must not throw away a working-out. Not offered when amending -- the
+          voucher exists already and its date is not what is being changed. */}
+      {!amending && (
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <div>
+            <label className={lbl} htmlFor="pv-dated">Voucher dated</label>
+            <input id="pv-dated" type="date" value={pvDate} disabled={busy}
+              onChange={e => onPvDate(e.target.value)}
+              className="w-44 rounded-lg border border-stone-300 px-2.5 py-1.5 text-sm" />
+          </div>
+          {inCorrectedYear && (
+            <p className="pb-1.5 text-[11.5px] font-medium text-amber-700">
+              That date falls inside {w.year}, the year being corrected. Arrears
+              are normally paid from the year after.
+            </p>
+          )}
         </div>
-        {inCorrectedYear && (
-          <p className="pb-1.5 text-[11.5px] font-medium text-amber-700">
-            That date falls inside {w.year}, the year being corrected. Arrears
-            are normally paid from the year after.
+      )}
+
+      {/* What saving will and will not do. The record moves; the payment does
+          not, and saying so here is cheaper than finding out at the bank. */}
+      {amending?.pv_no && (
+        <div className="mt-3 flex items-start gap-2 rounded-xl border border-[#4a6da7]/30 bg-blue-50/60 px-3 py-2">
+          <FileText size={14} className="mt-0.5 shrink-0 text-[#4a6da7]" />
+          <p className="text-[11.5px] leading-relaxed text-stone-700">
+            This changes the record, not the payment. <b>{amending.pv_no}</b> pays{" "}
+            {formatCurrency(Number(amending.net))} and has to be amended to{" "}
+            <b>{formatCurrency(t.net)}</b> on its own page, where the change is recorded
+            against it and any signature given for the old figure is cleared.
           </p>
-        )}
-      </div>
+        </div>
+      )}
 
       <div className="mt-3 flex flex-wrap gap-2">
-        <button onClick={() => onSave(w, true)} disabled={busy}
-          className="flex items-center gap-1.5 rounded-lg bg-[#4a6da7] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#3d5c8f] disabled:opacity-40">
-          {busy ? <Loader2 size={15} className="animate-spin" /> : <FileText size={15} />}
-          Record it and raise the voucher
-        </button>
-        <button onClick={() => onSave(w, false)} disabled={busy}
-          className="rounded-lg border border-stone-300 px-3 py-2 text-sm font-semibold text-stone-600 hover:bg-stone-50 disabled:opacity-40">
-          Record only
-        </button>
+        {amending ? (
+          <button onClick={() => onAmend(w, amending)} disabled={busy}
+            className="flex items-center gap-1.5 rounded-lg bg-[#4a6da7] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#3d5c8f] disabled:opacity-40">
+            {busy ? <Loader2 size={15} className="animate-spin" /> : <Pencil size={15} />}
+            Save the amendment
+          </button>
+        ) : (
+          <>
+            <button onClick={() => onSave(w, true)} disabled={busy}
+              className="flex items-center gap-1.5 rounded-lg bg-[#4a6da7] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#3d5c8f] disabled:opacity-40">
+              {busy ? <Loader2 size={15} className="animate-spin" /> : <FileText size={15} />}
+              Record it and raise the voucher
+            </button>
+            <button onClick={() => onSave(w, false)} disabled={busy}
+              className="rounded-lg border border-stone-300 px-3 py-2 text-sm font-semibold text-stone-600 hover:bg-stone-50 disabled:opacity-40">
+              Record only
+            </button>
+          </>
+        )}
         <button onClick={onDiscard} disabled={busy}
           className="rounded-lg px-3 py-2 text-sm font-semibold text-stone-500 hover:bg-stone-100 disabled:opacity-40">
           Discard

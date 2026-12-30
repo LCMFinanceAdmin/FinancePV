@@ -200,7 +200,10 @@ test("the voucher's status is read from the voucher, not kept on the correction"
     "and there should be no column left for one to be written to");
 
   // Read instead, on the id, each time the list is drawn.
-  assert.match(page, /from\("pvs"\)\.select\("id,status"\)\.in\("id", pvIds\)/,
+  // Tolerant of which columns come along -- the voucher's amount joined this
+  // query later, to tell a correction out of step with its payment -- and not
+  // of where the status comes from, which is the point.
+  assert.match(page, /from\("pvs"\)\.select\("id,status[^"]*"\)\.in\("id", pvIds\)/,
     "the list should read the live status from pvs on pv_id");
 
   // pv_no stays on the row. A hard-deleted voucher leaves the join nothing to
@@ -208,4 +211,41 @@ test("the voucher's status is read from the voucher, not kept on the correction"
   // written to prevent.
   assert.match(page, /pv_no: result\.pv_no/,
     "the voucher's number is still recorded against the correction");
+});
+
+test("a correction can be amended, and the amendment goes through the engine", () => {
+  const page = readFileSync("app/(app)/payroll/corrections/page.tsx", "utf8");
+  const types = readFileSync("lib/types.ts", "utf8");
+
+  // Amending is re-asking, not re-typing. One correction was raised from
+  // October when it should have run from November, and the fix for that is to
+  // put the same question to the engine with the month changed -- not to edit
+  // eleven figures by hand and hope they still add up to the breakdown.
+  assert.match(page, /function beginAmend\(/,
+    "a correction already on record should be reopenable");
+  assert.match(page, /function saveAmendment\(/,
+    "and the re-worked answer writable over it");
+
+  // The two basics the engine was given live on the row, so the question can
+  // be put again rather than read back out of the basis sentence.
+  for (const f of ["was_basic", "should_be"]) {
+    assert.match(types, new RegExp(`${f}: number \\| null`), `${f} belongs on the row`);
+    assert.match(page, new RegExp(`${f}: w\\.`), `${f} should be recorded, raised or amended`);
+  }
+
+  // An UPDATE the policy refuses returns no error and no rows -- on screen, a
+  // save that simply did not happen. Counted rather than trusted.
+  assert.match(page, /\.eq\("id", c\.id\)\.select\("id"\)/,
+    "the amendment should count the rows it moved");
+  assert.match(page, /saved\.length === 0/,
+    "and say so when the database refused it silently");
+
+  // The voucher is not amended from here: that is done on the voucher's own
+  // page, where admin-action records the figure that moved and clears a
+  // signature given for the old one. Until somebody does it the record and the
+  // payment disagree, and the page is what knows.
+  assert.match(page, /const outOfStep = /,
+    "a correction out of step with its voucher should be flagged");
+  assert.doesNotMatch(page, /from\("pvs"\)\.update\(/,
+    "nothing here may change a voucher's amount behind admin-action's back");
 });

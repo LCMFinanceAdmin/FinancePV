@@ -950,6 +950,17 @@ export interface PayrollSalaryCorrection {
   basis: string | null;
   /** The revision that caused it, where one is on record. */
   salary_id: string | null;
+  /**
+   * The two basics this was worked out from: what the records carried, and
+   * what they should have carried from `from_month`.
+   *
+   * Inputs, not results -- nothing is derived from them. They are here so the
+   * question can be put to the engine again when a correction is amended,
+   * rather than read back out of the `basis` sentence. Null on rows raised
+   * before migration 335, where the page asks for the basic again.
+   */
+  was_basic: number | null;
+  should_be: number | null;
   gross: number;
   epf_ee: number; epf_er: number;
   socso_ee: number; socso_er: number; skbbk: number;
@@ -992,7 +1003,14 @@ export interface PayrollSalaryCorrection {
  * rather than inventing one.
  */
 export interface PayrollSalaryCorrectionWithVoucher extends PayrollSalaryCorrection {
-  pv: { id: string; status: PVStatus } | null;
+  /**
+   * `amount` comes along because a correction and its voucher can fall out of
+   * step: amending a correction changes what is owed, and the voucher is
+   * amended separately on its own page so that the change is recorded against
+   * it. Between the two, the row says one figure and the voucher another, and
+   * the page is the only thing that can notice.
+   */
+  pv: { id: string; status: PVStatus; amount: number } | null;
 }
 
 export interface PayrollVoucher {
