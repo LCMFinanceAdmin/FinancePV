@@ -9,7 +9,7 @@ import { StatusBadge } from "@/components/ui/badge";
 import { formatCurrency, formatDate, formatDateTime, getLOATier, roleLabel, computedBadgeStatus } from "@/lib/utils";
 import { nextOfficeRef, checkOfficeRef } from "@/lib/pv/office-ref";
 import { PVKeyFacts } from "@/components/pv/pv-summary";
-import { pvEntity } from "@/lib/entities";
+import { pvStamp } from "@/lib/entities";
 import { attributeToBudget, IN_FLIGHT_STATUSES, SPENT_STATUSES, type BudgetAttribution } from "@/lib/budget-line";
 import type { PV, UserProfile, PVApproval } from "@/lib/types";
 import {
@@ -2420,14 +2420,14 @@ export default function PVDetailPage() {
                     <span className="font-bold ml-1">{pv.pv_type !== "BAM" ? (pv.pv_label || "") : ""}</span>
                   </div>
                 </div>
-                {pvEntity(pv.pv_type) && (
-                  <div className="border-2 border-black text-center" style={{ minWidth: 100 }}>
-                    <div className="px-2 py-0.5 text-2xl font-black">{pvEntity(pv.pv_type)!.code}</div>
-                    <div className="whitespace-nowrap border-t border-black px-1 py-0.5 text-[10px] font-bold">
-                      ({pvEntity(pv.pv_type)!.bank})
-                    </div>
+                {/* Always stamped. An LCM voucher is the ordinary case, and
+                    leaving its box empty said less than the other bodies' did. */}
+                <div className="border-2 border-black text-center" style={{ minWidth: 100 }}>
+                  <div className="px-2 py-0.5 text-2xl font-black">{pvStamp(pv.pv_type, pv.pv_label).code}</div>
+                  <div className="whitespace-nowrap border-t border-black px-1 py-0.5 text-[10px] font-bold">
+                    ({pvStamp(pv.pv_type, pv.pv_label).bank})
                   </div>
-                )}
+                </div>
               </div>
             </div>
 

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Download, Eye } from "lucide-react";
 import type { PV, PVApproval } from "@/lib/types";
 import { bankAbbr } from "@/lib/banks";
-import { pvEntity } from "@/lib/entities";
+import { pvStamp } from "@/lib/entities";
 import { getLOATier, roleLabel } from "@/lib/utils";
 import {
   pdf, Document, Page, Text, View, StyleSheet, Image,
@@ -107,6 +107,8 @@ export function PVDocument({ pv, logoDataUri }: { pv: PV; logoDataUri?: string }
   const total = items.reduce((sum, i) => sum + (Number(i.amount) || 0), 0) || pv.amount;
   const padRows = Math.max(0, 5 - items.length);
   const loa = getLOATier(pv.amount, pv.payment_type);
+  // Which body and which account — LCM/(PBB) unless something names another.
+  const stamp = pvStamp(pv.pv_type, pv.pv_label);
 
   const bankLine = pv.payment_method?.toLowerCase() === "jompay"
     ? `Biller: ${pv.biller_code ?? "—"} | Ref: ${pv.ref_no ?? "—"}`
@@ -168,16 +170,10 @@ export function PVDocument({ pv, logoDataUri }: { pv: PV; logoDataUri?: string }
           </View>
           <View style={[s.border, { width: 140, padding: "5pt 8pt", alignItems: "center" }]}>
             <Text style={[s.bold, s.tiny, { borderBottom: "1pt solid #000", width: "100%", textAlign: "center", paddingBottom: 2, marginBottom: 3 }]}>FOR OFFICE USE ONLY</Text>
-            {pvEntity(pv.pv_type) ? (
-              <View style={{ alignItems: "center" }}>
-                <Text style={[s.bold, { fontSize: 22, letterSpacing: 2 }]}>{pvEntity(pv.pv_type)!.code}</Text>
-                <Text style={[s.tiny, { borderTop: "1pt solid #000", width: "100%", textAlign: "center", paddingTop: 2, marginTop: 2 }]}>({pvEntity(pv.pv_type)!.bank})</Text>
-              </View>
-            ) : pv.pv_label ? (
-              <Text style={[s.bold, { fontSize: 18, letterSpacing: 1 }]}>{pv.pv_label.split(" - ")[0]}</Text>
-            ) : (
-              <Text style={[s.tiny, { color: "#bbb", fontStyle: "italic" }]}>Not labelled</Text>
-            )}
+            <View style={{ alignItems: "center" }}>
+              <Text style={[s.bold, { fontSize: 22, letterSpacing: 2 }]}>{stamp.code}</Text>
+              <Text style={[s.tiny, { borderTop: "1pt solid #000", width: "100%", textAlign: "center", paddingTop: 2, marginTop: 2 }]}>({stamp.bank})</Text>
+            </View>
             <Text style={[s.tiny, { marginTop: 4, alignSelf: "flex-start" }]}>Ref: <Text style={s.bold}>{displayRef}</Text></Text>
             <Text style={[s.tiny, { marginTop: 3, alignSelf: "flex-start" }]}>A/C Code: <Text style={s.bold}>{pv.accounting_code ?? ""}</Text></Text>
           </View>

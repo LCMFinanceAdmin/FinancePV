@@ -1,6 +1,7 @@
 import type { PV, PVApproval } from "@/lib/types";
 import { bankAbbr } from "@/lib/banks";
 import { getLOATier, roleLabel } from "@/lib/utils";
+import { pvStamp } from "@/lib/entities";
 import { isHqOffice } from "@/lib/ministries";
 import { verificationOf } from "@/lib/pv-verification";
 
@@ -149,15 +150,15 @@ export function pvPrintHtml(pv: PV, logoDataUri = "", pdfPages: PdfPageImages = 
   const padRowsHtml = Array.from({ length: padRows }).map(() => `
     <tr><td class="c">&nbsp;</td><td></td><td></td><td></td></tr>`).join("");
 
-  // Office-use badge
-  let officeBadge: string;
-  if (isBamPV) {
-    officeBadge = `<div class="ou-badge">BAM</div><div class="ou-badge-sub">(MAYBANK)</div>`;
-  } else if (pv.pv_label) {
-    officeBadge = `<div class="ou-badge">${esc(pv.pv_label.split(" - ")[0])}</div>`;
-  } else {
-    officeBadge = `<div class="ou-none">Not labelled</div>`;
-  }
+  // Office-use badge: which body the voucher is drawn on, and the account the
+  // money leaves. This printed its own BAM/(MAYBANK) rather than reading the
+  // shared map, so LSC, HLE and LGB reached the printed form with no bank line
+  // at all — the duplication lib/entities was written to end, still live in the
+  // one path the office actually prints from.
+  const stamp = pvStamp(pv.pv_type, pv.pv_label);
+  const officeBadge =
+    `<div class="ou-badge">${esc(stamp.code)}</div>` +
+    `<div class="ou-badge-sub">(${esc(stamp.bank)})</div>`;
 
   // Mid section: BAM (raised/verified) OR (applicant + EXCO)
   let midSection = "";
@@ -292,7 +293,6 @@ export function pvPrintHtml(pv: PV, logoDataUri = "", pdfPages: PdfPageImages = 
   .ou-title { font-weight: 700; font-size: 15px; border-bottom: 1px solid #000; padding-bottom: 2px; margin-bottom: 3px; }
   .ou-badge { font-weight: 700; font-size: 25px; letter-spacing: 1px; }
   .ou-badge-sub { font-size: 15px; border-top: 1px solid #000; padding-top: 2px; margin-top: 2px; }
-  .ou-none { font-size: 15px; color: #bbb; font-style: italic; }
   .ou-ref { font-size: 15px; margin-top: 4px; text-align: left; }
   .title-main { text-align: center; font-weight: 700; font-size: 18px; margin-bottom: 1px; }
   .title-sub { text-align: center; font-size: 17px; margin-bottom: 6px; }
