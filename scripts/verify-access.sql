@@ -736,6 +736,36 @@ BEGIN
              VALUES (%L, 2998, 2, 'EPF_EE', 1, '_probe')$q$, an_employee),
     'correct a figure already paid', false);
 
+  -- Arrears owed because a revision ran from later than it should have (329).
+  -- The same question again: this is a figure that should have been paid and
+  -- was not, so the hands that may change a payroll figure may record one and
+  -- no others. It leaves on its own voucher rather than through a run, which
+  -- is exactly why the gate on it has to be probed rather than assumed.
+  PERFORM pg_temp.try_insert('payroll', finance, 'Finance Executive',
+    format($q$INSERT INTO payroll_salary_corrections(employee_id, year, from_month, reason)
+             VALUES (%L, 2998, 1, '_probe')$q$, an_employee),
+    'record arrears owed on a late revision', true);
+  PERFORM pg_temp.try_insert('payroll', signer, 'Bishop or Treasurer',
+    format($q$INSERT INTO payroll_salary_corrections(employee_id, year, from_month, reason)
+             VALUES (%L, 2998, 2, '_probe')$q$, an_employee),
+    'record arrears owed on a late revision', true);
+  PERFORM pg_temp.try_insert('payroll', exco, 'EXCO member',
+    format($q$INSERT INTO payroll_salary_corrections(employee_id, year, from_month, reason)
+             VALUES (%L, 2998, 3, '_probe')$q$, an_employee),
+    'record arrears owed on a late revision', false);
+  PERFORM pg_temp.try_insert('payroll', desk, 'Ministry desk',
+    format($q$INSERT INTO payroll_salary_corrections(employee_id, year, from_month, reason)
+             VALUES (%L, 2998, 4, '_probe')$q$, an_employee),
+    'record arrears owed on a late revision', false);
+
+  -- And seeing one. Seeded here as postgres rather than relying on a probe
+  -- above having passed, so a read that breaks is reported once, as a read.
+  INSERT INTO payroll_salary_corrections(employee_id, year, from_month, reason)
+    VALUES (an_employee, 2998, 9, '_probe');
+  PERFORM pg_temp.try_count('payroll', signer, 'Bishop or Treasurer',
+    'SELECT count(*) FROM payroll_salary_corrections',
+    'read what is owed on a late revision', 'some');
+
   -- Changing a figure means seeing it. Oversight could read a run and its
   -- vouchers but not the salaries behind them, so the sheet they are now
   -- asked to correct would have been empty.
