@@ -189,7 +189,8 @@ test("an arrangement is left alone even with no figure on the scale", () => {
 // missing: a certificate reaching the office in October, for an award made in
 // March, with nothing on record to say the rise should have run from March.
 // ---------------------------------------------------------------------------
-import { monthAfter, awaitingRevision } from "@/lib/payroll/qualification-scale";
+import { monthAfter, awaitingRevision, riseRunsFrom } from "@/lib/payroll/qualification-scale";
+import { readFileSync } from "node:fs";
 
 test("the rise runs from the first of the month after the award", () => {
   // Which is what LCM did: a doctorate conferred in October, paid from
@@ -220,10 +221,25 @@ test("a salary set from the month after the award has caught up", () => {
   assert.equal(awaitingRevision("2026-10-15", "2027-01-01"), false);
 });
 
-test("a salary set in the month of the award has not caught up", () => {
-  // The rise runs from 1 November, so a salary effective 20 October is still
-  // the old one — being told about it is the point.
-  assert.equal(awaitingRevision("2026-10-15", "2026-10-20"), true);
+test("a salary set within the month, but before the award, has not caught up", () => {
+  // Set on the 5th, qualified on the 15th: that row cannot be the rise.
+  assert.equal(awaitingRevision("2026-10-15", "2026-10-05"), true);
+});
+
+test("a salary set from the month of the award has caught up", () => {
+  // Paid from the month somebody qualified rather than the month after. That
+  // is a rise arriving early, not one that never came.
+  assert.equal(awaitingRevision("2026-10-15", "2026-10-20"), false);
+});
+
+test("a qualification known only by its month is not read as unpaid", () => {
+  // Where only the month is known the date is stored on the 1st. Measured
+  // from the month after, somebody paid from that very month -- which is how
+  // the office does it -- was reported as owed a rise they had already had,
+  // and the remedy on offer was to pay it again.
+  assert.equal(awaitingRevision("2026-11-01", "2026-11-01"), false);
+  // Still caught where the salary genuinely predates the qualification.
+  assert.equal(awaitingRevision("2026-11-01", "2026-08-01"), true);
 });
 
 test("no date on the qualification is not a question to ask", () => {
@@ -236,4 +252,41 @@ test("no date on the qualification is not a question to ask", () => {
 
 test("no salary at all is a different problem, reported elsewhere", () => {
   assert.equal(awaitingRevision("2026-03-10", null), false);
+});
+
+test("a rise for a mid-month qualification runs from the month after", () => {
+  // Nobody is paid half a rise, so the part-month is not split.
+  assert.equal(riseRunsFrom("2026-10-15"), "2026-11-01");
+  assert.equal(riseRunsFrom("2026-12-31"), "2027-01-01");
+});
+
+test("a rise for a qualification dated the 1st runs from that month", () => {
+  // Which is also every qualification known only by its month, because the
+  // month is stored on its 1st. Offering the month after here named a date a
+  // month late on the very button meant to save working it out.
+  assert.equal(riseRunsFrom("2026-11-01"), "2026-11-01");
+  assert.equal(riseRunsFrom("2027-01-01"), "2027-01-01");
+});
+
+test("the pages ask for the rise date rather than working it out", () => {
+  // monthAfter is the arithmetic; riseRunsFrom is the rule. A page that reaches
+  // past the rule to the arithmetic reintroduces the month-late date.
+  for (const f of ["app/(app)/payroll/[id]/page.tsx", "app/(app)/payroll/scale/page.tsx"]) {
+    const src = readFileSync(f, "utf8");
+    assert.ok(!src.includes("monthAfter("), `${f} works the rise date out for itself`);
+  }
+});
+
+test("nothing on the scale page writes anybody a salary", () => {
+  // The page sets what a rung pays, and reads salaries to show who stands
+  // where against it. It used to offer to move everybody off the figure onto
+  // it, which wrote a salary row each and back-dated pay cuts into closed
+  // years. Reading that table is fine; every touch of it must be a read.
+  const src = readFileSync("app/(app)/payroll/scale/page.tsx", "utf8");
+  const touches = src.split('from("payroll_salary")').slice(1);
+  assert.ok(touches.length > 0, "the page should still read salaries");
+  for (const after of touches) {
+    assert.ok(after.trimStart().startsWith(".select("),
+      `the scale page does something other than read payroll_salary: ${after.slice(0, 40)}`);
+  }
 });

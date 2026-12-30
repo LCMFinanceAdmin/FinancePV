@@ -175,6 +175,20 @@ export function monthAfter(isoDate: string): string {
 }
 
 /**
+ * The date a rise for a qualification runs from.
+ *
+ * Dated mid-month it is paid from the month after: there is no part-month to
+ * split, and nobody is paid half a rise. Dated the 1st it is paid from that
+ * month -- which is also what a qualification known only by its month looks
+ * like, since the month is stored on its 1st. Offering the month after in
+ * that case named a date a month late, on a button whose whole purpose was
+ * to save somebody working the date out.
+ */
+export function riseRunsFrom(isoDate: string): string {
+  return isoDate.slice(8, 10) === "01" ? isoDate : monthAfter(isoDate);
+}
+
+/**
  * Has somebody gained a qualification that their salary has not caught up
  * with?
  *
@@ -190,6 +204,14 @@ export function awaitingRevision(
   if (!qualificationOn) return false;
   // No salary at all is a different problem, reported elsewhere.
   if (!salaryEffectiveFrom) return false;
-  // The salary has to start on or after the month the rise would run from.
-  return salaryEffectiveFrom < monthAfter(qualificationOn);
+  // The salary has to have been set no earlier than the day they qualified.
+  //
+  // Measured from the month AFTER, this called a rise paid from the
+  // graduation month itself unpaid -- and a qualification known only by its
+  // month is stored on the 1st, so somebody paid from that very month, which
+  // is how the office does it, read as somebody owed a rise. Flagging a rise
+  // that has been paid invites paying it twice. Measured from the day
+  // instead, a row set before they qualified is still caught, which the
+  // month-after test got right and this keeps.
+  return salaryEffectiveFrom < qualificationOn;
 }

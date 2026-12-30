@@ -32,7 +32,7 @@ import { UnpaidDaysCell } from "@/components/payroll/unpaid-days-cell";
 import { EmployeeModal } from "@/components/payroll/employee-modal";
 import { logPayrollAudit } from "@/lib/payroll/audit";
 import {
-  ladder, labelOf, scaleMove, monthAfter, baseSalaryOn,
+  ladder, labelOf, scaleMove, riseRunsFrom, baseSalaryOn,
   type QualificationRung, type SalaryPoint,
 } from "@/lib/payroll/qualification-scale";
 import type { PayrollEmployee, PayrollSalary, EmployeeLoan, LoanRepayment, UserProfile, PayrollEmployeeCustomItem, PayrollUnpaidLeave,
@@ -3932,17 +3932,17 @@ function RevisionModal({ employeeId, latest, emp, payrollCategory, rates, bands,
                   {/* The gap between graduating and being paid for it is where
                       this goes wrong, so the date the rise should run from is
                       offered rather than left to be worked out. */}
-                  {qualifiedOn && monthAfter(qualifiedOn) !== effectiveFrom && (
-                    <button type="button" onClick={() => setEffectiveFrom(monthAfter(qualifiedOn))}
+                  {qualifiedOn && riseRunsFrom(qualifiedOn) !== effectiveFrom && (
+                    <button type="button" onClick={() => setEffectiveFrom(riseRunsFrom(qualifiedOn))}
                       className="rounded-lg bg-[#4a6da7] px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-[#3d5c8f]">
-                      Pay it from {new Date(monthAfter(qualifiedOn) + "T00:00:00").toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" })}
+                      Pay it from {new Date(riseRunsFrom(qualifiedOn) + "T00:00:00").toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" })}
                     </button>
                   )}
                 </div>
                 <p className="mt-1 text-[11px] text-stone-400">
                   The date on the award, not the day it reached the office. A certificate that
                   arrives late does not change when it was earned
-                  {qualifiedOn && monthAfter(qualifiedOn) < effectiveFrom
+                  {qualifiedOn && riseRunsFrom(qualifiedOn) < effectiveFrom
                     ? " — this rise is being paid from later than the month after it."
                     : "."}
                 </p>

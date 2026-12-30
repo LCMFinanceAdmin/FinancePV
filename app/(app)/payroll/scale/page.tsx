@@ -29,13 +29,12 @@
 
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { ArrowLeft, GraduationCap, Plus, Trash2, Pencil, X, Users, AlertTriangle } from "lucide-react";
+import { ArrowLeft, GraduationCap, Plus, Trash2, Pencil, X, Users } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
-import { logPayrollAudit } from "@/lib/payroll/audit";
 import { inForceFor } from "@/lib/payroll/salary-in-force";
 import {
-  ladder, salaryPointOn, standingAgainstScale, awaitingRevision, monthAfter,
+  ladder, salaryPointOn, standingAgainstScale, awaitingRevision, riseRunsFrom,
   type QualificationRung, type SalaryPoint, type ScaleStanding,
 } from "@/lib/payroll/qualification-scale";
 
@@ -86,7 +85,6 @@ export default function SalaryScalePage() {
   const [rungForm, setRungForm] = useState<{ code: string; label: string; rank: string } | null>(null);
   const [pointFor, setPointFor] = useState<{ code: string; amount: string; from: string; note: string } | null>(null);
   const [showing, setShowing] = useState<string | null>(null);
-  const [applyTo, setApplyTo] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -180,59 +178,6 @@ export default function SalaryScalePage() {
     say("Scale point removed."); load();
   }
 
-  /**
-   * Put everybody who is off the figure onto it: one dated salary row each,
-   * carrying their other components forward untouched.
-   *
-   * Dated from the scale point, unless their own last revision is later — a
-   * row dated before one that already exists would be superseded by it and do
-   * nothing at all, which is worse than refusing.
-   */
-  async function bringOntoFigure(rung: Rung, point: Point) {
-    setBusy(true); setErr("");
-    try {
-      const off = standingsFor(rung.code, Number(point.base_salary)).filter(s => s.state === "off");
-      const { data: { session } } = await supabase.auth.getSession();
-      const me = session?.user?.email ?? "";
-
-      const rows = off.map(s => {
-        const from = point.effective_from > s.salary!.effective_from
-          ? point.effective_from : s.salary!.effective_from;
-        return {
-          employee_id: s.employee.id,
-          effective_from: from,
-          base_salary: Number(point.base_salary),
-          increment_carried: Number(s.salary!.increment_carried),
-          increment_current: Number(s.salary!.increment_current),
-          experience_bonus: Number(s.salary!.experience_bonus),
-          family_allowance: Number(s.salary!.family_allowance),
-          stm_allowance: Number(s.salary!.stm_allowance),
-          qualification_code: rung.code,
-          reason: `${rung.label} scale of ${fmtDate(point.effective_from)}`,
-          created_by: me,
-        };
-      });
-      if (rows.length === 0) { setApplyTo(null); return; }
-
-      const { error } = await supabase.from("payroll_salary").insert(rows);
-      if (error) { setErr(error.message); return; }
-
-      // One audit entry per person: this is a pay change for each of them, and
-      // a single line saying "twelve people" is not what anybody looks for
-      // when asking why one person's salary moved.
-      for (const s of off) {
-        await logPayrollAudit(supabase, {
-          action: "SALARY_CHANGE", employeeId: s.employee.id, entity: s.employee.full_name,
-          detail: `Brought onto the ${rung.label} scale of ${fmtDate(point.effective_from)} — `
-                + `base salary ${formatCurrency(Number(point.base_salary))}`,
-        });
-      }
-      setApplyTo(null);
-      say(`${rows.length} ${rows.length === 1 ? "person" : "people"} brought onto the ${rung.label} figure.`);
-      load();
-    } finally { setBusy(false); }
-  }
-
   const fld = "w-full border-2 border-stone-300 rounded-lg px-2.5 py-1.5 text-sm outline-none focus:border-[#2f5b9c] bg-white";
   const lbl = "block text-[11px] font-semibold text-stone-500 mb-1";
   const rows = ladder(rungs);
@@ -291,6 +236,12 @@ export default function SalaryScalePage() {
               .sort((a, b) => b.effective_from.localeCompare(a.effective_from));
             const standings = standingsFor(rung.code, figure);
             const off = standings.filter(s => s.state === "off");
+            // Direction matters. Somebody paid less than their rung may be
+            // owed a revision; somebody paid more is the ordinary case of a
+            // long-serving person, and one amber count for both read as
+            // eighty errors where there were none.
+            const under = off.filter(s => s.difference < 0);
+            const over = off.filter(s => s.difference > 0);
             // Different from being off the figure: the salary may be right for
             // what they held, and out of date for what they now hold.
             const waiting = standings.filter(s => s.waiting);
@@ -344,16 +295,19 @@ export default function SalaryScalePage() {
                 {/* Who holds this rung, and whether they are on its figure. */}
                 {standings.length > 0 && (
                   <div className={`mt-2.5 rounded-xl border px-3 py-2 ${
-                    off.length > 0 ? "border-amber-300 bg-amber-50" : "border-stone-200 bg-stone-50"}`}>
+                    under.length > 0 ? "border-amber-300 bg-amber-50" : "border-stone-200 bg-stone-50"}`}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <button type="button" onClick={() => setShowing(open ? null : rung.code)}
                         className="flex items-center gap-1.5 text-[12px] font-semibold text-stone-700 hover:text-stone-900">
                         <Users size={13} className="text-stone-400" />
                         {standings.length} {standings.length === 1 ? "person holds" : "people hold"} this
-                        {off.length > 0 && (
+                        {under.length > 0 && (
                           <span className="text-amber-800">
-                            · {off.length} on a different figure
+                            · {under.length} below it
                           </span>
+                        )}
+                        {over.length > 0 && (
+                          <span className="text-stone-500">· {over.length} above it</span>
                         )}
                         {arranged.length > 0 && (
                           <span className="text-stone-500">· {arranged.length} by arrangement</span>
@@ -362,13 +316,18 @@ export default function SalaryScalePage() {
                           <span className="text-sky-700">· {waiting.length} graduated, not yet paid for it</span>
                         )}
                       </button>
-                      {canEdit && off.length > 0 && inForce && (
-                        <button onClick={() => { setErr(""); setApplyTo(rung.code); }}
-                          className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11.5px] font-semibold text-white hover:bg-amber-700">
-                          Bring {off.length} onto the figure
-                        </button>
-                      )}
                     </div>
+
+                    {/* This page sets what a rung pays. It does not move
+                        anybody onto it: a salary is revised on that person's
+                        own record, where the date, the reason and the rest of
+                        their pay are in front of whoever is deciding. */}
+                    {under.length > 0 && (
+                      <p className="mt-1.5 text-[11px] leading-relaxed text-stone-600">
+                        Revise a salary on the person&rsquo;s own record, under Payroll &rarr;
+                        People. Changing the figure here does not move anybody onto it.
+                      </p>
+                    )}
 
                     {open && (
                       <ul className="mt-2 space-y-1 border-t border-stone-200/70 pt-2">
@@ -379,7 +338,7 @@ export default function SalaryScalePage() {
                               {s.waiting && s.employee.qualification_on && (
                                 <span className="ml-1.5 text-sky-700">
                                   · graduated {fmtDate(s.employee.qualification_on)}, due from{" "}
-                                  {fmtDate(monthAfter(s.employee.qualification_on))}
+                                  {fmtDate(riseRunsFrom(s.employee.qualification_on))}
                                 </span>
                               )}
                             </span>
@@ -451,81 +410,6 @@ export default function SalaryScalePage() {
           )}
         </div>
       )}
-
-      {/* Bringing people onto a figure writes a pay change for each of them,
-          so it says exactly who and for how much before anything happens. */}
-      {applyTo && (() => {
-        const rung = rungs.find(r => r.code === applyTo);
-        const point = rung ? salaryPointOn(rung.code, asAt, points) : null;
-        if (!rung || !point) return null;
-        const off = standingsFor(rung.code, Number(point.base_salary)).filter(s => s.state === "off");
-        const arranged = standingsFor(rung.code, Number(point.base_salary)).filter(s => s.state === "arrangement");
-        return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-               onClick={() => !busy && setApplyTo(null)}>
-            <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl"
-                 onClick={e => e.stopPropagation()}>
-              <div className="mb-3 flex items-start justify-between">
-                <div>
-                  <h3 className="text-base font-bold text-stone-800">
-                    Bring {off.length} onto the {rung.label} figure?
-                  </h3>
-                  <p className="text-[12px] text-stone-500">
-                    {formatCurrency(Number(point.base_salary))} a month, from {fmtDate(point.effective_from)}
-                  </p>
-                </div>
-                <button onClick={() => setApplyTo(null)} aria-label="Close"
-                  className="rounded p-1 text-stone-400 hover:bg-stone-100"><X size={18} /></button>
-              </div>
-
-              <ul className="space-y-1 rounded-xl border border-stone-200 bg-stone-50 p-2.5 text-[12px]">
-                {off.map(s => (
-                  <li key={s.employee.id} className="flex items-center justify-between gap-2">
-                    <span className="min-w-0 truncate text-stone-700">{s.employee.full_name}</span>
-                    <span className="shrink-0 tabular-nums text-stone-600">
-                      {formatCurrency(Number(s.salary!.base_salary))} →{" "}
-                      <b>{formatCurrency(Number(point.base_salary))}</b>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-
-              <div className="mt-3 space-y-2 text-[11.5px] leading-relaxed text-stone-600">
-                <p>
-                  Each gets a new dated salary row. Their increments, experience bonus and
-                  allowances carry forward untouched — only base salary moves.
-                </p>
-                <p>
-                  Dated from {fmtDate(point.effective_from)}, or from somebody&rsquo;s own last
-                  revision where that is later. A row dated before one they already have would be
-                  superseded by it and do nothing.
-                </p>
-                {arranged.length > 0 && (
-                  <p className="flex items-start gap-1.5 rounded-lg border border-stone-200 bg-white px-2 py-1.5">
-                    <AlertTriangle size={13} className="mt-0.5 shrink-0 text-stone-400" />
-                    <span>
-                      {arranged.length} {arranged.length === 1 ? "person is" : "people are"} on a
-                      salary by special arrangement and {arranged.length === 1 ? "is" : "are"} left
-                      alone.
-                    </span>
-                  </p>
-                )}
-              </div>
-
-              {err && <p className="mt-2 text-[12px] font-medium text-red-600" role="alert">{err}</p>}
-
-              <div className="mt-4 flex gap-2">
-                <button onClick={() => bringOntoFigure(rung, point)} disabled={busy}
-                  className="flex-1 rounded-lg bg-amber-600 px-3 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-40">
-                  {busy ? "Applying…" : `Change ${off.length} ${off.length === 1 ? "salary" : "salaries"}`}
-                </button>
-                <button onClick={() => setApplyTo(null)} disabled={busy}
-                  className="rounded-lg px-3 py-2 text-sm font-semibold text-stone-500 hover:bg-stone-100">Cancel</button>
-              </div>
-            </div>
-          </div>
-        );
-      })()}
 
       {/* Adding or editing a rung of the ladder. */}
       {rungForm && (
