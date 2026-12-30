@@ -246,6 +246,20 @@ BEGIN
           CASE WHEN allowed = p_expected THEN 'PASS' ELSE 'FAIL' END);
 END $fn$;
 
+-- What a proposal's status IS, as opposed to who may change it. Read as
+-- postgres on purpose: this asks what the trigger did, not who can see it,
+-- and routing it through a role would conflate the two.
+CREATE OR REPLACE FUNCTION pg_temp.expect_status(
+  p_area text, p_who text, p_proposal uuid, p_what text, p_expected text)
+RETURNS void LANGUAGE plpgsql AS $fn$
+DECLARE got text;
+BEGIN
+  SELECT status INTO got FROM budget_proposals WHERE id = p_proposal;
+  INSERT INTO result(area, who, attempt, got, expected, verdict)
+  VALUES (p_area, p_who, p_what, COALESCE(got, '(no such proposal)'), p_expected,
+          CASE WHEN got = p_expected THEN 'PASS' ELSE 'FAIL' END);
+END $fn$;
+
 DO $probe$
 DECLARE
   finance  text := pg_temp.whoever_any(
@@ -538,6 +552,23 @@ BEGIN
     format($q$SELECT approve_budget_proposal(%L, %L, 'EXCO/9999/1', CURRENT_DATE, NULL)$q$,
            a_budget, treasurer),
     'approve by typing a reference instead', false);
+  -- A proposal the ministry has reopened must not be approvable. Approval
+  -- begins by DELETING the live lines for that ministry and year before
+  -- promoting the proposal's, so approving a draft does not approve anything
+  -- -- it destroys a budget in force and installs half-finished figures in
+  -- its place. Harmless while only a submitted proposal could reach the
+  -- button; not harmless once an edit can take one out of SUBMITTED while
+  -- that page is open, which is what 328 made possible.
+  DECLARE a_reopened uuid;
+  BEGIN
+    INSERT INTO budget_proposals(ministry, year, status, created_by)
+    VALUES ('_probe', 2994, 'DRAFT', '_probe') RETURNING id INTO a_reopened;
+    PERFORM pg_temp.try_call('budget', treasurer, 'Treasurer',
+      format($q$SELECT approve_budget_proposal(%L, %L, %L::uuid, NULL)$q$,
+             a_reopened, treasurer, a_resolution),
+      'approve one the ministry has reopened', false);
+  END;
+
   PERFORM pg_temp.try_call('budget', treasurer, 'Treasurer',
     format($q$SELECT approve_budget_proposal(%L, %L, %L::uuid, NULL)$q$,
            a_budget, treasurer, a_resolution),
@@ -664,6 +695,7 @@ BEGIN
     v_other text;
     v_draft uuid;
     v_sub   uuid;
+    v_sub2  uuid;
   BEGIN
     SELECT ministries[1] INTO v_mine FROM user_roles WHERE email = exco;
     SELECT name INTO v_other FROM ministries WHERE lower(name) <> lower(v_mine)
@@ -679,10 +711,33 @@ BEGIN
                 VALUES (%L, '_probe', 2996, 100, %L, 'x')$q$, v_mine, v_draft),
       'add a line to their own draft', true);
 
+    -- Submitting used to freeze it, and this expected the refusal. 328
+    -- reversed that deliberately: an EXCO member who spots a mistake a minute
+    -- after submitting had no way back, for a budget nobody had yet approved.
     PERFORM pg_temp.try_insert('budget', exco, 'EXCO member',
       format($q$INSERT INTO budget_items(ministry, project_name, year, estimated_expenses, proposal_id, created_by)
                 VALUES (%L, '_probe2', 2995, 100, %L, 'x')$q$, v_mine, v_sub),
-      'add a line once it is submitted', false);
+      'add a line once it is submitted', true);
+
+    -- And the condition that makes that safe. The Treasurer reads the package
+    -- while the ministry is editing it, so the edit withdraws the submission:
+    -- it goes back to DRAFT and has to be submitted again. Without this the
+    -- Treasurer approves figures that moved after they read them, with
+    -- nothing saying so -- which is the whole price of the line above.
+    PERFORM pg_temp.expect_status('budget', 'EXCO member', v_sub,
+      'editing it withdraws the submission', 'DRAFT');
+
+    -- Finance editing the package as part of reviewing it is not the ministry
+    -- changing its mind, and must leave the submission standing. Same trigger,
+    -- opposite answer, and nothing else distinguishes the two cases.
+    INSERT INTO budget_proposals(ministry, year, status, created_by)
+    VALUES (v_mine, 2993, 'SUBMITTED', exco) RETURNING id INTO v_sub2;
+    PERFORM pg_temp.try_insert('budget', finance, 'Finance Executive',
+      format($q$INSERT INTO budget_items(ministry, project_name, year, estimated_expenses, proposal_id, created_by)
+                VALUES (%L, '_probe4', 2993, 100, %L, 'x')$q$, v_mine, v_sub2),
+      'add a line to a submitted budget', true);
+    PERFORM pg_temp.expect_status('budget', 'Finance Executive', v_sub2,
+      'their edit leaves the submission standing', 'SUBMITTED');
 
     PERFORM pg_temp.try_insert('budget', exco, 'EXCO member',
       format($q$INSERT INTO budget_items(ministry, project_name, year, estimated_expenses, created_by)
