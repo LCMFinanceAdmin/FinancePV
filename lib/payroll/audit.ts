@@ -21,6 +21,11 @@ export type PayrollAuditAction =
   // an account of later — and the adjustment row itself is editable, so it
   // cannot be its own history.
   | "ADJUSTMENT_ADDED" | "ADJUSTMENT_UPDATED" | "ADJUSTMENT_DELETED"
+  // Arrears owed because a salary revision ran from later than it should
+  // have. The money leaves on its own voucher rather than through a run, so
+  // without this the trail for the largest single payment somebody may ever
+  // receive is a voucher and nothing behind it.
+  | "SALARY_CORRECTION"
   // Unpaid leave, keyed as days. It reduces somebody's pay without any rate
   // table saying so, which makes who keyed it and when the whole of its
   // justification — see migration 258.

@@ -932,6 +932,43 @@ export interface PayrollAdjustmentSnapshot {
   reason?: string;
 }
 
+/**
+ * Money owed because a salary revision ran from later than it should have.
+ *
+ * The figures are a difference, not a month's pay: the year as it should
+ * have stood less the year as it stands. See lib/payroll/salary-arrears.
+ */
+export interface PayrollSalaryCorrection {
+  id: string;
+  employee_id: string;
+  year: number;
+  /** First month the correction covers. */
+  from_month: number;
+  period_label: string | null;
+  reason: string;
+  /** How it was worked out, in words, for whoever reads this later. */
+  basis: string | null;
+  /** The revision that caused it, where one is on record. */
+  salary_id: string | null;
+  gross: number;
+  epf_ee: number; epf_er: number;
+  socso_ee: number; socso_er: number; skbbk: number;
+  eis_ee: number; eis_er: number;
+  pcb: number;
+  net: number;
+  /** Gross plus LCM's own contributions. */
+  cost: number;
+  /** ArrearsLine[] as stored. */
+  lines: unknown;
+  pv_id: string | null;
+  pv_no: string | null;
+  pv_status: string | null;
+  raised_at: string | null;
+  raised_by: string | null;
+  created_by: string | null;
+  created_at: string;
+}
+
 export interface PayrollVoucher {
   id: string;
   run_id: string;

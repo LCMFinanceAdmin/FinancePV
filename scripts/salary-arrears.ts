@@ -26,6 +26,7 @@ import { scheduleFor } from "@/lib/payroll/statutory-year";
 import { itemAppliesToMonth } from "@/lib/payroll/custom-items";
 import { ptptnForYear } from "@/lib/payroll/ptptn";
 import { toPcbBands, toPcbReliefs } from "@/lib/payroll/pcb-rows";
+import { arrearsBetween, salariesAsRevised, arrearsPeriod } from "@/lib/payroll/salary-arrears";
 import type { PayrollEmployee, PayrollEmployeeCustomItem, PayrollSalary } from "@/lib/types";
 
 const args = process.argv.slice(2).filter(a => !a.startsWith("-"));
@@ -40,7 +41,6 @@ if (!EMP || !YEAR || !FROM || BASIC === undefined) {
 }
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 const n2 = (v: number) => v.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const MON = ["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC","13th"];
 
 type Row = Record<string, unknown>;
 const out = execFileSync("npx", ["--yes", "supabase", "db", "query", "--linked", "--read-only",
@@ -91,63 +91,49 @@ const build = (rows: PayrollSalary[]) => yearSheetEngine({
 // The row that would have been written at the time: the one in force that
 // month, with the basic it should have carried. Everything else is left as it
 // was, because a qualification moves the basic and nothing else.
+//
+// The arithmetic below is not this script's. It is lib/payroll/salary-arrears,
+// the same rule the Corrections page runs, so a figure quoted here and a
+// voucher raised in the app cannot disagree.
 const from = `${YEAR}-${String(FROM).padStart(2, "0")}-01`;
-const inForce = [...salaries].filter(s => s.effective_from <= from)
-  .sort((a, b) => a.effective_from < b.effective_from ? 1 : -1)[0];
-if (!inForce) { console.error(`Nothing in force at ${from}.`); process.exit(1); }
-const hypothetical: PayrollSalary[] = [
-  { ...inForce, id: "would-have-been", effective_from: from, base_salary: BASIC } as PayrollSalary,
-  ...salaries,
-];
+const asRevised = salariesAsRevised(salaries, from, { base_salary: BASIC });
+if (!asRevised) { console.error(`Nothing in force at ${from}.`); process.exit(1); }
 
-const was = build(salaries);
-const should = build(hypothetical);
+const inForce = [...salaries].filter(s => s.effective_from <= from)
+  .sort((a, b) => a.effective_from < b.effective_from ? 1 : -1)[0]!;
+const arrears = arrearsBetween(build(salaries), build(asRevised), FROM);
 
 console.log(`\n${emp.emp_no} ${emp.full_name} — ${YEAR}`);
 console.log(`Basic on record from ${from}: RM ${n2(Number(inForce.base_salary))}`);
-console.log(`Basic that should have applied: RM ${n2(BASIC)}  (uplift RM ${n2(BASIC - Number(inForce.base_salary))})\n`);
+console.log(`Basic that should have applied: RM ${n2(BASIC)}  (uplift RM ${n2(BASIC - Number(inForce.base_salary))})`);
 
-const LINES = [
-  ["gross",   (l: never) => (l as { gross: number }).gross],
-  ["EPF ee",  (l: never) => (l as { epf: { ee: number } }).epf.ee],
-  ["EPF er",  (l: never) => (l as { epf: { er: number } }).epf.er],
-  ["SOCSO ee",(l: never) => (l as { socso: { ee: number } }).socso.ee],
-  ["SKBBK",   (l: never) => (l as { skbbk: number }).skbbk],
-  ["SOCSO er",(l: never) => (l as { socso: { er: number } }).socso.er],
-  ["EIS ee",  (l: never) => (l as { eis: { ee: number } }).eis.ee],
-  ["EIS er",  (l: never) => (l as { eis: { er: number } }).eis.er],
-  ["PCB",     (l: never) => (l as { pcb: number }).pcb],
-  ["net",     (l: never) => (l as { net: number }).net],
-  ["cost to LCM", (l: never) => (l as { totalLcmPayment: number }).totalLcmPayment],
+if (arrears.lines.length === 0) {
+  console.log(`\nNothing is owed: that basic produces the year already on record.`);
+  process.exit(0);
+}
+
+const COLS = [
+  ["gross", "gross"], ["EPF ee", "epfEe"], ["EPF er", "epfEr"],
+  ["SOCSO ee", "socsoEe"], ["SKBBK", "skbbk"], ["SOCSO er", "socsoEr"],
+  ["EIS ee", "eisEe"], ["EIS er", "eisEr"], ["PCB", "pcb"],
+  ["net", "net"], ["cost to LCM", "cost"],
 ] as const;
 
-const months = [...Array(12).keys()].map(i => i + 1).filter(m => m >= FROM);
-const pairs: [string, unknown, unknown][] = months.map(m =>
-  [MON[m - 1]!, was.monthLines[m - 1], should.monthLines[m - 1]]);
-if (was.thirteenth || should.thirteenth) pairs.push(["13th", was.thirteenth, should.thirteenth]);
-
-const totals: Record<string, number> = {};
-console.log("        " + LINES.map(([k]) => k.padStart(11)).join(""));
-for (const [label, a, b] of pairs) {
-  const cells = LINES.map(([k, get]) => {
-    const x = a ? Number(get(a as never)) : 0;
-    const y = b ? Number(get(b as never)) : 0;
-    const diff = round2(y - x);
-    totals[k] = round2((totals[k] ?? 0) + diff);
-    return (diff === 0 ? "—" : n2(diff)).padStart(11);
-  });
-  console.log(label.padEnd(8) + cells.join(""));
+console.log(`\n${arrearsPeriod(arrears.lines, YEAR)}\n`);
+const W = 12;
+console.log("        " + COLS.map(([k]) => k.padStart(W)).join(""));
+for (const l of arrears.lines) {
+  console.log(l.label.slice(0, 8).padEnd(8)
+    + COLS.map(([, f]) => (l[f] === 0 ? "—" : n2(l[f])).padStart(11)).join(""));
 }
-console.log("        " + "─".repeat(11 * LINES.length));
-console.log("OWED".padEnd(8) + LINES.map(([k]) => n2(totals[k] ?? 0).padStart(11)).join(""));
+console.log("        " + "─".repeat(11 * COLS.length));
+console.log("OWED".padEnd(8) + COLS.map(([, f]) => n2(arrears.total[f]).padStart(W)).join(""));
 
-console.log(`\nThe employee is owed RM ${n2(totals["net"] ?? 0)} net,`);
-console.log(`on arrears of RM ${n2(totals["gross"] ?? 0)} gross.`);
-console.log(`LCM's total cost, its own contributions included: RM ${n2(totals["cost to LCM"] ?? 0)}.`);
-const epfTotal = round2((totals["EPF ee"] ?? 0) + (totals["EPF er"] ?? 0));
-if (epfTotal) console.log(`EPF to remit on it: RM ${n2(epfTotal)} (employee ${n2(totals["EPF ee"] ?? 0)}, employer ${n2(totals["EPF er"] ?? 0)}).`);
-const socsoTotal = round2((totals["SOCSO ee"] ?? 0) + (totals["SOCSO er"] ?? 0) + (totals["SKBBK"] ?? 0));
-if (socsoTotal) console.log(`SOCSO/SKBBK to remit: RM ${n2(socsoTotal)}.`);
-const eisTotal = round2((totals["EIS ee"] ?? 0) + (totals["EIS er"] ?? 0));
-if (eisTotal) console.log(`EIS to remit: RM ${n2(eisTotal)}.`);
+const t = arrears.total;
+console.log(`\nThe employee is owed RM ${n2(t.net)} net, on arrears of RM ${n2(t.gross)} gross.`);
+console.log(`LCM's total cost, its own contributions included: RM ${n2(t.cost)}.`);
+if (arrears.remit.epf) console.log(`EPF to remit: RM ${n2(arrears.remit.epf)} (employee ${n2(t.epfEe)}, employer ${n2(t.epfEr)}).`);
+if (arrears.remit.socso) console.log(`SOCSO/SKBBK to remit: RM ${n2(arrears.remit.socso)}.`);
+if (arrears.remit.eis) console.log(`EIS to remit: RM ${n2(arrears.remit.eis)}.`);
 console.log(`\nNothing above has been written. ${YEAR} is unchanged.`);
+console.log(`To record it and raise the voucher, use Payroll → Corrections.`);

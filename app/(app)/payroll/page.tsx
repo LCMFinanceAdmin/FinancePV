@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import {
-  AlertTriangle, ArrowDown, ArrowRight, ArrowUp, Building2, CalendarClock, CheckCircle2, ChevronRight, Church, Download, FileText, HandCoins, Pencil, Percent, Plus, Printer, Search, SlidersHorizontal, Table2, Trash2, UserX, Users, Wallet, X, GraduationCap } from "lucide-react";
+  AlertTriangle, ArrowDown, Banknote, ArrowRight, ArrowUp, Building2, CalendarClock, CheckCircle2, ChevronRight, Church, Download, FileText, HandCoins, Pencil, Percent, Plus, Printer, Search, SlidersHorizontal, Table2, Trash2, UserX, Users, Wallet, X, GraduationCap } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { inForceByPerson } from "@/lib/payroll/salary-in-force";
 import { formatCurrency } from "@/lib/utils";
@@ -567,6 +567,11 @@ export default function PayrollPage() {
           </button>
           <Link href="/payroll/scale" className="flex items-center gap-1.5 border border-stone-200 text-stone-600 px-3 py-2 rounded-xl text-sm font-semibold hover:bg-blue-50/50 hover:border-[#4a6da7]/40 hover:text-[#4a6da7] transition-colors">
             <GraduationCap size={15} /> Salary scale
+          </Link>
+          {/* What is owed when a revision ran from later than it should have.
+              It leaves on its own voucher, not through a run. */}
+          <Link href="/payroll/corrections" className="flex items-center gap-1.5 border border-stone-200 text-stone-600 px-3 py-2 rounded-xl text-sm font-semibold hover:bg-blue-50/50 hover:border-[#4a6da7]/40 hover:text-[#4a6da7] transition-colors">
+            <Banknote size={15} /> Corrections
           </Link>
           {canEdit && (
             <button onClick={() => { setModalEmp(null); setShowModal(true); }}

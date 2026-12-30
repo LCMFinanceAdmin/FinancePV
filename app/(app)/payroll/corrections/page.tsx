@@ -1,0 +1,424 @@
+"use client";
+
+/**
+ * Salary corrections, and the vouchers that pay them.
+ *
+ * A revision agreed late underpays every month between the date it should
+ * have run from and the date it was written. Finding that by hand gets the
+ * gross right and everything else wrong, because raising the gross moves EPF,
+ * SOCSO, EIS, SKBBK and the tax with it, and the thirteenth month too.
+ *
+ * So nothing here is typed in. The year is built twice through the engine
+ * that prints the statement -- once from the records as they stand, once with
+ * the basic the person should have been on -- and the difference IS the
+ * arrears. A correction cannot disagree with the statement it corrects.
+ *
+ * It posts to LCM HQ, the same posting the monthly payroll vouchers use.
+ */
+
+import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
+import { ArrowLeft, Banknote, Calculator, FileText, Loader2, AlertTriangle } from "lucide-react";
+import { createClient } from "@/lib/supabase/client";
+import { formatCurrency } from "@/lib/utils";
+import { loadYearSheets } from "@/lib/payroll/year-sheet-batch";
+import { yearSheetEngine } from "@/lib/payroll/year-sheet-records";
+import {
+  arrearsBetween, salariesAsRevised, arrearsPeriod, type Arrears,
+} from "@/lib/payroll/salary-arrears";
+import { logPayrollAudit } from "@/lib/payroll/audit";
+import type { PayrollEmployee, PayrollSalary, PayrollSalaryCorrection } from "@/lib/types";
+
+const MONTHS = ["January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"];
+
+const today = () => new Date().toISOString().slice(0, 10);
+const fmtDate = (d: string) =>
+  new Date(d + "T00:00:00").toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" });
+
+/** What a correction is worth once it has been worked out but not yet saved. */
+type Worked = {
+  emp: PayrollEmployee;
+  year: number;
+  fromMonth: number;
+  wasBasic: number;
+  shouldBe: number;
+  salaryId: string | null;
+  arrears: Arrears;
+};
+
+export default function SalaryCorrectionsPage() {
+  const supabase = createClient();
+  const [canEdit, setCanEdit] = useState(false);
+  const [employees, setEmployees] = useState<PayrollEmployee[]>([]);
+  const [past, setPast] = useState<PayrollSalaryCorrection[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState("");
+  const [toast, setToast] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const thisYear = new Date().getFullYear();
+  const [empId, setEmpId] = useState("");
+  const [year, setYear] = useState(thisYear);
+  const [fromMonth, setFromMonth] = useState(1);
+  const [shouldBe, setShouldBe] = useState("");
+  const [reason, setReason] = useState("");
+  const [worked, setWorked] = useState<Worked | null>(null);
+
+  const say = (m: string) => { setToast(m); setTimeout(() => setToast(""), 4000); };
+
+  // No setLoading(true) here: the page starts loading, and a reload after a
+  // save should refresh the list rather than blank it behind a spinner.
+  const load = useCallback(async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    const { data: me } = await supabase.from("user_roles")
+      .select("role").eq("email", user?.email ?? "").maybeSingle();
+    setCanEdit(["FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3"].includes(
+      (me as { role?: string } | null)?.role ?? ""));
+
+    const [{ data: emps }, { data: rows }] = await Promise.all([
+      supabase.from("payroll_employees").select("*").eq("status", "ACTIVE").order("emp_no"),
+      supabase.from("payroll_salary_corrections").select("*").order("created_at", { ascending: false }),
+    ]);
+    setEmployees((emps ?? []) as PayrollEmployee[]);
+    setPast((rows ?? []) as PayrollSalaryCorrection[]);
+    setLoading(false);
+  }, [supabase]);
+
+  useEffect(() => { void load(); }, [load]);
+
+  /**
+   * Build the year twice and take the difference.
+   *
+   * The second build is not a copy of the engine with the arithmetic redone:
+   * it is the same engine over the same records with one row changed, so
+   * anything the statement does -- proration, the thirteenth, a keyed PCB,
+   * unpaid leave -- is done identically on both sides and cancels out.
+   */
+  async function workItOut() {
+    setErr(""); setWorked(null);
+    const emp = employees.find(e => e.id === empId);
+    const target = Number(shouldBe);
+    if (!emp) { setErr("Choose whose salary it is."); return; }
+    if (!(target > 0)) { setErr("Say what the basic should have been."); return; }
+
+    setBusy(true);
+    try {
+      const [bundle] = await loadYearSheets([emp], year);
+      if (!bundle) { setErr("Nothing on record for that year."); return; }
+
+      const from = `${year}-${String(fromMonth).padStart(2, "0")}-01`;
+      const salaries = bundle.source.salaries as PayrollSalary[];
+      const asRevised = salariesAsRevised(salaries, from, { base_salary: target });
+      if (!asRevised) {
+        setErr(`No salary in force at ${fmtDate(from)}, so there is nothing to correct.`);
+        return;
+      }
+      const inForce = asRevised[0]!;
+      const wasBasic = Number(
+        salaries.filter(s => s.effective_from <= from)
+          .sort((a, b) => (a.effective_from < b.effective_from ? 1 : -1))[0]?.base_salary ?? 0);
+
+      const shouldHave = yearSheetEngine({ ...bundle.source, salaries: asRevised });
+      const arrears = arrearsBetween(bundle.sheet, shouldHave, fromMonth);
+
+      if (arrears.lines.length === 0) {
+        setErr("Nothing is owed: that basic produces the same year as the records already do.");
+        return;
+      }
+      setWorked({
+        emp, year, fromMonth, wasBasic, shouldBe: target,
+        salaryId: inForce.id === "would-have-been" ? null : inForce.id,
+        arrears,
+      });
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "Could not work it out.");
+    } finally { setBusy(false); }
+  }
+
+  /**
+   * Record the correction, then raise the voucher that pays it.
+   *
+   * In that order. A voucher raised against no record is a payment nobody can
+   * later explain; a record with no voucher is a note somebody can act on.
+   * If the voucher fails the record stays, and the Raise button comes back.
+   */
+  async function saveAndRaise(w: Worked, raise: boolean) {
+    setBusy(true); setErr("");
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const me = session?.user?.email ?? "";
+      const t = w.arrears.total;
+      const period = arrearsPeriod(w.arrears.lines, w.year);
+      const basis =
+        `Basic ${formatCurrency(w.wasBasic)} \u2192 ${formatCurrency(w.shouldBe)} from `
+        + `${MONTHS[w.fromMonth - 1]} ${w.year}. The year rebuilt on that basic, less the year as it stands.`;
+
+      const { data: saved, error } = await supabase.from("payroll_salary_corrections").insert({
+        employee_id: w.emp.id, year: w.year, from_month: w.fromMonth,
+        period_label: period, reason: reason.trim() || basis, basis,
+        salary_id: w.salaryId,
+        gross: t.gross, epf_ee: t.epfEe, epf_er: t.epfEr,
+        socso_ee: t.socsoEe, socso_er: t.socsoEr, skbbk: t.skbbk,
+        eis_ee: t.eisEe, eis_er: t.eisEr, pcb: t.pcb, net: t.net, cost: t.cost,
+        lines: w.arrears.lines, created_by: me,
+      }).select("id").single();
+      if (error) { setErr(error.message); return; }
+
+      await logPayrollAudit(supabase, {
+        action: "SALARY_CORRECTION", employeeId: w.emp.id, entity: w.emp.full_name,
+        detail: `Arrears of ${formatCurrency(t.gross)} gross for ${period} \u2014 ${basis}`,
+      });
+
+      if (!raise) { say("Correction recorded. No voucher raised."); setWorked(null); void load(); return; }
+
+      const purpose = `Salary arrears \u2014 ${w.emp.full_name} \u2014 ${period}`;
+      const pvDate = today();
+      const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/submit-pv`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}` },
+        body: JSON.stringify({
+          applicant_email: me, applicant_name: me,
+          payee_name: w.emp.full_name, purpose, amount: t.net,
+          ministry: "Head Quarters (HQ)", dept: "Payroll",
+          payment_type: "GENERAL", pvDate,
+          // One line per month it covers, each the net difference for that
+          // month, so the voucher adds up to the payment and says what it is.
+          line_items: w.arrears.lines.map(l => ({
+            date: pvDate,
+            description: `${l.label} ${w.year} \u2014 arrears of salary`,
+            amount: l.net,
+          })),
+          sig_applicant_name: me, sig_applicant_confirm: true,
+          pv_type: "LCM",
+        }),
+      });
+      const result = await res.json();
+      if (!res.ok) { setErr(result.error ?? "The correction was recorded, but the voucher failed."); return; }
+
+      const { data: pvRow } = await supabase.from("pvs")
+        .select("id,status").eq("pv_no", result.pv_no).maybeSingle();
+      await supabase.from("payroll_salary_corrections").update({
+        pv_id: pvRow?.id ?? null, pv_no: result.pv_no,
+        pv_status: (pvRow as { status?: string } | null)?.status ?? "PENDING",
+        raised_at: new Date().toISOString(), raised_by: me,
+      }).eq("id", saved.id);
+
+      say(`Recorded, and ${result.pv_no} raised for ${formatCurrency(t.net)}.`);
+      setWorked(null); setReason(""); setShouldBe("");
+      void load();
+    } catch (e: unknown) {
+      setErr(e instanceof Error ? e.message : "Could not raise the voucher.");
+    } finally { setBusy(false); }
+  }
+
+  const fld = "w-full border-2 border-stone-300 rounded-lg px-2.5 py-1.5 text-sm outline-none focus:border-[#2f5b9c] bg-white";
+  const lbl = "block text-[11px] font-semibold text-stone-500 mb-1";
+  const empOf = (id: string) => employees.find(e => e.id === id);
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-5 px-4 py-6">
+      <Link href="/payroll" className="inline-flex items-center gap-1.5 text-sm text-stone-500 hover:text-stone-700">
+        <ArrowLeft size={15} /> Back to Payroll
+      </Link>
+
+      <div>
+        <h1 className="flex items-center gap-2 text-xl font-bold text-stone-800">
+          <Banknote size={20} className="text-[#4a6da7]" /> Salary corrections
+        </h1>
+        <p className="mt-1 text-[12.5px] leading-relaxed text-stone-500">
+          What is owed when a revision runs from later than it should have. The year is
+          rebuilt on the basic the person should have been on and the difference taken,
+          so the statutory parts and the thirteenth month come out right rather than
+          being estimated. Posts to LCM HQ.
+        </p>
+      </div>
+
+      {toast && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[12.5px] font-semibold text-emerald-800">
+          {toast}
+        </div>
+      )}
+
+      {canEdit && (
+        <div className="rounded-2xl border border-stone-200 bg-white p-4">
+          <h2 className="mb-3 text-sm font-bold text-stone-700">Work out what is owed</h2>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="sm:col-span-2">
+              <label className={lbl}>Whose salary</label>
+              <select className={fld} value={empId} onChange={e => { setEmpId(e.target.value); setWorked(null); }}>
+                <option value="">Choose somebody…</option>
+                {employees.map(e => (
+                  <option key={e.id} value={e.id}>{e.emp_no} — {e.full_name}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className={lbl}>Year</label>
+              <input type="number" className={fld} value={year}
+                onChange={e => { setYear(Number(e.target.value)); setWorked(null); }} />
+            </div>
+            <div>
+              <label className={lbl}>Owed from</label>
+              <select className={fld} value={fromMonth}
+                onChange={e => { setFromMonth(Number(e.target.value)); setWorked(null); }}>
+                {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
+              </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className={lbl}>Basic it should have been</label>
+              <input type="number" step="0.01" className={fld} value={shouldBe} placeholder="2500.00"
+                onChange={e => { setShouldBe(e.target.value); setWorked(null); }} />
+            </div>
+            <div className="sm:col-span-2">
+              <label className={lbl}>Why (optional — the basis is recorded either way)</label>
+              <input className={fld} value={reason} placeholder="M.Th. attained October 2026"
+                onChange={e => setReason(e.target.value)} />
+            </div>
+          </div>
+          <button onClick={workItOut} disabled={busy}
+            className="mt-3 flex items-center gap-1.5 rounded-lg bg-[#4a6da7] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#3d5c8f] disabled:opacity-40">
+            {busy ? <Loader2 size={15} className="animate-spin" /> : <Calculator size={15} />}
+            {busy ? "Working it out…" : "Work it out"}
+          </button>
+          {err && <p className="mt-2 text-[12.5px] font-medium text-red-600" role="alert">{err}</p>}
+        </div>
+      )}
+
+      {worked && <WorkedOut w={worked} busy={busy} onSave={saveAndRaise} onDiscard={() => setWorked(null)} />}
+
+      <div className="rounded-2xl border border-stone-200 bg-white p-4">
+        <h2 className="mb-3 text-sm font-bold text-stone-700">
+          Corrections on record {past.length > 0 && <span className="text-stone-400">· {past.length}</span>}
+        </h2>
+        {loading ? (
+          <p className="text-[12.5px] text-stone-400">Loading…</p>
+        ) : past.length === 0 ? (
+          <p className="text-[12.5px] text-stone-500">
+            None yet. A correction raised here stays on the employee&rsquo;s record, with the
+            months it covered and the voucher it was paid on.
+          </p>
+        ) : (
+          <ul className="divide-y divide-stone-100">
+            {past.map(c => (
+              <li key={c.id} className="flex flex-wrap items-baseline justify-between gap-2 py-2.5">
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] font-semibold text-stone-700">
+                    {empOf(c.employee_id)?.full_name ?? "—"}
+                  </p>
+                  <p className="text-[11.5px] text-stone-500">
+                    {c.period_label ?? `${c.year}`} · {c.reason}
+                  </p>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="text-[13px] font-bold tabular-nums text-stone-800">{formatCurrency(Number(c.net))}</p>
+                  <p className="text-[11px] text-stone-500">
+                    {c.pv_no
+                      ? <span className="font-mono text-[#4a6da7]">{c.pv_no}</span>
+                      : <span className="text-amber-700">no voucher raised</span>}
+                    {" · "}{formatCurrency(Number(c.cost))} to LCM
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The breakdown, and the two things that can be done with it. */
+function WorkedOut({ w, busy, onSave, onDiscard }: {
+  w: Worked; busy: boolean;
+  onSave: (w: Worked, raise: boolean) => void;
+  onDiscard: () => void;
+}) {
+  const t = w.arrears.total;
+  const money = (n: number) => (n === 0 ? "—" : formatCurrency(n));
+  const cell = "px-2 py-1.5 text-right tabular-nums";
+
+  return (
+    <div className="rounded-2xl border-2 border-[#4a6da7]/30 bg-white p-4">
+      <h2 className="text-sm font-bold text-stone-800">
+        {w.emp.full_name} is owed {formatCurrency(t.net)}
+      </h2>
+      <p className="mt-0.5 text-[12px] text-stone-500">
+        {arrearsPeriod(w.arrears.lines, w.year)} · basic {formatCurrency(w.wasBasic)} →{" "}
+        {formatCurrency(w.shouldBe)} from {MONTHS[w.fromMonth - 1]} · costs LCM{" "}
+        {formatCurrency(t.cost)} in all
+      </p>
+
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full min-w-[640px] text-[11.5px]">
+          <thead>
+            <tr className="border-b border-stone-200 text-[10.5px] uppercase tracking-wide text-stone-400">
+              <th className="px-2 py-1.5 text-left font-semibold">Month</th>
+              <th className={cell + " font-semibold"}>Gross</th>
+              <th className={cell + " font-semibold"}>EPF ee</th>
+              <th className={cell + " font-semibold"}>SOCSO</th>
+              <th className={cell + " font-semibold"}>SKBBK</th>
+              <th className={cell + " font-semibold"}>EIS</th>
+              <th className={cell + " font-semibold"}>PCB</th>
+              <th className={cell + " font-semibold"}>Net</th>
+            </tr>
+          </thead>
+          <tbody>
+            {w.arrears.lines.map(l => (
+              <tr key={l.month} className="border-b border-stone-100 text-stone-600">
+                <td className="px-2 py-1.5 text-left">{l.label}</td>
+                <td className={cell}>{money(l.gross)}</td>
+                <td className={cell}>{money(l.epfEe)}</td>
+                <td className={cell}>{money(l.socsoEe)}</td>
+                <td className={cell}>{money(l.skbbk)}</td>
+                <td className={cell}>{money(l.eisEe)}</td>
+                <td className={cell}>{money(l.pcb)}</td>
+                <td className={cell}>{money(l.net)}</td>
+              </tr>
+            ))}
+            <tr className="font-bold text-stone-800">
+              <td className="px-2 py-1.5 text-left">Owed</td>
+              <td className={cell}>{money(t.gross)}</td>
+              <td className={cell}>{money(t.epfEe)}</td>
+              <td className={cell}>{money(t.socsoEe)}</td>
+              <td className={cell}>{money(t.skbbk)}</td>
+              <td className={cell}>{money(t.eisEe)}</td>
+              <td className={cell}>{money(t.pcb)}</td>
+              <td className={cell}>{money(t.net)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      {/* The voucher pays the employee. The rest still has to be remitted, and
+          saying so here is cheaper than finding out at the next audit. */}
+      <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
+        <AlertTriangle size={14} className="mt-0.5 shrink-0 text-amber-600" />
+        <p className="text-[11.5px] leading-relaxed text-amber-900">
+          The voucher pays <b>{formatCurrency(t.net)}</b> to {w.emp.full_name}. Still to remit
+          on top of it, with the month&rsquo;s normal payments:{" "}
+          <b>EPF {formatCurrency(w.arrears.remit.epf)}</b> (employee {money(t.epfEe)}, employer{" "}
+          {money(t.epfEr)}), <b>PERKESO {formatCurrency(w.arrears.remit.socso)}</b> (SOCSO and
+          SKBBK), <b>EIS {formatCurrency(w.arrears.remit.eis)}</b>
+          {t.pcb !== 0 && <>, <b>PCB {formatCurrency(t.pcb)}</b></>}.
+        </p>
+      </div>
+
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button onClick={() => onSave(w, true)} disabled={busy}
+          className="flex items-center gap-1.5 rounded-lg bg-[#4a6da7] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#3d5c8f] disabled:opacity-40">
+          {busy ? <Loader2 size={15} className="animate-spin" /> : <FileText size={15} />}
+          Record it and raise the voucher
+        </button>
+        <button onClick={() => onSave(w, false)} disabled={busy}
+          className="rounded-lg border border-stone-300 px-3 py-2 text-sm font-semibold text-stone-600 hover:bg-stone-50 disabled:opacity-40">
+          Record only
+        </button>
+        <button onClick={onDiscard} disabled={busy}
+          className="rounded-lg px-3 py-2 text-sm font-semibold text-stone-500 hover:bg-stone-100 disabled:opacity-40">
+          Discard
+        </button>
+      </div>
+    </div>
+  );
+}

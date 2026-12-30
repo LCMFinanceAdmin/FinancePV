@@ -39,6 +39,15 @@ type PostingSource = {
 export interface YearSheetBundle {
   emp: PayrollEmployee;
   sheet: YearSheetEngine;
+  /**
+   * Everything the sheet was built from.
+   *
+   * Carried so a caller can build the year a SECOND time from the same
+   * records with one of them changed -- which is how a salary correction
+   * finds what a late revision left owing, without a second loader that
+   * could drift from this one.
+   */
+  source: YearSheetSource;
   customItemsByMonth: Record<number, PayrollEmployeeCustomItem[]>;
   effMonth: number;
   qualificationLabel: string | null;
@@ -223,6 +232,7 @@ export async function loadYearSheets(
     return {
       emp,
       sheet: yearSheetEngine(source),
+      source,
       customItemsByMonth,
       adjustments: source.adjustments as PayrollAdjustment[],
       loans: source.loans as EmployeeLoan[],
