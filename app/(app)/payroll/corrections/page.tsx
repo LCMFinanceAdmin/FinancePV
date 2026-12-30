@@ -27,7 +27,11 @@ import {
   arrearsBetween, salariesAsRevised, arrearsPeriod, type Arrears,
 } from "@/lib/payroll/salary-arrears";
 import { logPayrollAudit } from "@/lib/payroll/audit";
-import type { PayrollEmployee, PayrollSalary, PayrollSalaryCorrection } from "@/lib/types";
+import { StatusBadge } from "@/components/ui/badge";
+import type {
+  PayrollEmployee, PayrollSalary, PayrollSalaryCorrection,
+  PayrollSalaryCorrectionWithVoucher, PVStatus,
+} from "@/lib/types";
 
 const MONTHS = ["January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"];
@@ -57,7 +61,7 @@ export default function SalaryCorrectionsPage() {
   const supabase = createClient();
   const [canEdit, setCanEdit] = useState(false);
   const [employees, setEmployees] = useState<PayrollEmployee[]>([]);
-  const [past, setPast] = useState<PayrollSalaryCorrection[]>([]);
+  const [past, setPast] = useState<PayrollSalaryCorrectionWithVoucher[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
   const [toast, setToast] = useState("");
@@ -96,8 +100,32 @@ export default function SalaryCorrectionsPage() {
       supabase.from("payroll_employees").select("*").eq("status", "ACTIVE").order("emp_no"),
       supabase.from("payroll_salary_corrections").select("*").order("created_at", { ascending: false }),
     ]);
+    const corrections = (rows ?? []) as PayrollSalaryCorrection[];
+
+    /*
+     * The voucher's status is read here rather than stored on the correction.
+     * It is the voucher's, and it moves -- GM review, the signatories, paid --
+     * so a copy written when the voucher was raised was out of date the same
+     * afternoon. One query for all of them rather than one each.
+     *
+     * A correction whose voucher this reader cannot see comes back without a
+     * status, not with a wrong one: pvs is RLS-protected and a refusal there
+     * returns no row rather than an error. Finance, the General Manager and
+     * the signatories read both tables; an employee reading their own arrears
+     * reads the correction and not the voucher Finance raised for it.
+     */
+    const pvIds = corrections.map(c => c.pv_id).filter((id): id is string => !!id);
+    const live: Record<string, PVStatus> = {};
+    if (pvIds.length > 0) {
+      const { data: pvRows } = await supabase.from("pvs").select("id,status").in("id", pvIds);
+      for (const pv of (pvRows ?? []) as { id: string; status: PVStatus }[]) live[pv.id] = pv.status;
+    }
+
     setEmployees((emps ?? []) as PayrollEmployee[]);
-    setPast((rows ?? []) as PayrollSalaryCorrection[]);
+    setPast(corrections.map(c => ({
+      ...c,
+      pv: c.pv_id && live[c.pv_id] ? { id: c.pv_id, status: live[c.pv_id] } : null,
+    })));
     setLoading(false);
   }, [supabase]);
 
@@ -211,11 +239,13 @@ export default function SalaryCorrectionsPage() {
       const result = await res.json();
       if (!res.ok) { setErr(result.error ?? "The correction was recorded, but the voucher failed."); return; }
 
+      // Only the id. What the voucher is called, when it was raised and by
+      // whom are facts about the raising and do not change; its status is not
+      // one of them, and is read from pvs each time the list is drawn.
       const { data: pvRow } = await supabase.from("pvs")
-        .select("id,status").eq("pv_no", result.pv_no).maybeSingle();
+        .select("id").eq("pv_no", result.pv_no).maybeSingle();
       await supabase.from("payroll_salary_corrections").update({
         pv_id: pvRow?.id ?? null, pv_no: result.pv_no,
-        pv_status: (pvRow as { status?: string } | null)?.status ?? "PENDING",
         raised_at: new Date().toISOString(), raised_by: me,
       }).eq("id", saved.id);
 
@@ -335,6 +365,14 @@ export default function SalaryCorrectionsPage() {
                       : <span className="text-amber-700">no voucher raised</span>}
                     {" · "}{formatCurrency(Number(c.cost))} to LCM
                   </p>
+                  {/* Where the voucher has got to, as it stands rather than as
+                      it stood when it was raised. Absent, not guessed, when
+                      there is no voucher or none this reader may see. */}
+                  {c.pv && (
+                    <p className="mt-1 flex justify-end">
+                      <StatusBadge status={c.pv.status} />
+                    </p>
+                  )}
                 </div>
               </li>
             ))}

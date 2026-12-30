@@ -961,12 +961,38 @@ export interface PayrollSalaryCorrection {
   /** ArrearsLine[] as stored. */
   lines: unknown;
   pv_id: string | null;
+  /**
+   * The voucher's number as it was raised, kept beside pv_id so a correction
+   * still names its voucher in words after a hard delete of the pvs row.
+   */
   pv_no: string | null;
-  pv_status: string | null;
+  /*
+   * No pv_status. The status belongs to the voucher and moves with it, so a
+   * copy written when the voucher was raised was stale by the same afternoon
+   * -- PENDING on the row, REVIEWED on the voucher, because a Finance
+   * Executive raised it. Migration 334 dropped it; the page reads the live
+   * one. See PayrollSalaryCorrectionWithVoucher.
+   */
   raised_at: string | null;
   raised_by: string | null;
   created_by: string | null;
   created_at: string;
+}
+
+/**
+ * A correction as the Corrections page lists it: the row, with the status of
+ * the voucher paying it read from `pvs` rather than stored on the row.
+ *
+ * `pv` is null when no voucher was raised, when one was raised and has since
+ * been deleted, and when the reader may see the correction but not the
+ * voucher -- an employee may read their own arrears, and nothing in the pvs
+ * policies shows them a voucher Finance submitted on their behalf. An RLS
+ * refusal returns no row rather than an error, so there is nothing here that
+ * tells those apart: the page shows the voucher number without a status
+ * rather than inventing one.
+ */
+export interface PayrollSalaryCorrectionWithVoucher extends PayrollSalaryCorrection {
+  pv: { id: string; status: PVStatus } | null;
 }
 
 export interface PayrollVoucher {

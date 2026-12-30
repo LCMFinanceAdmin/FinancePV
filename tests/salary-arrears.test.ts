@@ -180,3 +180,32 @@ test("the voucher's date is Finance's to choose, not the clock's", () => {
   assert.match(page, /inCorrectedYear/,
     "a date inside the year being corrected should be flagged");
 });
+
+test("the voucher's status is read from the voucher, not kept on the correction", () => {
+  const page = readFileSync("app/(app)/payroll/corrections/page.tsx", "utf8");
+  const types = readFileSync("lib/types.ts", "utf8");
+  const row = types.slice(
+    types.indexOf("export interface PayrollSalaryCorrection {"),
+    types.indexOf("export interface PayrollSalaryCorrectionWithVoucher"));
+
+  // 329 wrote the voucher's status onto the correction once and never again.
+  // The first one raised in production was wrong by the same afternoon --
+  // PENDING on the row while the voucher already read REVIEWED, because a
+  // Finance Executive raised it and Finance Review passes straight through --
+  // and every step after it, the GM, the signatories, paid, would have left
+  // the copy further behind. Migration 334 took the column out.
+  assert.doesNotMatch(page, /pv_status/,
+    "nothing should write a copy of the voucher's status onto the correction");
+  assert.doesNotMatch(row, /^\s*pv_status\s*[?:]/m,
+    "and there should be no column left for one to be written to");
+
+  // Read instead, on the id, each time the list is drawn.
+  assert.match(page, /from\("pvs"\)\.select\("id,status"\)\.in\("id", pvIds\)/,
+    "the list should read the live status from pvs on pv_id");
+
+  // pv_no stays on the row. A hard-deleted voucher leaves the join nothing to
+  // find, and a correction that cannot name what paid it is the thing 329 was
+  // written to prevent.
+  assert.match(page, /pv_no: result\.pv_no/,
+    "the voucher's number is still recorded against the correction");
+});

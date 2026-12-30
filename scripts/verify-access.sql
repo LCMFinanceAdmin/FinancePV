@@ -299,6 +299,10 @@ DECLARE
   -- A real employee, read as postgres so every probe below inserts an actual
   -- row rather than nothing at all.
   an_employee uuid := (SELECT id FROM payroll_employees ORDER BY emp_no LIMIT 1);
+  -- And a real voucher, for the probe that asks whether a correction's
+  -- voucher can be read at all. Any voucher does: what is being measured is
+  -- the reader's sight of the pvs table, not which voucher it happens to be.
+  a_voucher uuid := (SELECT id FROM pvs ORDER BY pv_no LIMIT 1);
   -- The Secretary is deliberately not among them: 243 gave the office register
   -- back to that post, so a Secretary picked here would be expected to fail the
   -- "edit the offices" probe and would have passed it only by the accident of
@@ -820,6 +824,39 @@ BEGIN
   PERFORM pg_temp.try_count('payroll', signer, 'Bishop or Treasurer',
     'SELECT count(*) FROM payroll_salary_corrections',
     'read what is owed on a late revision', 'some');
+
+  -- And the voucher it is paid on (334).
+  --
+  -- 329 kept a copy of the voucher's status on the correction. The copy went
+  -- stale the same afternoon it was written, so it is gone and the page joins
+  -- pvs on pv_id instead. That join is worth exactly as much as the reader's
+  -- sight of pvs, and an RLS refusal there returns no row rather than an
+  -- error: the correction would list with its voucher number and no status,
+  -- and nobody would be told why. So ask the question rather than reason about
+  -- it from the policy text, which is what the rest of this file is for.
+  --
+  -- Oversight is the probe that matters. Finance reads pvs by every ground
+  -- there is; the Bishop and the Treasurer read corrections through
+  -- can_oversee_payroll() and read vouchers through a different function
+  -- altogether, and nothing makes those two agree except that they happen to
+  -- list the same three offices.
+  IF a_voucher IS NULL THEN
+    -- Both of them, so the tally counts two checks that did not run rather
+    -- than one, and the other quietly passes by never having been asked.
+    INSERT INTO result(area, who, attempt, got, expected, verdict)
+    SELECT 'payroll', w, 'read the status of the voucher paying a correction',
+           'there are no vouchers to point one at', '-', 'SKIP'
+      FROM unnest(ARRAY['Finance Executive', 'Bishop or Treasurer']) AS w;
+  ELSE
+    INSERT INTO payroll_salary_corrections(employee_id, year, from_month, reason, pv_id, pv_no)
+      VALUES (an_employee, 2998, 10, '_probe', a_voucher, '_probe/334');
+    PERFORM pg_temp.try_count('payroll', finance, 'Finance Executive',
+      'SELECT count(*) FROM payroll_salary_corrections c JOIN pvs p ON p.id = c.pv_id',
+      'read the status of the voucher paying a correction', 'some');
+    PERFORM pg_temp.try_count('payroll', signer, 'Bishop or Treasurer',
+      'SELECT count(*) FROM payroll_salary_corrections c JOIN pvs p ON p.id = c.pv_id',
+      'read the status of the voucher paying a correction', 'some');
+  END IF;
 
   -- Changing a figure means seeing it. Oversight could read a run and its
   -- vouchers but not the salaries behind them, so the sheet they are now
