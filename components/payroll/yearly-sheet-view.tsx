@@ -19,6 +19,8 @@
  */
 import { Fragment, type CSSProperties } from "react";
 import { num, MONTH_SHORT, monthsLabel } from "@/lib/payroll/sheet-format";
+import { statementNotes } from "@/lib/payroll/statement-notes";
+import { isProbationMonth } from "@/lib/payroll/probation";
 import { makeUpRows, otherInGrossByMonth, type MakeUpRow } from "@/lib/payroll/gross-make-up";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
 import { postingHistory, inYears, type PostingRow } from "@/lib/church/postings";
@@ -137,6 +139,14 @@ export function YearlySheetView({
   // them LCM's. The difference is only who is owed.
   const annualPtptn = sum(l => l.ptptnDeduction);
   const hasPtptn = annualPtptn > 0;
+  // Unpaid leave, the third of that kind -- and the one this view was missing.
+  // The comment further down has always said it belongs "in columns of their
+  // own with an annual row underneath"; EPL and PTPTN had theirs and this did
+  // not, so a month with unpaid days showed a net that its own visible columns
+  // could not account for, short by exactly the unpaid amount. The figure was
+  // never wrong. The column explaining it was absent.
+  const annualUnpaid = sum(l => Number(l.unpaidLeave?.amount ?? 0));
+  const hasUnpaid = annualUnpaid > 0;
 
   /**
    * What was changed on this year, reduced to what a signed sheet can carry.
@@ -391,6 +401,7 @@ export function YearlySheetView({
                 <th colSpan={2} className="border border-[#3d5c8f] px-2 py-1 text-center text-[11px] uppercase tracking-wider">EIS</th>
                 {hasEpl && <th rowSpan={2} className="border border-[#3d5c8f] px-2 py-1.5 text-right align-bottom bg-red-800">EPL</th>}
                 {hasPtptn && <th rowSpan={2} className="border border-[#3d5c8f] px-2 py-1.5 text-right align-bottom bg-red-800">PTPTN</th>}
+                {hasUnpaid && <th rowSpan={2} className="border border-[#3d5c8f] px-2 py-1.5 text-right align-bottom bg-red-800">UNPAID</th>}
                 {customCols.map(col => (
                   <th key={col.label} rowSpan={2} className={`border border-[#3d5c8f] px-2 py-1.5 text-right align-bottom ${col.type === "allowance" ? "bg-green-800" : "bg-red-800"}`}>
                     <div className="text-[10px] truncate max-w-[80px]">{col.label}</div>
@@ -431,6 +442,7 @@ export function YearlySheetView({
                     <td className={statTd}>{num(l.eis.er)}</td>
                     {hasEpl && <td className="border border-stone-200 px-2 py-1 text-right font-mono bg-red-50 text-red-700 font-semibold">{l.eplDeduction > 0 ? num(l.eplDeduction) : <span className="text-stone-200">—</span>}</td>}
                     {hasPtptn && <td className="border border-stone-200 px-2 py-1 text-right font-mono bg-red-50 text-red-700 font-semibold">{l.ptptnDeduction > 0 ? num(l.ptptnDeduction) : <span className="text-stone-200">—</span>}</td>}
+                    {hasUnpaid && <td className="border border-stone-200 px-2 py-1 text-right font-mono bg-red-50 text-red-700 font-semibold">{Number(l.unpaidLeave?.amount ?? 0) > 0 ? num(Number(l.unpaidLeave?.amount)) : <span className="text-stone-200">—</span>}</td>}
                     {customCols.map(col => {
                       const amt = customAmt(monthNum, col);
                       return (
@@ -460,6 +472,7 @@ export function YearlySheetView({
                 <td className="border border-stone-300 px-2 py-1 text-right font-mono">{num(monthLines.reduce((s, l) => s + l.eis.er, 0))}</td>
                 {hasEpl && <td className="border border-stone-300 px-2 py-1 text-right font-mono bg-red-50 text-red-700">{num(monthLines.reduce((s, l) => s + l.eplDeduction, 0))}</td>}
                 {hasPtptn && <td className="border border-stone-300 px-2 py-1 text-right font-mono bg-red-50 text-red-700">{num(monthLines.reduce((s, l) => s + l.ptptnDeduction, 0))}</td>}
+                {hasUnpaid && <td className="border border-stone-300 px-2 py-1 text-right font-mono bg-red-50 text-red-700">{num(monthLines.reduce((s, l) => s + Number(l.unpaidLeave?.amount ?? 0), 0))}</td>}
                 {customCols.map(col => {
                   const t = customColSubTotal(col);
                   return <td key={col.label} className={`border border-stone-300 px-2 py-1 text-right font-mono ${col.type === "allowance" ? "bg-green-50 text-green-700" : "bg-red-50 text-red-700"}`}>{t !== 0 ? (col.type === "allowance" ? "+" : "−") + num(t) : "—"}</td>;
@@ -482,6 +495,7 @@ export function YearlySheetView({
                   <td className="border border-stone-200 px-2 py-1 text-right font-mono text-stone-400">{num(thirteenth.eis.er)}</td>
                   {hasEpl && <td className="border border-stone-200 px-2 py-1 text-right font-mono bg-red-50 text-red-700 font-semibold">{thirteenth.eplDeduction > 0 ? num(thirteenth.eplDeduction) : <span className="text-stone-200">—</span>}</td>}
                   {hasPtptn && <td className="border border-stone-200 px-2 py-1 text-right font-mono bg-red-50 text-red-700 font-semibold">{thirteenth.ptptnDeduction > 0 ? num(thirteenth.ptptnDeduction) : <span className="text-stone-200">—</span>}</td>}
+                  {hasUnpaid && <td className="border border-stone-200 px-2 py-1 text-right font-mono bg-red-50 text-red-700 font-semibold"><span className="text-stone-200">—</span></td>}
                   {customCols.map(col => {
                     const amt = customAmt(13, col);
                     return (
@@ -496,7 +510,7 @@ export function YearlySheetView({
                   <td className="border border-stone-200 px-2 py-1 text-right font-mono font-semibold text-[#4a6da7]">{num(thirteenth.totalLcmPayment)}</td>
                 </tr>
               ) : (
-                <tr><td colSpan={10 + (hasEpl ? 1 : 0) + (hasPtptn ? 1 : 0) + customCols.length} className="border border-stone-200 px-2 py-1 text-stone-400 italic text-center">13th month — excluded (Orang Asli)</td></tr>
+                <tr><td colSpan={10 + (hasEpl ? 1 : 0) + (hasPtptn ? 1 : 0) + (hasUnpaid ? 1 : 0) + customCols.length} className="border border-stone-200 px-2 py-1 text-stone-400 italic text-center">13th month — excluded (Orang Asli)</td></tr>
               )}
               {/* Annual total */}
               <tr className="ys-annual ys-keep bg-[#4a6da7] text-white font-bold">
@@ -512,6 +526,7 @@ export function YearlySheetView({
                 <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono">{num(sum(l => l.eis.er))}</td>
                 {hasEpl && <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono bg-red-700">{num(sum(l => l.eplDeduction))}</td>}
                 {hasPtptn && <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono bg-red-700">{num(annualPtptn)}</td>}
+                {hasUnpaid && <td className="border border-[#3d5c8f] px-2 py-1.5 text-right font-mono bg-red-700">{num(annualUnpaid)}</td>}
                 {customCols.map(col => {
                   const t = customColTotal(col);
                   return <td key={col.label} className={`border border-[#3d5c8f] px-2 py-1.5 text-right font-mono ${col.type === "allowance" ? "bg-green-700" : "bg-red-700"}`}>{t !== 0 ? (col.type === "allowance" ? "+" : "−") + num(t) : "—"}</td>;
@@ -524,12 +539,24 @@ export function YearlySheetView({
         </div>
 
         {/* Notes */}
+        {/* The words are lib/payroll/statement-notes, which the PDF reads as
+            well. They used to be written out in both files and had drifted:
+            four said the same thing differently and two were on the paper
+            only. Tone to colour is this renderer's business; what is said is
+            not. */}
         <div className="ys-notes text-[10px] text-stone-400 mb-6 space-y-0.5">
-          <p>EPF / SOCSO / EIS auto-calculated. PCB values as entered. Current-year increment effective from {["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"][effMonth - 1]}.</p>
-          {hasEpl && <p className="text-red-500">EPL column (highlighted red): loan repayment deductions included in monthly net.</p>}
-          {hasPtptn && <p className="text-red-500">PTPTN column (highlighted red): withheld from pay and remitted to PTPTN. LCM is not the lender.{ptptnClosing === null || ptptnClosing === undefined ? "" : ` Our record of the debt at year end: RM ${num(ptptnClosing)}.`}</p>}
-          {customCols.filter(c => c.type === "allowance").length > 0 && <p className="text-green-600">Green columns: special allowances included in gross/net calculation.</p>}
-          {customCols.filter(c => c.type === "deduction").length > 0 && <p className="text-red-500">Red columns: additional deductions subtracted from net.</p>}
+          {statementNotes({
+            effMonth,
+            confirmedOn: emp.confirmed_on ?? null,
+            anyProbationMonth: monthLines.some((_, i) => isProbationMonth(emp, year, i + 1)),
+            hasEpl, hasPtptn, hasUnpaid,
+            ptptnClosing: ptptnClosing ?? null,
+            allowanceColumns: customCols.filter(c => c.type === "allowance").length,
+            deductionColumns: customCols.filter(c => c.type === "deduction").length,
+          }).map(note => (
+            <p key={note.key} className={note.tone === "plain" ? undefined
+              : note.tone === "allowance" ? "text-green-600" : "text-red-500"}>{note.text}</p>
+          ))}
         </div>
 
         {/* Revisions — what was changed on this year. See the note where they

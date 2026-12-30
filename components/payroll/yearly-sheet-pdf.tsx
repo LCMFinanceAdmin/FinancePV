@@ -9,6 +9,7 @@ import { deductionRows } from "@/lib/payroll/sheet-deductions";
 import { postingHistory, inYears, type PostingRow } from "@/lib/church/postings";
 import { statutoryRevisions, itemRevisions, payRevisions, loanRevision } from "@/lib/payroll/revision-log";
 import { monthsLabel, MONTH_SHORT, num } from "@/lib/payroll/sheet-format";
+import { statementNotes } from "@/lib/payroll/statement-notes";
 import type { CalcLine, GrossBreakdown } from "@/lib/payroll/calc";
 import { isProbationMonth } from "@/lib/payroll/probation";
 import { SHEET } from "@/lib/payroll/sheet-palette";
@@ -23,14 +24,18 @@ const DB = "#3d5c8f";  // dark blue border
 
 function n(v: number) { return v.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
-function fmtDate(s: string | null): string {
-  if (!s) return "—";
-  const d = new Date(s);
-  return `${String(d.getDate()).padStart(2,"0")} ${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getMonth()]} ${d.getFullYear()}`;
-}
-
 const S50 = "#fafaf9"; const S100 = "#f5f5f4"; const S200 = "#e7e5e4";
 const S300 = "#d6d3d1";
+// The salary table's gridlines.
+//
+// They were S200 (#e7e5e4) at 0.5pt -- a hairline that reads on a screen and
+// all but disappears once a 12-month sheet is scaled down to fit the page.
+// What survived were the 2pt group rules between EPF, SOCSO and EIS, so the
+// table looked ruled by scheme and unruled by month: the figures for January
+// and February sat in the same apparent cell. S300 is one step down the same
+// stone ramp. Still quiet beside 6pt figures, and it prints.
+const GRID = S300;
+const RULE = `0.5 solid ${GRID}`;
 const S500 = "#78716c"; const S700 = "#44403c"; const S800 = "#292524";
 // A date nobody has recorded, or a total that is short because of it.
 const AMB = "#b45309";
@@ -121,11 +126,11 @@ const BASE = {
   revLab: { width: 62, fontSize: 8, fontFamily: "Helvetica-Bold", color: S500, letterSpacing: 0.5 },
   revText: { flex: 1, fontSize: 8.5, color: S700 },
   revB: { fontFamily: "Helvetica-Bold", color: S800 },
-  tbl: { border: `1 solid ${S200}` },
+  tbl: { border: `1 solid ${GRID}` },
   thr: { flexDirection: "row" },
-  tr: { flexDirection: "row", borderBottom: `0.5 solid ${S200}` },
-  trAlt: { flexDirection: "row", borderBottom: `0.5 solid ${S200}`, backgroundColor: S50 },
-  trSub: { flexDirection: "row", borderBottom: `0.5 solid ${S200}`, backgroundColor: S100 },
+  tr: { flexDirection: "row", borderBottom: RULE },
+  trAlt: { flexDirection: "row", borderBottom: RULE, backgroundColor: S50 },
+  trSub: { flexDirection: "row", borderBottom: RULE, backgroundColor: S100 },
   trAnn: { flexDirection: "row", backgroundColor: B },
   // One header style per kind of column. `th` stays as the statutory one
   // because that is what most of them are.
@@ -135,24 +140,24 @@ const BASE = {
   thLcm: { backgroundColor: C_LCM, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${HDR_RULE}` },
   // The scheme each pair of columns belongs to, above them.
   thGrp: { backgroundColor: C_STAT, color: W, fontSize: 6.5, fontFamily: "Helvetica-Bold", padding: "2 2", textAlign: "center", borderRight: `0.5 solid ${HDR_RULE}`, borderBottom: `0.5 solid ${W}`, letterSpacing: 0.6 },
-  thGrpBlank: { backgroundColor: S100, padding: "2 2", borderRight: `0.5 solid ${S200}`, borderBottom: `0.5 solid ${S200}` },
+  thGrpBlank: { backgroundColor: S100, padding: "2 2", borderRight: RULE, borderBottom: RULE },
   thSk: { backgroundColor: C_SKBBK, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${HDR_RULE}` },
   thL: { backgroundColor: C_MONTH, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 3", textAlign: "left", borderRight: `0.5 solid ${HDR_RULE}` },
   thR: { backgroundColor: R800, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${HDR_RULE}` },
   thG: { backgroundColor: G800, color: W, fontSize: 6, fontFamily: "Helvetica-Bold", padding: "3 2", textAlign: "right", borderRight: `0.5 solid ${HDR_RULE}` },
-  td: { fontSize: 6, padding: "2.5 2", textAlign: "right", borderRight: `0.5 solid ${S200}` },
-  tdL: { fontSize: 6, padding: "2.5 3", textAlign: "left", fontFamily: "Helvetica-Bold", color: S700, borderRight: `0.5 solid ${S200}` },
-  tdB: { fontSize: 6, padding: "2.5 2", textAlign: "right", fontFamily: "Helvetica-Bold", borderRight: `0.5 solid ${S200}` },
-  tdBl: { fontSize: 6, padding: "2.5 2", textAlign: "right", fontFamily: "Helvetica-Bold", color: B, borderRight: `0.5 solid ${S200}` },
-  tdDim: { fontSize: 6, padding: "2.5 2", textAlign: "right", color: S200, borderRight: `0.5 solid ${S200}` },
-  tdEpl: { fontSize: 6, padding: "2.5 2", textAlign: "right", backgroundColor: R50, color: R700, fontFamily: "Helvetica-Bold", borderRight: `0.5 solid ${S200}` },
-  tdG: { fontSize: 6, padding: "2.5 2", textAlign: "right", backgroundColor: G50, color: G700, fontFamily: "Helvetica-Bold", borderRight: `0.5 solid ${S200}` },
-  tdRed: { fontSize: 6, padding: "2.5 2", textAlign: "right", backgroundColor: R50, color: R700, fontFamily: "Helvetica-Bold", borderRight: `0.5 solid ${S200}` },
-  tdSub: { fontSize: 6, padding: "2.5 2", textAlign: "right", fontFamily: "Helvetica-Bold", color: S700, borderRight: `0.5 solid ${S200}` },
-  tdSubL: { fontSize: 6, padding: "2.5 3", textAlign: "left", fontFamily: "Helvetica-Bold", color: S700, borderRight: `0.5 solid ${S200}` },
-  tdSubEpl: { fontSize: 6, padding: "2.5 2", textAlign: "right", fontFamily: "Helvetica-Bold", backgroundColor: R50, color: R700, borderRight: `0.5 solid ${S200}` },
-  tdSubG: { fontSize: 6, padding: "2.5 2", textAlign: "right", fontFamily: "Helvetica-Bold", backgroundColor: G50, color: G700, borderRight: `0.5 solid ${S200}` },
-  tdSubR: { fontSize: 6, padding: "2.5 2", textAlign: "right", fontFamily: "Helvetica-Bold", backgroundColor: R50, color: R700, borderRight: `0.5 solid ${S200}` },
+  td: { fontSize: 6, padding: "2.5 2", textAlign: "right", borderRight: RULE },
+  tdL: { fontSize: 6, padding: "2.5 3", textAlign: "left", fontFamily: "Helvetica-Bold", color: S700, borderRight: RULE },
+  tdB: { fontSize: 6, padding: "2.5 2", textAlign: "right", fontFamily: "Helvetica-Bold", borderRight: RULE },
+  tdBl: { fontSize: 6, padding: "2.5 2", textAlign: "right", fontFamily: "Helvetica-Bold", color: B, borderRight: RULE },
+  tdDim: { fontSize: 6, padding: "2.5 2", textAlign: "right", color: S200, borderRight: RULE },
+  tdEpl: { fontSize: 6, padding: "2.5 2", textAlign: "right", backgroundColor: R50, color: R700, fontFamily: "Helvetica-Bold", borderRight: RULE },
+  tdG: { fontSize: 6, padding: "2.5 2", textAlign: "right", backgroundColor: G50, color: G700, fontFamily: "Helvetica-Bold", borderRight: RULE },
+  tdRed: { fontSize: 6, padding: "2.5 2", textAlign: "right", backgroundColor: R50, color: R700, fontFamily: "Helvetica-Bold", borderRight: RULE },
+  tdSub: { fontSize: 6, padding: "2.5 2", textAlign: "right", fontFamily: "Helvetica-Bold", color: S700, borderRight: RULE },
+  tdSubL: { fontSize: 6, padding: "2.5 3", textAlign: "left", fontFamily: "Helvetica-Bold", color: S700, borderRight: RULE },
+  tdSubEpl: { fontSize: 6, padding: "2.5 2", textAlign: "right", fontFamily: "Helvetica-Bold", backgroundColor: R50, color: R700, borderRight: RULE },
+  tdSubG: { fontSize: 6, padding: "2.5 2", textAlign: "right", fontFamily: "Helvetica-Bold", backgroundColor: G50, color: G700, borderRight: RULE },
+  tdSubR: { fontSize: 6, padding: "2.5 2", textAlign: "right", fontFamily: "Helvetica-Bold", backgroundColor: R50, color: R700, borderRight: RULE },
   tdAnn: { fontSize: 6, padding: "3 2", textAlign: "right", fontFamily: "Helvetica-Bold", color: W, borderRight: `0.5 solid ${DB}` },
   tdAnnL: { fontSize: 6, padding: "3 3", textAlign: "left", fontFamily: "Helvetica-Bold", color: W, borderRight: `0.5 solid ${DB}` },
   tdAnnEpl: { fontSize: 6, padding: "3 2", textAlign: "right", fontFamily: "Helvetica-Bold", color: W, backgroundColor: R800, borderRight: `0.5 solid ${DB}` },
@@ -610,19 +615,22 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
           Above the revisions rather than beside the make-up, which is where
           it sat until the block beside the make-up arrived and took the
           room. The printed sheet has had them in this order all along. */}
+      {/* The words are lib/payroll/statement-notes, which the printed sheet
+          reads as well. Tone to colour is this renderer's business; what is
+          said is not, and is no longer written out twice. */}
       <View style={[s.notes, box]} wrap={false}>
-        <Text style={s.nl}>EPF / SOCSO / EIS auto-calculated. PCB values as entered. Increment effective from {ML[effMonth-1]}.</Text>
-        {emp.confirmed_on && monthLines.some((_,i)=>isProbationMonth(emp, year, i+1)) && (
-          <Text style={s.nl}>
-            ° On the probation salary. Confirmed {fmtDate(emp.confirmed_on)} — the step up from
-            that month is the confirmation, not a correction.
-          </Text>
-        )}
-        {hasEpl && <Text style={[s.nl,{color:R700}]}>EPL (red): loan repayment deducted from net salary.</Text>}
-        {hasPtptn && <Text style={[s.nl,{color:R700}]}>PTPTN (red): withheld from pay and remitted to PTPTN — LCM is not the lender.{ptptnClosing === null || ptptnClosing === undefined ? "" : ` Our record of the debt at year end: RM ${n(ptptnClosing)}.`}</Text>}
-        {hasUnpaid && <Text style={[s.nl,{color:R700}]}>UNPAID: days taken without pay, at the month&rsquo;s gross over its calendar days. Taken off take-home after EPF, SOCSO and EIS, which stay on the full wage.</Text>}
-        {customCols.filter(c=>c.type==="allowance").length>0 && <Text style={[s.nl,{color:G700}]}>Green columns: special allowances.</Text>}
-        {customCols.filter(c=>c.type==="deduction").length>0 && <Text style={[s.nl,{color:R700}]}>Red columns: additional deductions.</Text>}
+        {statementNotes({
+          effMonth,
+          confirmedOn: emp.confirmed_on ?? null,
+          anyProbationMonth: monthLines.some((_, i) => isProbationMonth(emp, year, i + 1)),
+          hasEpl, hasPtptn, hasUnpaid,
+          ptptnClosing: ptptnClosing ?? null,
+          allowanceColumns: customCols.filter(c => c.type === "allowance").length,
+          deductionColumns: customCols.filter(c => c.type === "deduction").length,
+        }).map(note => (
+          <Text key={note.key} style={note.tone === "plain" ? s.nl
+            : [s.nl, { color: note.tone === "allowance" ? G700 : R700 }]}>{note.text}</Text>
+        ))}
       </View>
 
       {hasRevisions && (
