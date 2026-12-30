@@ -160,3 +160,23 @@ test("the script and the page both read the shared rule", () => {
     assert.ok(src.includes("arrearsBetween("), `${f} should take the difference through it`);
   }
 });
+
+test("the voucher's date is Finance's to choose, not the clock's", () => {
+  const page = readFileSync("app/(app)/payroll/corrections/page.tsx", "utf8");
+
+  // Arrears are paid in a later year than the one they correct -- that is
+  // what makes them arrears -- and a closed book is closed. Stamped with the
+  // clock, a correction raised on 30 December fell inside the very year it
+  // was keeping out of.
+  assert.doesNotMatch(page, /const pvDate = today\(\)/,
+    "the voucher must not take its date from the clock at the point of raising");
+  assert.match(page, /const \[pvDate, setPvDate\] = useState\(today\(\)\)/,
+    "it should be state, starting at today, that Finance can change");
+  assert.match(page, /type="date" value=\{pvDate\}/,
+    "and there should be a date field bound to it");
+
+  // Warned about, not refused: a correction found in March, for March, is a
+  // real thing, and refusing it would be the worse error.
+  assert.match(page, /inCorrectedYear/,
+    "a date inside the year being corrected should be flagged");
+});

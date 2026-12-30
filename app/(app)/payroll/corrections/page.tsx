@@ -33,6 +33,12 @@ const MONTHS = ["January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"];
 
 const today = () => new Date().toISOString().slice(0, 10);
+
+const FLD = "w-full border-2 border-stone-300 rounded-lg px-2.5 py-1.5 text-sm outline-none focus:border-[#2f5b9c] bg-white";
+// At module scope because the worked-out panel labels its date field with it
+// too, and two spellings of the same label is how a form starts looking like
+// two forms.
+const lbl = "block text-[11px] font-semibold text-stone-500 mb-1";
 const fmtDate = (d: string) =>
   new Date(d + "T00:00:00").toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" });
 
@@ -63,6 +69,16 @@ export default function SalaryCorrectionsPage() {
   const [fromMonth, setFromMonth] = useState(1);
   const [shouldBe, setShouldBe] = useState("");
   const [reason, setReason] = useState("");
+  /**
+   * The date the voucher carries.
+   *
+   * Not today(), which is what it was. Arrears are paid in a later year than
+   * the one they correct -- that is what makes them arrears -- and a closed
+   * book is closed. Raised on 30 December, a voucher stamped with the clock
+   * fell inside the very year the correction was keeping out of. Finance
+   * picks the date; today is only where the field starts.
+   */
+  const [pvDate, setPvDate] = useState(today());
   const [worked, setWorked] = useState<Worked | null>(null);
 
   const say = (m: string) => { setToast(m); setTimeout(() => setToast(""), 4000); };
@@ -173,7 +189,6 @@ export default function SalaryCorrectionsPage() {
       if (!raise) { say("Correction recorded. No voucher raised."); setWorked(null); void load(); return; }
 
       const purpose = `Salary arrears \u2014 ${w.emp.full_name} \u2014 ${period}`;
-      const pvDate = today();
       const res = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/submit-pv`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token}` },
@@ -212,8 +227,7 @@ export default function SalaryCorrectionsPage() {
     } finally { setBusy(false); }
   }
 
-  const fld = "w-full border-2 border-stone-300 rounded-lg px-2.5 py-1.5 text-sm outline-none focus:border-[#2f5b9c] bg-white";
-  const lbl = "block text-[11px] font-semibold text-stone-500 mb-1";
+  const fld = FLD;
   const empOf = (id: string) => employees.find(e => e.id === id);
 
   return (
@@ -285,7 +299,10 @@ export default function SalaryCorrectionsPage() {
         </div>
       )}
 
-      {worked && <WorkedOut w={worked} busy={busy} onSave={saveAndRaise} onDiscard={() => setWorked(null)} />}
+      {worked && (
+        <WorkedOut w={worked} busy={busy} pvDate={pvDate} onPvDate={setPvDate}
+          onSave={saveAndRaise} onDiscard={() => setWorked(null)} />
+      )}
 
       <div className="rounded-2xl border border-stone-200 bg-white p-4">
         <h2 className="mb-3 text-sm font-bold text-stone-700">
@@ -329,12 +346,18 @@ export default function SalaryCorrectionsPage() {
 }
 
 /** The breakdown, and the two things that can be done with it. */
-function WorkedOut({ w, busy, onSave, onDiscard }: {
+function WorkedOut({ w, busy, pvDate, onPvDate, onSave, onDiscard }: {
   w: Worked; busy: boolean;
+  pvDate: string;
+  onPvDate: (d: string) => void;
   onSave: (w: Worked, raise: boolean) => void;
   onDiscard: () => void;
 }) {
   const t = w.arrears.total;
+  // Said rather than prevented. A date inside the corrected year is wrong
+  // often enough to warn about and right occasionally enough -- a correction
+  // found in March, for March -- that refusing it would be the worse error.
+  const inCorrectedYear = pvDate.slice(0, 4) === String(w.year);
   const money = (n: number) => (n === 0 ? "—" : formatCurrency(n));
   const cell = "px-2 py-1.5 text-right tabular-nums";
 
@@ -402,6 +425,24 @@ function WorkedOut({ w, busy, onSave, onDiscard }: {
           SKBBK), <b>EIS {formatCurrency(w.arrears.remit.eis)}</b>
           {t.pcb !== 0 && <>, <b>PCB {formatCurrency(t.pcb)}</b></>}.
         </p>
+      </div>
+
+      {/* Beside the buttons rather than up in the form: it says nothing about
+          what is owed, only about the voucher that pays it, and changing it
+          must not throw away a working-out. */}
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        <div>
+          <label className={lbl} htmlFor="pv-dated">Voucher dated</label>
+          <input id="pv-dated" type="date" value={pvDate} disabled={busy}
+            onChange={e => onPvDate(e.target.value)}
+            className="w-44 rounded-lg border border-stone-300 px-2.5 py-1.5 text-sm" />
+        </div>
+        {inCorrectedYear && (
+          <p className="pb-1.5 text-[11.5px] font-medium text-amber-700">
+            That date falls inside {w.year}, the year being corrected. Arrears
+            are normally paid from the year after.
+          </p>
+        )}
       </div>
 
       <div className="mt-3 flex flex-wrap gap-2">
