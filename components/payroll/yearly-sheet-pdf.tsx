@@ -25,16 +25,22 @@ const DB = "#3d5c8f";  // dark blue border
 function n(v: number) { return v.toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
 const S50 = "#fafaf9"; const S100 = "#f5f5f4"; const S200 = "#e7e5e4";
-const S300 = "#d6d3d1";
+const S300 = "#d6d3d1"; const S400 = "#a8a29e";
 // The salary table's gridlines.
 //
 // They were S200 (#e7e5e4) at 0.5pt -- a hairline that reads on a screen and
 // all but disappears once a 12-month sheet is scaled down to fit the page.
 // What survived were the 2pt group rules between EPF, SOCSO and EIS, so the
 // table looked ruled by scheme and unruled by month: the figures for January
-// and February sat in the same apparent cell. S300 is one step down the same
-// stone ramp. Still quiet beside 6pt figures, and it prints.
-const GRID = S300;
+// and February sat in the same apparent cell.
+//
+// S300 was the first attempt and was still too polite: a seventh darker than
+// what it replaced, which is not much to ask a 0.5pt line to carry across a
+// scaled page. S400 is the next stop on the same stone ramp and roughly
+// three times the step again. It is a grey rule beside 6pt figures, well
+// short of the 2pt group bars, and on paper you can follow a row across
+// fifteen columns without losing it.
+const GRID = S400;
 const RULE = `0.5 solid ${GRID}`;
 const S500 = "#78716c"; const S700 = "#44403c"; const S800 = "#292524";
 // A date nobody has recorded, or a total that is short because of it.
