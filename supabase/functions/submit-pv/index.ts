@@ -63,7 +63,7 @@ Deno.serve(async (req) => {
         return json({ error: "Only Finance Executive or Building Manager can submit BAM PVs" }, 403);
       }
 
-      let pvNo = await nextBamPvNo(db);
+      let pvNo = await nextBamPvNo(db, d.pvDate);
       const trackingToken = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
       const now = new Date().toISOString();
       const amount = amountFrom(d);
@@ -198,7 +198,7 @@ Deno.serve(async (req) => {
       const drawNo = pvType === "LSC" ? nextLscPvNo
                    : pvType === "LGB" ? nextLgbPvNo
                    : nextHlePvNo;
-      let pvNo = await drawNo(db);
+      let pvNo = await drawNo(db, d.pvDate);
       const trackingToken = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
       const now = new Date().toISOString();
       const amount = amountFrom(d);
@@ -301,7 +301,7 @@ Deno.serve(async (req) => {
       }, 403);
     }
 
-    let pvNo = await nextPvNo(db);
+    let pvNo = await nextPvNo(db, d.pvDate);
     const trackingToken = crypto.randomUUID().replace(/-/g, "").slice(0, 16);
 
     // Determine initial status based on ministry head assignment

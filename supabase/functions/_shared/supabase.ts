@@ -13,6 +13,7 @@
 // Moving this is a deliberate upgrade. Deploy one function first and check
 // it answers before deploying the rest.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.119.2";
+import { seriesYear } from "./series-year.ts";
 
 export function getServiceClient() {
   return createClient(
@@ -329,8 +330,19 @@ async function nextInSeries(
   return `${prefix}${String(lastSeq + 1).padStart(3, "0")}`;
 }
 
-/** The year a new number belongs to — always the current one. */
+/**
+ * The year a new number belongs to when nothing dates it.
+ *
+ * Purchase requests carry no date the requester sets, so theirs is simply the
+ * year it is now. Vouchers do carry one, and take their year from it --
+ * see seriesYear in ./series-year.ts.
+ */
 const thisYear = () => new Date().getFullYear();
+
+/** What a draw takes: the database, and the date the voucher will carry. */
+export type DrawNo = (
+  db: ReturnType<typeof getServiceClient>, onDate?: string | null,
+) => Promise<string>;
 
 /**
  * Payment requests. No reclaim pool: a withdrawn request keeps its number and
@@ -339,21 +351,21 @@ const thisYear = () => new Date().getFullYear();
 export const nextPrNo = (db: ReturnType<typeof getServiceClient>) =>
   nextInSeries(db, { table: "purchase_requests", column: "request_no", prefix: `PR-${thisYear()}-`, reclaim: false });
 
-export const nextPvNo = (db: ReturnType<typeof getServiceClient>) =>
-  nextInSeries(db, { table: "pvs", column: "pv_no", prefix: `LCM-${thisYear()}-` });
+export const nextPvNo: DrawNo = (db, onDate) =>
+  nextInSeries(db, { table: "pvs", column: "pv_no", prefix: `LCM-${seriesYear(onDate)}-` });
 
-export const nextBamPvNo = (db: ReturnType<typeof getServiceClient>) =>
-  nextInSeries(db, { table: "pvs", column: "pv_no", prefix: `BAM-${thisYear()}-` });
+export const nextBamPvNo: DrawNo = (db, onDate) =>
+  nextInSeries(db, { table: "pvs", column: "pv_no", prefix: `BAM-${seriesYear(onDate)}-` });
 
-export const nextLscPvNo = (db: ReturnType<typeof getServiceClient>) =>
-  nextInSeries(db, { table: "pvs", column: "pv_no", prefix: `LSC-${thisYear()}-` });
+export const nextLscPvNo: DrawNo = (db, onDate) =>
+  nextInSeries(db, { table: "pvs", column: "pv_no", prefix: `LSC-${seriesYear(onDate)}-` });
 
 /** Lutheran Garden Berhad — its own series, paid from Hong Leong. */
-export const nextLgbPvNo = (db: ReturnType<typeof getServiceClient>) =>
-  nextInSeries(db, { table: "pvs", column: "pv_no", prefix: `LGB-${thisYear()}-` });
+export const nextLgbPvNo: DrawNo = (db, onDate) =>
+  nextInSeries(db, { table: "pvs", column: "pv_no", prefix: `LGB-${seriesYear(onDate)}-` });
 
-export const nextHlePvNo = (db: ReturnType<typeof getServiceClient>) =>
-  nextInSeries(db, { table: "pvs", column: "pv_no", prefix: `HLE-${thisYear()}-` });
+export const nextHlePvNo: DrawNo = (db, onDate) =>
+  nextInSeries(db, { table: "pvs", column: "pv_no", prefix: `HLE-${seriesYear(onDate)}-` });
 
 
 /**
@@ -373,7 +385,7 @@ export const nextHlePvNo = (db: ReturnType<typeof getServiceClient>) =>
 export async function insertPvWithNumber(
   db: ReturnType<typeof getServiceClient>,
   pvRow: Record<string, unknown>,
-  nextNo: (db: ReturnType<typeof getServiceClient>) => Promise<string>,
+  nextNo: DrawNo,
 ): Promise<{ id: string | null; pvNo: string }> {
   // Three attempts: enough for a genuine collision, few enough that a real
   // fault surfaces as itself rather than as a timeout.
@@ -385,7 +397,9 @@ export async function insertPvWithNumber(
       && /pv_no|pvs_pkey/i.test(`${error.message} ${error.details ?? ""}`);
     if (!collided) throw new Error(error.message);
 
-    pvRow.pv_no = await nextNo(db);
+    // Re-drawn against the row's own date, so a retry cannot land the
+    // replacement in a different year's series from the one it collided in.
+    pvRow.pv_no = await nextNo(db, pvRow.date as string | null);
   }
   throw new Error(
     "Could not allocate a voucher number — three attempts were taken by other submissions. Please try again.",
