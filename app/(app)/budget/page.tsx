@@ -735,6 +735,58 @@ function BudgetInner() {
     }
   }
 
+  /**
+   * Take a submitted budget back, without having to edit a line to do it.
+   *
+   * Editing one already withdraws the submission (migration 328), but that
+   * only helps somebody who knows what they want to change. A ministry that
+   * submitted too early, or that wants to look at the figures again before the
+   * meeting, had nothing to click: the banner said "locked" and meant it.
+   * There is nothing to protect here -- nobody has approved anything yet, and
+   * the ministry may submit again as many times as it likes until somebody
+   * does.
+   *
+   * Guarded on status, not just id. If the Treasurer approves in the same
+   * moment, this must not quietly undo their decision: the row stops matching
+   * and nothing is written.
+   */
+  async function retractProposal() {
+    if (!proposal) return;
+    setProposalBusy(true);
+    try {
+      const { data: rows, error } = await supabase.from("budget_proposals")
+        .update({ status: "DRAFT", submitted_at: null })
+        .eq("id", proposal.id).eq("status", "SUBMITTED")
+        .select("id");
+      if (error) { showToast("Error: " + error.message, false); return; }
+      // A refusal under RLS writes nothing and reports nothing, so the count is
+      // the only thing that can tell them the truth either way.
+      if (!rows?.length) {
+        showToast("Couldn't take it back — the Treasurer may have just decided it. Reloading.", false);
+        await loadBudgetData(selectedMinistry, selectedYear);
+        return;
+      }
+
+      // Whoever was asked to review it is told it is no longer waiting on them.
+      const { data: approvers } = await supabase.from("user_roles").select("email")
+        .in("role", ["TREASURER", "FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3"]);
+      if (approvers?.length) {
+        const now = new Date().toISOString();
+        await supabase.from("notifications").insert(approvers.map((a: { email: string }) => ({
+          recipient_email: a.email,
+          type: "BUDGET_PROPOSAL",
+          pv_no: `${selectedMinistry} ${selectedYear}`,
+          message: `${selectedMinistry} has taken its ${selectedYear} budget back for changes — it is no longer waiting for your approval.`,
+          read: false, created_at: now,
+        })));
+      }
+      showToast(`${selectedYear} budget taken back — edit it and submit again when you're ready`);
+      await loadBudgetData(selectedMinistry, selectedYear);
+    } finally {
+      setProposalBusy(false);
+    }
+  }
+
   async function decideProposal(decision: "APPROVE" | "REJECT") {
     if (!proposal) return;
     setProposalBusy(true);
@@ -1139,7 +1191,9 @@ function BudgetInner() {
               </div>
               <p className="mt-0.5 max-w-xl text-xs text-stone-600">
                 {proposal.status === "DRAFT" && <>These lines aren&apos;t budget yet. Add every project for {proposal.year}, then submit the ministry&apos;s budget as one package for the EXCO meeting.</>}
-                {proposal.status === "SUBMITTED" && <>Locked while the Treasurer reviews it. Submitted {proposal.submitted_at ? new Date(proposal.submitted_at).toLocaleDateString("en-MY") : ""} by {proposal.created_by}.</>}
+                {proposal.status === "SUBMITTED" && (draftingOwnBudget
+                  ? <>With the Treasurer since {proposal.submitted_at ? new Date(proposal.submitted_at).toLocaleDateString("en-MY") : ""}. It is still yours to change — edit a line, or take it back, and it returns to a draft for you to submit again.</>
+                  : <>Locked while the Treasurer reviews it. Submitted {proposal.submitted_at ? new Date(proposal.submitted_at).toLocaleDateString("en-MY") : ""} by {proposal.created_by}.</>)}
                 {proposal.status === "REJECTED" && <>Reason: <strong>{proposal.decision_note}</strong>
                   {proposal.resolution_ref ? <> — EXCO resolution {proposal.resolution_ref}
                     {proposal.resolution_date ? ` of ${new Date(proposal.resolution_date).toLocaleDateString("en-MY", { day: "numeric", month: "short", year: "numeric" })}` : ""}</> : null}
@@ -1199,6 +1253,16 @@ function BudgetInner() {
                   title={budgetItems.length === 0 ? "Add at least one budget line first" : undefined}
                   className="rounded-xl bg-violet-600 px-3.5 py-2 text-sm font-semibold text-white transition-colors hover:bg-violet-700 disabled:opacity-50">
                   {proposalBusy ? "Submitting…" : `Submit ${proposal.year} budget for approval`}
+                </button>
+              )}
+              {/* The ministry's own way back, for as long as nobody has decided it. */}
+              {proposal.status === "SUBMITTED" && draftingOwnBudget && (
+                <button
+                  onClick={retractProposal}
+                  disabled={proposalBusy}
+                  title="Bring this budget back to a draft so you can change it, then submit it again"
+                  className="rounded-xl border border-violet-300 bg-white px-3.5 py-2 text-sm font-semibold text-violet-700 transition-colors hover:bg-violet-50 disabled:opacity-50">
+                  {proposalBusy ? "Taking it back…" : "Take it back to edit"}
                 </button>
               )}
               {proposal.status === "SUBMITTED" && canDecideProposal && (
