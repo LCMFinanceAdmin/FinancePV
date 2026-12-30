@@ -236,6 +236,17 @@ function BudgetInner() {
   const [proposal, setProposal] = useState<BudgetProposal | null>(null);
   const [pendingProposals, setPendingProposals] = useState<BudgetProposal[]>([]);
   const [proposalBusy, setProposalBusy] = useState(false);
+  // An open edit window: the Treasurer's standing permission for this ministry
+  // to change its own live budget for a few days (migration 329). Null when
+  // there is none, which is the ordinary state.
+  const [editWindow, setEditWindow] = useState<{
+    id: string; expires_at: string; opened_by: string;
+    resolution_ref: string | null; note: string | null;
+  } | null>(null);
+  const [windowModal, setWindowModal] = useState(false);
+  const [windowDays, setWindowDays] = useState(3);
+  const [windowNote, setWindowNote] = useState("");
+  const [windowBusy, setWindowBusy] = useState(false);
   const [copying, setCopying] = useState(false);
   // Starting a year from one already on record. The pool is every earlier year
   // at once so the source can be changed without another round trip.
@@ -303,7 +314,17 @@ function BudgetInner() {
     selectedYear > CURRENT_YEAR
     && ownsSelectedMinistry
     && (!proposal || ["DRAFT", "REJECTED", "SUBMITTED"].includes(proposal.status));
-  const canWriteLines = canDirectEdit || draftingOwnBudget;
+  /**
+   * A live budget, opened to its own ministry for a few days by the Treasurer.
+   *
+   * This is the same decision as a change request, taken once instead of once
+   * per line: only the Treasurer or Finance may open it, it cites a resolution
+   * from the EXCO register, it expires by itself, and every line changed
+   * through it is recorded with what it was and what it became. The policies
+   * enforce all of that; the flag here only decides what the page offers.
+   */
+  const windowOpenForMe = !!editWindow && ownsSelectedMinistry;
+  const canWriteLines = canDirectEdit || draftingOwnBudget || windowOpenForMe;
   const canApproveRequests = CAN_APPROVE_ROLES.includes(userRole);
   // The Administrator sees every ministry's budget and the papers filed with
   // it. She edits nothing — canDirectEdit and canApproveRequests both exclude
@@ -366,6 +387,17 @@ function BudgetInner() {
       .select("*").eq("ministry", ministry).eq("year", year).maybeSingle();
     const activeProposal = prop && prop.status !== "APPROVED" ? (prop as BudgetProposal) : null;
     setProposal((prop as BudgetProposal) ?? null);
+
+    // The policies decide this for themselves; this read is only so the page
+    // can say so and offer the buttons. An expired window is left in the table
+    // as a record, so the freshness test belongs here as well as in SQL.
+    const { data: win } = await supabase.from("budget_edit_windows")
+      .select("id,expires_at,opened_by,resolution_ref,note")
+      .eq("ministry", ministry).eq("year", year)
+      .is("closed_at", null).gt("expires_at", new Date().toISOString())
+      .order("expires_at", { ascending: false }).limit(1).maybeSingle();
+    setEditWindow((win as { id: string; expires_at: string; opened_by: string;
+      resolution_ref: string | null; note: string | null } | null) ?? null);
 
     const itemsQuery = supabase.from("budget_items").select("*")
       .eq("ministry", ministry).eq("year", year).order("project_name");
@@ -784,6 +816,61 @@ function BudgetInner() {
       await loadBudgetData(selectedMinistry, selectedYear);
     } finally {
       setProposalBusy(false);
+    }
+  }
+
+  /**
+   * Open a budget that is already in force to the ministry that owns it.
+   *
+   * The alternative is a change request per line, decided one at a time, for a
+   * rework the EXCO has already voted on as a whole. This is that same
+   * decision taken once: cited to the register, limited to one ministry and
+   * one year, and ending by itself. open_budget_edit_window refuses anyone but
+   * the Treasurer or Finance and refuses a window longer than 30 days, so this
+   * function's job is only to ask and to say what happened.
+   */
+  async function openEditWindow() {
+    if (!resolutionId) { showToast("Cite the resolution this stands on", false); return; }
+    setWindowBusy(true);
+    try {
+      const { error } = await supabase.rpc("open_budget_edit_window", {
+        p_ministry: selectedMinistry, p_year: selectedYear,
+        p_resolution: resolutionId, p_days: windowDays, p_note: windowNote.trim() || null,
+      });
+      if (error) { showToast("Error: " + error.message, false); return; }
+
+      // The ministry is told, or it will never know the door is open.
+      const { data: holders } = await supabase.from("user_roles").select("email")
+        .contains("ministries", [selectedMinistry]);
+      if (holders?.length) {
+        const now = new Date().toISOString();
+        await supabase.from("notifications").insert(holders.map((h: { email: string }) => ({
+          recipient_email: h.email,
+          type: "BUDGET_PROPOSAL",
+          pv_no: `${selectedMinistry} ${selectedYear}`,
+          message: `Your ${selectedYear} budget has been opened for editing for ${windowDays} day${windowDays === 1 ? "" : "s"}. Changes you make go straight into the live budget and are recorded.`,
+          read: false, created_at: now,
+        })));
+      }
+      setWindowModal(false); setWindowNote(""); setResolutionId(null); setResolutionCite("");
+      showToast(`${selectedMinistry} can edit its ${selectedYear} budget for ${windowDays} day${windowDays === 1 ? "" : "s"}`);
+      await loadBudgetData(selectedMinistry, selectedYear);
+    } finally {
+      setWindowBusy(false);
+    }
+  }
+
+  /** Shut it before it expires. The window closes by itself regardless. */
+  async function closeEditWindow() {
+    if (!editWindow) return;
+    setWindowBusy(true);
+    try {
+      const { error } = await supabase.rpc("close_budget_edit_window", { p_window: editWindow.id });
+      if (error) { showToast("Error: " + error.message, false); return; }
+      showToast(`${selectedMinistry}'s ${selectedYear} budget is closed to editing again`);
+      await loadBudgetData(selectedMinistry, selectedYear);
+    } finally {
+      setWindowBusy(false);
     }
   }
 
@@ -1334,6 +1421,112 @@ function BudgetInner() {
                     </button>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {/* ── A live budget opened to its ministry ─────────────────────── */}
+          {editWindow && (
+            <div className="rounded-xl border border-teal-300 bg-teal-50 p-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-teal-900">
+                    {ownsSelectedMinistry
+                      ? `Your ${selectedYear} budget is open for editing`
+                      : `${selectedMinistry}'s ${selectedYear} budget is open to it for editing`}
+                  </div>
+                  <p className="mt-0.5 max-w-2xl text-xs text-teal-800">
+                    Until <strong>{new Date(editWindow.expires_at).toLocaleString("en-MY", {
+                      day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}</strong>
+                    {" "}— opened by {editWindow.opened_by}
+                    {editWindow.resolution_ref ? <> citing EXCO resolution {editWindow.resolution_ref}</> : null}.
+                    {editWindow.note ? <> {editWindow.note}</> : null}
+                    {" "}These lines are the budget in force, so a change takes effect at once and is
+                    recorded — what it was, what it became, and who changed it. It closes on its own.
+                  </p>
+                </div>
+                {canDecideProposal && (
+                  <button
+                    onClick={closeEditWindow}
+                    disabled={windowBusy}
+                    className="shrink-0 rounded-xl border border-teal-400 bg-white px-3.5 py-2 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-100 disabled:opacity-50">
+                    {windowBusy ? "Closing…" : "Close it now"}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* The Treasurer's way to open one, on a budget already in force. */}
+          {canDecideProposal && !editWindow && (!proposal || proposal.status === "APPROVED") && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dce9fb] bg-white/70 px-4 py-3">
+              <p className="min-w-0 text-xs text-stone-600">
+                <strong className="text-stone-800">Reworking several lines at once?</strong> Open {selectedMinistry}&apos;s
+                {" "}{selectedYear} budget to it for a few days instead of deciding a change request for each line.
+              </p>
+              <button
+                onClick={() => { setResolutionId(null); setResolutionCite(""); setWindowNote(""); setWindowDays(3); setWindowModal(true); }}
+                className="shrink-0 rounded-xl border border-teal-400 bg-white px-3.5 py-2 text-sm font-semibold text-teal-800 transition-colors hover:bg-teal-50">
+                Open for editing
+              </button>
+            </div>
+          )}
+
+          {windowModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+              <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white shadow-xl">
+                <div className="border-b border-[#dce9fb] px-5 py-3 text-base font-bold text-stone-800">
+                  Open {selectedMinistry}&apos;s {selectedYear} budget for editing
+                </div>
+                <div className="space-y-4 px-5 py-4">
+                  <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800">
+                    This budget is <strong>in force</strong>. While the window is open, {selectedMinistry} changes
+                    the live figures directly — no request, no second decision. Every change is recorded
+                    against this window, and it shuts by itself when the time is up.
+                  </p>
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-stone-600">For how long?</label>
+                    <div className="flex gap-2">
+                      {[1, 3, 7, 14].map(d => (
+                        <button key={d} onClick={() => setWindowDays(d)}
+                          className={`rounded-lg px-3 py-1.5 text-sm font-semibold transition-colors ${
+                            windowDays === d ? "bg-teal-600 text-white" : "bg-stone-100 text-stone-700 hover:bg-stone-200"}`}>
+                          {d} day{d === 1 ? "" : "s"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <ResolutionPicker
+                    value={resolutionId}
+                    onChange={(id, cite) => { setResolutionId(id); setResolutionCite(cite); }}
+                    role={userRole}
+                    suggestSubject={`${selectedMinistry} ${selectedYear} budget opened for revision`}
+                    suggestMinistry={selectedMinistry}
+                    suggestAmount={totalBudget}
+                    hint="Opening a budget that is already in force is a budget decision like any other, and it is cited the same way — so the figures and the minute book can be checked against each other afterwards."
+                  />
+
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-stone-600">Note (optional)</label>
+                    <input
+                      value={windowNote}
+                      onChange={e => setWindowNote(e.target.value)}
+                      placeholder="What they are reworking"
+                      className="w-full rounded-lg border border-[#dce9fb] px-3 py-2 text-sm outline-none focus:border-[#4a6da7]" />
+                  </div>
+                </div>
+                <div className="flex gap-2 border-t border-[#dce9fb] px-5 py-3">
+                  <button onClick={() => setWindowModal(false)}
+                    className="flex-1 rounded-lg bg-stone-100 py-2 text-sm font-semibold text-stone-700 transition-colors hover:bg-stone-200">
+                    Cancel
+                  </button>
+                  <button onClick={openEditWindow} disabled={windowBusy || !resolutionId}
+                    className="flex-1 rounded-lg bg-teal-600 py-2 text-sm font-semibold text-white transition-colors hover:bg-teal-700 disabled:bg-stone-300">
+                    {windowBusy ? "Opening…" : `Open for ${windowDays} day${windowDays === 1 ? "" : "s"}`}
+                  </button>
+                </div>
               </div>
             </div>
           )}
