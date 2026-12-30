@@ -283,10 +283,26 @@ function BudgetInner() {
    * ministry's budget is never yours.
    */
   const ownsSelectedMinistry = userMinistries.includes(selectedMinistry);
+  /**
+   * SUBMITTED is here deliberately, and it was not before.
+   *
+   * Submitting used to freeze the budget, so an EXCO member who spotted a
+   * mistake a minute later had no way back: the only route to a correction was
+   * a change request somebody else decided, for a budget not yet in force that
+   * nobody had approved. Editing is allowed again while it waits on the
+   * Treasurer -- and because the Treasurer may be reading it at that moment,
+   * the edit withdraws the submission and returns it to DRAFT (migration 328,
+   * a trigger, so it holds whatever writes the line). They submit again when
+   * they are done, and the Treasurer only ever approves figures they read.
+   *
+   * It still stops where it stopped: APPROVED is absent, so a budget in force
+   * is a change request that an officer decides citing a resolution, and
+   * another ministry's budget is never yours.
+   */
   const draftingOwnBudget =
     selectedYear > CURRENT_YEAR
     && ownsSelectedMinistry
-    && (!proposal || proposal.status === "DRAFT" || proposal.status === "REJECTED");
+    && (!proposal || ["DRAFT", "REJECTED", "SUBMITTED"].includes(proposal.status));
   const canWriteLines = canDirectEdit || draftingOwnBudget;
   const canApproveRequests = CAN_APPROVE_ROLES.includes(userRole);
   // The Administrator sees every ministry's budget and the papers filed with
@@ -297,8 +313,12 @@ function BudgetInner() {
   // The Treasurer approves the budget at the EXCO meeting; Finance can act too
   // so a budget is never stuck if the Treasurer is unavailable.
   const canDecideProposal = userRole === "TREASURER" || isFinanceAdmin;
-  // A submitted budget is locked while it sits with the Treasurer.
-  const proposalLocked = proposal?.status === "SUBMITTED";
+  // A submitted budget is locked while it sits with the Treasurer -- for
+  // everyone except the ministry whose budget it is, which may still correct
+  // its own figures (see draftingOwnBudget). Finance's view is unchanged: they
+  // were locked out of these buttons on a submitted proposal before and still
+  // are, which is stricter than the policies allow them and is left as it was.
+  const proposalLocked = proposal?.status === "SUBMITTED" && !draftingOwnBudget;
 
   function showToast(msg: string, ok = true) {
     setToast({ msg, ok });
@@ -591,10 +611,15 @@ function BudgetInner() {
       };
 
       if (canWriteLines) {
+        // Changing a submitted budget withdraws the submission (migration 328).
+        // Say so: otherwise they sit waiting on a Treasurer who is no longer
+        // being asked for anything.
+        const reopens = proposal?.status === "SUBMITTED" && !canDirectEdit;
+        const reopenNote = " — this withdraws the submission, so send it to the Treasurer again when you're done";
         if (itemModal?.mode === "edit" && itemModal.item) {
           const { error } = await supabase.from("budget_items").update(payload).eq("id", itemModal.item.id);
           if (error) { showToast("Error: " + error.message, false); return; }
-          showToast("Project updated");
+          showToast("Project updated" + (reopens ? reopenNote : ""));
         } else {
           // A line for a future year belongs to that year's proposal until the
           // Treasurer approves it; current-year lines are live immediately.
@@ -604,7 +629,7 @@ function BudgetInner() {
             proposal_id: draftId, created_by: userEmail,
           });
           if (error) { showToast("Error: " + error.message, false); return; }
-          showToast("Project added");
+          showToast("Project added" + (reopens ? reopenNote : ""));
         }
       } else {
         // Ministry Head: submit a change request instead of direct save
@@ -877,9 +902,14 @@ function BudgetInner() {
           ? `Deletion request submitted, but ${warn}.`
           : "Deletion request submitted — the EXCO board has been notified", !warn);
       } else {
+        // Deleting a line from a submitted budget withdraws the submission
+        // just as editing one does (migration 328) — say so here too.
+        const reopens = proposal?.status === "SUBMITTED" && !canDirectEdit;
         const { error } = await supabase.from("budget_items").delete().eq("id", item.id);
         if (error) { showToast("Error: " + error.message, false); return; }
-        showToast(`"${item.project_name}" deleted`);
+        showToast(`"${item.project_name}" deleted` + (reopens
+          ? " — this withdraws the submission, so send it to the Treasurer again when you're done"
+          : ""));
       }
       setDeleteTarget(null);
       await loadBudgetData(selectedMinistry);
