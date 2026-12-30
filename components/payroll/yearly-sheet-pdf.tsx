@@ -182,7 +182,21 @@ const BASE = {
   mkBox: { flex: 3, marginTop: 5, borderTop: `0.5 solid ${S200}`, paddingTop: 3 },
   dedBox: { flex: 2, marginTop: 5, borderTop: `0.5 solid ${S200}`, paddingTop: 3 },
   mkHd: { fontSize: 7.4, fontFamily: "Helvetica-Bold", color: S500, letterSpacing: 0.5, marginBottom: 1.5 },
-  mkRow: { flexDirection: "row", marginBottom: 1, alignItems: "baseline" },
+  // The rows are bound to a column of their own width rather than flexed to
+  // the box's. On a landscape sheet the box is 455pt wide and the longest
+  // label is 125, so a flexed label left 330pt of blank paper between
+  // "Experience" and the 300.00 it names -- and a reader three rows down was
+  // tracking across it by eye. A hairline under each row carries them the
+  // rest of the way.
+  mkRows: { width: 268 },
+  mkRow: {
+    flexDirection: "row", alignItems: "baseline",
+    // The rule replaces the gap rather than adding to it: 1.5pt of padding on
+    // top of the old 1pt margin grew the block by a row and a half and tipped
+    // a full statement onto a second page, which pdf-scale then paid for by
+    // shrinking the type on every one of them.
+    borderBottom: `0.25 solid ${S300}`, paddingBottom: 1.2, marginBottom: 0,
+  },
   mkWhat: { flex: 1, fontSize: 8, color: S500 },
   mkWhatB: { flex: 1, fontSize: 8, fontFamily: "Helvetica-Bold", color: S800 },
   mkSum: { width: 72, fontSize: 8, fontFamily: "Helvetica-Bold", color: S800, textAlign: "right" },
@@ -194,8 +208,15 @@ const BASE = {
   // the colour the printed sheet gives that one figure too.
   mkSumB: { width: 72, fontSize: 8, fontFamily: "Helvetica-Bold", color: SHEET.gross, textAlign: "right" },
   // The month a revision took effect, in italics beside the figure.
-  mkWhen: { width: 74, fontSize: 7.4, fontFamily: "Helvetica-Oblique", color: S500, paddingLeft: 4 },
-  mkTotal: { borderTop: `0.5 solid ${S200}`, paddingTop: 1.5, marginTop: 1 },
+  mkWhen: { width: 58, fontSize: 7.4, fontFamily: "Helvetica-Oblique", color: S500, paddingLeft: 4 },
+  // A line that adds the parts up closes under a heavier rule than the parts
+  // themselves carry, which is where a rule above it used to sit -- redundant
+  // now that the row before it already draws one.
+  mkTotal: { borderBottom: `0.5 solid ${S400}` },
+  // What the rung above is called. Indented under its row, italic, so it
+  // reads as an annotation on that figure rather than another part of the sum.
+  mkNote: { fontSize: 7.2, fontFamily: "Helvetica-Oblique", color: S500,
+            paddingLeft: 8, marginTop: 0.5 },
   // Absolutely positioned, so it takes no part in the layout and cannot be
   // the thing that tips a statement onto the page it is there to number.
   pageNo: { position: "absolute", bottom: 10, right: 22, fontSize: 5.5, color: S500 },
@@ -704,6 +725,7 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
           {/* A part, or one of the two lines that add the parts up: the
               gross before this year's increment, and the gross with it.
               Both carry the rule above them that a total carries. */}
+          <View style={s.mkRows}>
           {makeUp.map(r => (
             <View key={r.key ?? r.kind} style={r.kind === "part" ? s.mkRow : [s.mkRow, s.mkTotal]}>
               <Text style={r.kind === "part" ? s.mkWhat : s.mkWhatB}>{r.label}</Text>
@@ -720,9 +742,7 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
               the qualification held, so this says where the figure above
               came from. */}
           <View style={s.mkRow}>
-            <Text style={s.mkWhat}>
-              Qualification{qualificationLabel ? ` — ${qualificationLabel}` : ""}
-            </Text>
+            <Text style={s.mkWhat}>Qualification</Text>
             <Text style={s.mkSum}>
               {qualificationAmount !== null && qualificationAmount !== undefined ? n(qualificationAmount) : ""}
             </Text>
@@ -730,6 +750,16 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
               {qualificationAmount === null || qualificationAmount === undefined
                 ? "not recorded" : `(as at ${year})`}
             </Text>
+          </View>
+          {/* On its own line rather than after the word.
+              "Doctor of Ministry / Doctor of Missiology" is longer than the
+              label column, and in the row it wrapped to a second line and put
+              the figure on a third -- a rung that reads as belonging to
+              nothing. A name has no length a column can rely on; a caption
+              under the row it annotates has no column to overrun. */}
+          {qualificationLabel && (
+            <Text style={s.mkNote}>{qualificationLabel}</Text>
+          )}
           </View>
         </View>
       )}
@@ -748,6 +778,7 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
       {sideRows.length > 0 && (
         <View style={s.dedBox} wrap={false}>
           <Text style={s.mkHd}>DEDUCTIONS AND ALLOWANCES</Text>
+          <View style={s.mkRows}>
           {sideRows.map(r => (
             <View key={r.key} style={s.mkRow}>
               {/* The marker rides on the label, where there is room for it.
@@ -768,6 +799,7 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
               <Text style={s.mkWhen}>{r.note}</Text>
             </View>
           ))}
+          </View>
         </View>
       )}
       </View>
