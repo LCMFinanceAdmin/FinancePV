@@ -45,10 +45,20 @@ export interface MakeUpArgs {
    * In-gross custom items, month by month, January first.
    *
    * These are in the Gross column — see `in_gross` on the item, and migration
-   * 280 — but they are not in the salary record, so `grossBreakdownForMonth`
-   * never sees them. Left out, the make-up block quietly stopped adding up to
-   * the figure above it for anybody who had one. Optional: most people have
-   * none, and an absent array is the same as a column of zeroes.
+   * 280 — and they are ALREADY INSIDE `parts[].allowances`: the salary record
+   * knows nothing about them, but `grossPartsFor` folds them in so the parts
+   * add up to the figure in the Gross column.
+   *
+   * So this row is a SPLIT OUT of allowances, not an addition to them. It was
+   * written as an addition, back when the parts really did arrive without the
+   * items in them, and when that changed underneath it the block started
+   * counting every such item twice — the block totalled more than the Gross
+   * column printed beside it, by the whole of the item, every month of every
+   * year anyone carried one. Naming the item is still worth a row; adding it
+   * again is not.
+   *
+   * Optional: most people have none, and an absent array is the same as a
+   * column of zeroes.
    */
   other?: number[];
   /** The year the sheet is for. */
@@ -121,14 +131,23 @@ export function makeUpRows({ parts, other, year, startedIn }: MakeUpArgs): MakeU
   const label = (key: MakeUpKey) => makeUpLabel(key, year, startedIn);
   const rows: MakeUpRow[] = [];
 
-  for (const key of BEFORE_INCREMENT) {
-    const p = part(key);
-    if (p) rows.push({ kind: "part", key, label: label(key), value: p.value, changedIn: p.changedIn });
-  }
-
   // Only where there is any. A row of zeroes on everybody's statement to
   // serve the one person who has an item would be a column of noise.
   const extra = other && other.some(v => Number(v) !== 0) ? otherAsAt(parts, other) : null;
+  const split = extra?.value ?? 0;
+
+  for (const key of BEFORE_INCREMENT) {
+    const p = part(key);
+    if (!p) continue;
+    // The items are already in `allowances`, so showing them on their own row
+    // means taking them back out of this one. See `other` on MakeUpArgs.
+    const value = key === "allowances" ? round2(p.value - split) : p.value;
+    // Where the allowance was nothing but the item, taking it out empties the
+    // row, and a 0.00 sitting above the figure it moved to helps nobody.
+    if (key === "allowances" && split !== 0 && value === 0) continue;
+    rows.push({ kind: "part", key, label: label(key), value, changedIn: p.changedIn });
+  }
+
   if (extra && extra.value !== 0) {
     rows.push({ kind: "part", key: "other", label: label("other"), value: extra.value, changedIn: extra.changedIn });
   }
@@ -141,7 +160,7 @@ export function makeUpRows({ parts, other, year, startedIn }: MakeUpArgs): MakeU
   // year the two figures are the same, and printing the same number twice in
   // bold reads as a mistake rather than as "nothing changed".
   if (increment !== 0) {
-    rows.push({ kind: "subtotal", key: null, label: beforeLabel(asAt, year, startedIn), value: before, changedIn: null });
+    rows.push({ kind: "subtotal", key: null, label: beforeLabel(asAt, year, startedIn, split !== 0), value: before, changedIn: null });
   }
   if (current) {
     rows.push({ kind: "part", key: "current", label: label("current"), value: current.value, changedIn: current.changedIn });
@@ -163,9 +182,25 @@ export function makeUpRows({ parts, other, year, startedIn }: MakeUpArgs): MakeU
  * is no last year to name. In both cases it is described by what it is
  * instead, which is true in every case and merely less useful in the common
  * one.
+ *
+ * Nor when a custom item is in the gross. Those start and stop on their own
+ * dates rather than the salary's, and one that ran through last year and
+ * ended with it leaves nothing behind in this year to notice, so the figure
+ * shown would be named for a year in which a larger one was paid. This
+ * year's figure is simply not evidence of last year's once an item is
+ * involved.
+ *
+ * KNOWN GAP: this catches an item present THIS year. An item that ran only
+ * last year and stopped is invisible here, because the renderers are handed
+ * this year's expansion and nothing earlier, so that statement can still
+ * name a figure its reader was not paid. Closing it means passing last
+ * year's items down as well, through both renderers and all their callers.
  */
-function beforeLabel(asAt: GrossPartAsAt[], year: number, startedIn: number | null): string {
+function beforeLabel(
+  asAt: GrossPartAsAt[], year: number, startedIn: number | null, hasOther: boolean,
+): string {
   const moved = asAt.some(p => p.key !== "current" && p.changedIn !== null);
   const startedThisYear = startedIn !== null && startedIn >= year;
-  return moved || startedThisYear ? `Gross before Increment ${year}` : `Gross ${year - 1}`;
+  return moved || startedThisYear || hasOther
+    ? `Gross before Increment ${year}` : `Gross ${year - 1}`;
 }

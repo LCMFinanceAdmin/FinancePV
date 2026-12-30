@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { makeUpRows, otherInGrossByMonth, type MakeUpRow } from "@/lib/payroll/gross-make-up";
 import type { GrossBreakdown } from "@/lib/payroll/calc";
 
+const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
 /** A month's gross, in the parts the sheet shows. */
 const g = (o: Partial<GrossBreakdown> = {}): GrossBreakdown => {
   const p = { basic: 2150, carried: 630, current: 90, experience: 180, allowances: 0, ...o };
@@ -58,15 +60,65 @@ test("somebody who commenced this year has no last year to name", () => {
   assert.ok(find(rows, "Gross before Increment 2027"));
 });
 
-test("an in-gross custom item is part of the make-up", () => {
-  // Without this the block silently stopped adding up to the Gross column
-  // for anybody carrying one — the item is in the gross, and the salary
-  // record it is read from knows nothing about it.
+test("an in-gross custom item is named without being counted twice", () => {
+  // The item is in the gross, and grossPartsFor has ALREADY put it inside
+  // `allowances` so the parts add up to the Gross column. This fixture says
+  // so: allowances 400 is 150 of salary plus the 250 item.
+  //
+  // This test used to pass `allowances: 0` and expect the item to be added
+  // on top, which is what the block did and what made it wrong: the block
+  // and the Gross column beside it disagreed by the whole of the item.
   const other = Array.from({ length: 12 }, () => 250);
-  const rows = makeUpRows({ parts: year(g()), other, year: 2027, startedIn: 2019 });
+  const rows = makeUpRows({ parts: year(g({ allowances: 400 })), other, year: 2027, startedIn: 2019 });
+  assert.equal(find(rows, "Allowances")?.value, 150, "the item comes back out of allowances");
+  assert.equal(find(rows, "Other income")?.value, 250, "and is named on its own row");
+  // 2,150 + 630 + 180 + 150 + 250 = 3,360, and the 90 takes it to 3,450 —
+  // which is the fixture's own gross, basic + carried + current + exp + 400.
+  assert.equal(find(rows, "Gross before Increment 2027")?.value, 3360);
+  assert.equal(find(rows, "Gross 2027")?.value, 3450);
+});
+
+test("the make-up block adds up to the gross it sits under", () => {
+  // The one property worth holding whatever else changes: a reader adding
+  // the rows must land on the figure in the Gross column. Four shapes, each
+  // of which has broken it at some point.
+  const shapes: Array<{ what: string; parts: GrossBreakdown; other: number[] }> = [
+    { what: "no items at all", parts: g({ allowances: 300 }), other: Array(12).fill(0) },
+    { what: "item on top of a salary allowance", parts: g({ allowances: 400 }), other: Array(12).fill(250) },
+    { what: "the allowance is nothing but the item", parts: g({ allowances: 250 }), other: Array(12).fill(250) },
+    { what: "a deduction-shaped item, which is negative", parts: g({ allowances: 50 }), other: Array(12).fill(-200) },
+  ];
+  for (const { what, parts, other } of shapes) {
+    const rows = makeUpRows({ parts: year(parts), other, year: 2027, startedIn: 2019 });
+    const summed = rows.filter(r => r.kind === "part").reduce((t, r) => t + r.value, 0);
+    const total = rows.find(r => r.kind === "total")!.value;
+    assert.equal(round2(summed), total, `${what}: rows sum to ${summed}, total says ${total}`);
+    assert.equal(total, parts.gross, `${what}: the total should be the month's gross`);
+  }
+});
+
+test("an allowance that is nothing but the item leaves no empty row", () => {
+  const rows = makeUpRows({
+    parts: year(g({ allowances: 250 })), other: Array(12).fill(250), year: 2027, startedIn: 2019,
+  });
+  assert.equal(find(rows, "Allowances"), undefined, "a 0.00 above the figure it moved to helps nobody");
   assert.equal(find(rows, "Other income")?.value, 250);
-  assert.equal(find(rows, "Gross 2026")?.value, 3210);
-  assert.equal(find(rows, "Gross 2027")?.value, 3300);
+});
+
+test("a year carrying an item does not claim to show last year's gross", () => {
+  // Items start and stop on their own dates. One that ran through last year
+  // and ended with it leaves nothing in this year to notice, so this year's
+  // figure is not evidence of last year's: the statement would name a year
+  // in which a larger gross was actually paid.
+  const withItem = makeUpRows({
+    parts: year(g({ allowances: 400 })), other: Array(12).fill(250), year: 2027, startedIn: 2019,
+  });
+  assert.equal(find(withItem, "Gross 2026"), undefined);
+  assert.ok(find(withItem, "Gross before Increment 2027"));
+
+  // Without one, naming last year is the whole point and stays.
+  const plain = makeUpRows({ parts: year(g()), year: 2027, startedIn: 2019 });
+  assert.ok(find(plain, "Gross 2026"));
 });
 
 test("no row where there is no other income", () => {
