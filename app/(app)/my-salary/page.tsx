@@ -241,6 +241,7 @@ function MySalaryInner() {
           thirteenth={sheet.thirteenth}
           pcbArr={sheet.pcbArr}
           customItemsByMonth={sheet.customItemsByMonth}
+          otherLastYear={sheet.otherLastYear}
           effMonth={sheet.effMonth}
           grossParts={sheet.grossParts}
           scale={scale}

@@ -16,6 +16,7 @@ import { createClient } from "@/lib/supabase/client";
 import { yearSheetEngine, type YearSheetEngine, type YearSheetSource } from "@/lib/payroll/year-sheet-records";
 import { scheduleFor, type RateRow } from "@/lib/payroll/statutory-year";
 import { itemAppliesToMonth } from "@/lib/payroll/custom-items";
+import { otherInGrossForYear } from "@/lib/payroll/gross-make-up";
 import { ptptnForYear, type PtptnRecord, type PtptnDeduction } from "@/lib/payroll/ptptn";
 import { baseSalaryOn, type QualificationRung, type SalaryPoint } from "@/lib/payroll/qualification-scale";
 import { toPcbBands, toPcbReliefs } from "@/lib/payroll/pcb-rows";
@@ -49,6 +50,12 @@ export interface YearSheetBundle {
    */
   source: YearSheetSource;
   customItemsByMonth: Record<number, PayrollEmployeeCustomItem[]>;
+  /**
+   * Last year's in-gross items, a figure a month. Built here because this is
+   * where the rows themselves are -- a recurring item is one record with its
+   * own start and end, and the by-month map above is this year only.
+   */
+  otherLastYear: number[];
   effMonth: number;
   qualificationLabel: string | null;
   qualificationAmount: number | null;
@@ -234,6 +241,7 @@ export async function loadYearSheets(
       sheet: yearSheetEngine(source),
       source,
       customItemsByMonth,
+      otherLastYear: otherInGrossForYear(items as never, year - 1),
       adjustments: source.adjustments as PayrollAdjustment[],
       loans: source.loans as EmployeeLoan[],
       dateJoined: (emp.person_id ? personOf.get(emp.person_id)?.date_joined : null) ?? null,

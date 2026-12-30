@@ -34,6 +34,7 @@ import type {
   PayrollEmployeeCustomItem,
   PayrollSalary,
 } from "@/lib/types";
+import { otherInGrossByMonth } from "@/lib/payroll/gross-make-up";
 
 const n = (v: unknown): number => Number(v ?? 0) || 0;
 const round2 = (x: number): number => Math.round((x + Number.EPSILON) * 100) / 100;
@@ -202,6 +203,8 @@ export interface YearSheet {
   /** Thirteen entries - twelve months and the thirteenth. */
   pcbArr: number[];
   customItemsByMonth: Record<number, PayrollEmployeeCustomItem[]>;
+  /** Last year's in-gross items, or undefined where last year was never finalised. */
+  otherLastYear: number[] | undefined;
   effMonth: number;
   grossParts: (GrossBreakdown | null)[];
   /** The months actually paid, so the sheet can say which part of the year it covers. */
@@ -228,12 +231,12 @@ export function buildYearSheet(args: {
 }): YearSheet | null {
   const { emp, salaries, lines, runs, year } = args;
 
-  const forYear = runs.filter((r) => r.year === year && r.status === FINALISED);
-  const lineFor = (month: number): StoredLine | null => {
-    const run = forYear.find((r) => r.month === month);
+  const lineIn = (y: number, month: number): StoredLine | null => {
+    const run = runs.find((r) => r.year === y && r.month === month && r.status === FINALISED);
     if (!run) return null;
     return lines.find((l) => l.run_id === run.id) ?? null;
   };
+  const lineFor = (month: number): StoredLine | null => lineIn(year, month);
 
   const monthsPaid = Array.from({ length: 12 }, (_, i) => i + 1).filter((m) => lineFor(m));
   const thirteenthLine = lineFor(13);
@@ -246,6 +249,22 @@ export function buildYearSheet(args: {
   for (let m = 1; m <= 13; m++) {
     customItemsByMonth[m] = itemsOf(lineFor(m)?.custom_items) as unknown as PayrollEmployeeCustomItem[];
   }
+
+  // Last year's in-gross items, read from last year's own finalised lines.
+  // Only the make-up block's subtotal uses it, to decide whether this year's
+  // figure is evidence of last year's -- an item that ran through last year
+  // and stopped would otherwise have the subtotal named for a year in which
+  // a different figure was paid.
+  //
+  // Left undefined where last year was never finalised: a row of zeroes
+  // would claim there were no items, which is not the same as not knowing,
+  // and the block is careful with the difference.
+  const lastYearPaid = Array.from({ length: 12 }, (_, i) => i + 1).some((m) => lineIn(year - 1, m));
+  const otherLastYearMap: Record<number, PayrollEmployeeCustomItem[]> = {};
+  for (let m = 1; m <= 12; m++) {
+    otherLastYearMap[m] = itemsOf(lineIn(year - 1, m)?.custom_items) as unknown as PayrollEmployeeCustomItem[];
+  }
+  const otherLastYear = lastYearPaid ? otherInGrossByMonth(otherLastYearMap as never) : undefined;
 
   // The one thing not on the line. Worked out from the salary row in force for
   // that month, through the same function the Finance sheet calls, so the
@@ -271,6 +290,7 @@ export function buildYearSheet(args: {
     thirteenth: thirteenthLine ? calcLineFromStored(thirteenthLine) : null,
     pcbArr: Array.from({ length: 13 }, (_, i) => n(lineFor(i + 1)?.pcb)),
     customItemsByMonth,
+    otherLastYear,
     effMonth: incrementEffectiveMonth(emp.date_commenced, emp.increment_month_override),
     grossParts,
     monthsPaid,

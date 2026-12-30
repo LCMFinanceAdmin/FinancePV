@@ -26,6 +26,7 @@
 // be worse than either.
 
 import { grossPartsAsAt, type GrossBreakdown, type GrossPartAsAt, type GrossPartKey } from "@/lib/payroll/calc";
+import { itemAppliesToMonth } from "@/lib/payroll/custom-items";
 
 /** The parts, plus the one that is not part of the salary record. */
 export type MakeUpKey = GrossPartKey | "other";
@@ -65,6 +66,20 @@ export interface MakeUpArgs {
   year: number;
   /** The year the engagement being paid commenced, or null where unrecorded. */
   startedIn: number | null;
+  /**
+   * The same figures for the year BEFORE this one, where the caller can say.
+   *
+   * Only the subtotal's name depends on it. Items start and stop on their own
+   * dates rather than the salary's, so one that ran through last year and
+   * ended with it leaves nothing in this year to notice -- and the subtotal
+   * would be named for a year in which a different figure was paid.
+   *
+   * Omitted, the block cannot tell, and is conservative wherever an item is
+   * in the gross at all: it declines to name last year rather than name it
+   * wrongly. Supplied, it names last year whenever the items really were the
+   * same, which is the common case for a standing allowance.
+   */
+  otherLastYear?: number[];
 }
 
 const BEFORE_INCREMENT: readonly GrossPartKey[] = ["basic", "carried", "experience", "allowances"];
@@ -100,6 +115,26 @@ export function otherInGrossByMonth(
 }
 
 /**
+ * Last year's in-gross items as one figure a month, from the rows themselves.
+ *
+ * The renderers are handed one year expanded across its months, which is the
+ * wrong shape for asking what a DIFFERENT year held. This takes the rows --
+ * where a recurring item is one record with its own start and end -- and
+ * expands the year asked for. The twelve paid months only: a thirteenth is
+ * not part of a monthly gross, and the block is about the monthly gross.
+ */
+export function otherInGrossForYear(
+  items: ReadonlyArray<Parameters<typeof itemAppliesToMonth>[0] & {
+    type: "allowance" | "deduction"; amount: number | string; in_gross?: boolean;
+  }>,
+  year: number,
+): number[] {
+  const byMonth: Record<number, Array<{ type: "allowance" | "deduction"; amount: number | string; in_gross?: boolean }>> = {};
+  for (let m = 1; m <= 12; m++) byMonth[m] = items.filter(it => itemAppliesToMonth(it, year, m));
+  return otherInGrossByMonth(byMonth);
+}
+
+/**
  * The same walk `grossPartsAsAt` does, for a figure that is not one of its
  * five: take it as it stands in the last month worked, then back through the
  * year while it is unchanged. Reaching the first month worked means it never
@@ -123,7 +158,7 @@ function otherAsAt(parts: (GrossBreakdown | null | undefined)[], other: number[]
  * year, which is what the renderers test to decide whether to draw the block
  * at all.
  */
-export function makeUpRows({ parts, other, year, startedIn }: MakeUpArgs): MakeUpRow[] {
+export function makeUpRows({ parts, other, year, startedIn, otherLastYear }: MakeUpArgs): MakeUpRow[] {
   const asAt = grossPartsAsAt(parts);
   if (asAt.length === 0) return [];
 
@@ -160,13 +195,28 @@ export function makeUpRows({ parts, other, year, startedIn }: MakeUpArgs): MakeU
   // year the two figures are the same, and printing the same number twice in
   // bold reads as a mistake rather than as "nothing changed".
   if (increment !== 0) {
-    rows.push({ kind: "subtotal", key: null, label: beforeLabel(asAt, year, startedIn, split !== 0), value: before, changedIn: null });
+    rows.push({
+      kind: "subtotal", key: null, value: before, changedIn: null,
+      label: beforeLabel(asAt, year, startedIn, !itemsMatchLastYear(split, otherLastYear)),
+    });
   }
   if (current) {
     rows.push({ kind: "part", key: "current", label: label("current"), value: current.value, changedIn: current.changedIn });
   }
   rows.push({ kind: "total", key: null, label: `Gross ${year}`, value: round2(before + increment), changedIn: null });
   return rows;
+}
+
+/**
+ * Were the in-gross items the same all through last year as they are now?
+ *
+ * An empty array is not an answer -- it is as likely to mean nobody built it
+ * as to mean there were no items -- so it is read as not knowing, where the
+ * safe reading is to decline to name last year wherever an item exists.
+ */
+function itemsMatchLastYear(split: number, otherLastYear?: number[]): boolean {
+  if (!otherLastYear || otherLastYear.length === 0) return split === 0;
+  return otherLastYear.every(v => round2(Number(v) || 0) === split);
 }
 
 /**
@@ -190,11 +240,10 @@ export function makeUpRows({ parts, other, year, startedIn }: MakeUpArgs): MakeU
  * year's figure is simply not evidence of last year's once an item is
  * involved.
  *
- * KNOWN GAP: this catches an item present THIS year. An item that ran only
- * last year and stopped is invisible here, because the renderers are handed
- * this year's expansion and nothing earlier, so that statement can still
- * name a figure its reader was not paid. Closing it means passing last
- * year's items down as well, through both renderers and all their callers.
+ * Which year's items those were is settled by itemsMatchLastYear, from the
+ * caller's `otherLastYear`. Without it the block cannot see an item that ran
+ * only last year and stopped, so it declines to name last year wherever an
+ * item is in the gross at all.
  */
 function beforeLabel(
   asAt: GrossPartAsAt[], year: number, startedIn: number | null, hasOther: boolean,

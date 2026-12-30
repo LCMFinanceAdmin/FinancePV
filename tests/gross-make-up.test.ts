@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { makeUpRows, otherInGrossByMonth, type MakeUpRow } from "@/lib/payroll/gross-make-up";
+import { makeUpRows, otherInGrossByMonth, otherInGrossForYear, type MakeUpRow } from "@/lib/payroll/gross-make-up";
 import type { GrossBreakdown } from "@/lib/payroll/calc";
+import { readFileSync } from "node:fs";
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -159,4 +160,86 @@ test("only the items marked as part of the gross are counted", () => {
   assert.equal(out[0], 200);
   assert.equal(out.length, 12);
   assert.equal(out[11], 0);
+});
+
+test("an item that ran only last year stops this year claiming to show it", () => {
+  // The gap the conservative rule could not reach. Nothing is in the gross
+  // this year, so there is nothing in this year to notice -- but last year
+  // carried an item, so last year's gross was larger than the figure shown.
+  const lastYear = Array(12).fill(800);
+  const rows = makeUpRows({
+    parts: year(g()), other: Array(12).fill(0), otherLastYear: lastYear,
+    year: 2027, startedIn: 2019,
+  });
+  assert.equal(find(rows, "Gross 2026"), undefined, "that figure was not last year's gross");
+  assert.ok(find(rows, "Gross before Increment 2027"));
+});
+
+test("a standing allowance that did not move gets last year named again", () => {
+  // The other side of it: being conservative wherever an item exists costs
+  // the reader the one label that is actually useful. Told what last year
+  // held, the block can tell the two cases apart.
+  const same = Array(12).fill(250);
+  const rows = makeUpRows({
+    parts: year(g({ allowances: 400 })), other: same, otherLastYear: same,
+    year: 2027, startedIn: 2019,
+  });
+  assert.ok(find(rows, "Gross 2026"), "the items were the same, so last year is safe to name");
+  assert.equal(find(rows, "Gross 2026")?.value, 3360);
+});
+
+test("not knowing is not the same as nothing", () => {
+  // An empty array is as likely to mean nobody built it as to mean there
+  // were no items, so it is read as not knowing, and the careful answer is
+  // the one that declines to name last year.
+  const withItem = { parts: year(g({ allowances: 400 })), other: Array(12).fill(250), year: 2027, startedIn: 2019 };
+  assert.equal(find(makeUpRows({ ...withItem, otherLastYear: [] }), "Gross 2026"), undefined);
+  assert.equal(find(makeUpRows({ ...withItem, otherLastYear: undefined }), "Gross 2026"), undefined);
+  // Said outright that last year held nothing, it is a real difference.
+  assert.equal(find(makeUpRows({ ...withItem, otherLastYear: Array(12).fill(0) }), "Gross 2026"), undefined);
+});
+
+test("an item that started mid-last-year is a difference too", () => {
+  // Last year was partly without it, so last year's gross was not this
+  // year's figure, even though both years end with the same item.
+  const rows = makeUpRows({
+    parts: year(g({ allowances: 400 })), other: Array(12).fill(250),
+    otherLastYear: [0, 0, 0, 0, 0, 0, 250, 250, 250, 250, 250, 250],
+    year: 2027, startedIn: 2019,
+  });
+  assert.equal(find(rows, "Gross 2026"), undefined);
+});
+
+test("otherInGrossForYear reads the year asked for, not the year recorded", () => {
+  // A recurring item is one row with its own start and end. Asking it about
+  // a year it does not cover has to give nothing back, or the make-up block
+  // would compare this year against a year that never held it.
+  const items = [
+    { year: 2026, month: 1, is_recurring: true, recur_until_year: 2026, recur_until_month: 13,
+      type: "allowance" as const, amount: 800, in_gross: true },
+    { year: 2026, month: 1, is_recurring: true, recur_until_year: null, recur_until_month: null,
+      type: "allowance" as const, amount: 300, in_gross: true },
+  ];
+  assert.deepEqual(otherInGrossForYear(items, 2026), Array(12).fill(1100), "both ran through 2026");
+  assert.deepEqual(otherInGrossForYear(items, 2027), Array(12).fill(300), "only the open-ended one reaches 2027");
+  assert.deepEqual(otherInGrossForYear(items, 2025), Array(12).fill(0), "neither had started");
+});
+
+test("every statement is told what last year held", () => {
+  // Three places build the props, and the block is careful rather than
+  // right when it is not told -- so one left out would quietly keep the old
+  // behaviour for a whole class of reader.
+  for (const f of [
+    "app/(app)/payroll/[id]/page.tsx",
+    "app/(app)/my-salary/page.tsx",
+    "components/payroll/yearly-sheets-modal.tsx",
+  ]) {
+    const src = readFileSync(f, "utf8");
+    assert.match(src, /otherLastYear[=:]/, `${f} should pass otherLastYear`);
+  }
+  // And both renderers must hand it to the block rather than accept and drop it.
+  for (const f of ["components/payroll/yearly-sheet-pdf.tsx", "components/payroll/yearly-sheet-view.tsx"]) {
+    const src = readFileSync(f, "utf8");
+    assert.match(src, /makeUpRows\(\{[^}]*otherLastYear/s, `${f} should pass it into makeUpRows`);
+  }
 });

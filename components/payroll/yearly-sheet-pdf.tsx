@@ -278,6 +278,11 @@ export interface YearlySheetPDFProps {
   thirteenth: CalcLine | null;
   pcbArr: number[];
   customItemsByMonth: Record<number, PayrollEmployeeCustomItem[]>;
+  /**
+   * Last year's in-gross items, a figure a month, where the caller knows.
+   * Only the make-up block's subtotal reads it -- see MakeUpArgs.otherLastYear.
+   */
+  otherLastYear?: number[];
   effMonth: number;
   /**
    * What each month's gross is made of, January first, twelve entries.
@@ -331,7 +336,7 @@ export interface YearlySheetPDFProps {
  * single pass -- eighty-four pages handed out at once beats eighty-four
  * windows -- and it has to be this page, not a second rendering of it.
  */
-export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, dateJoined = null, postings = [], adjustments = [], loans = [], scale = 1 }: YearlySheetPDFProps) {
+export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, customItemsByMonth, otherLastYear, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, dateJoined = null, postings = [], adjustments = [], loans = [], scale = 1 }: YearlySheetPDFProps) {
   const s = stylesFor(scale);
   // What goes on the paper. A cell marked `screenOnly` is for the internal
   // view and not for the sheet an employee is handed -- the Posting, whose
@@ -363,6 +368,7 @@ export function YearlySheetPage({ emp, year, monthLines, thirteenth, pcbArr, cus
   const makeUp = makeUpRows({
     parts: grossParts ?? [],
     other: otherInGrossByMonth(customItemsByMonth),
+    otherLastYear,
     year,
     startedIn: emp.date_commenced ? Number(emp.date_commenced.slice(0, 4)) : null,
   });

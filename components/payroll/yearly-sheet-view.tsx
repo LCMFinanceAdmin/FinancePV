@@ -47,6 +47,11 @@ export interface YearlySheetViewProps {
   thirteenth: CalcLine | null;
   pcbArr: number[];
   customItemsByMonth: Record<number, PayrollEmployeeCustomItem[]>;
+  /**
+   * Last year's in-gross items, a figure a month, where the caller knows.
+   * Only the make-up block's subtotal reads it -- see MakeUpArgs.otherLastYear.
+   */
+  otherLastYear?: number[];
   effMonth: number;
   /** What each month's gross is made of, for the footer of the sheet. */
   grossParts: (GrossBreakdown | null)[];
@@ -80,7 +85,7 @@ export interface YearlySheetViewProps {
 }
 
 export function YearlySheetView({
-  emp, year, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth,
+  emp, year, monthLines, thirteenth, pcbArr, customItemsByMonth, otherLastYear, effMonth,
   grossParts, qualificationLabel, qualificationAmount, ptptnClosing,
   adjustments, loans, dateJoined, postings, producedStamp, style, id,
 }: YearlySheetViewProps) {
@@ -194,6 +199,7 @@ export function YearlySheetView({
   const makeUp = makeUpRows({
     parts: grossParts,
     other: otherInGrossByMonth(customItemsByMonth),
+    otherLastYear,
     year,
     startedIn,
   });

@@ -13,6 +13,7 @@ import { num, fmtDate, ageFrom, MONTH_SHORT, monthShort, monthsLabel } from "@/l
 import { YearlySheetView } from "@/components/payroll/yearly-sheet-view";
 import { type PostingRow } from "@/lib/church/postings";
 import { itemAppliesToMonth } from "@/lib/payroll/custom-items";
+import { otherInGrossForYear } from "@/lib/payroll/gross-make-up";
 import { pcbForMonth } from "@/lib/payroll/pcb";
 import { suggestPcb, categoryFor, type PcbBand, type PcbReliefs } from "@/lib/payroll/pcb-suggest";
 import { toPcbBands, toPcbReliefs } from "@/lib/payroll/pcb-rows";
@@ -276,6 +277,8 @@ export default function PayrollEmployeePage() {
   // months they cover, which is the wrong shape for editing: one recurring row
   // stands behind twelve entries, and changing it should not mean picking one.
   const [customItems, setCustomItems] = useState<PayrollEmployeeCustomItem[]>([]);
+  /** Last year's in-gross items, a figure a month. Read only by the make-up block. */
+  const [otherLastYear, setOtherLastYear] = useState<number[] | undefined>(undefined);
   const [payItemModal, setPayItemModal] = useState<{ month: number; editing: PayrollEmployeeCustomItem | null } | null>(null);
   const [adjustments, setAdjustments] = useState<PayrollAdjustment[]>([]);
   const [adjModal, setAdjModal] = useState<{ month: number; editing: PayrollAdjustment | null } | null>(null);
@@ -359,6 +362,10 @@ export default function PayrollEmployeePage() {
     }
     setCustomItemsByMonth(byMonth);
     setCustomItems(allItems);
+    // Last year's, for the make-up block's subtotal: an item that ran through
+    // last year and stopped leaves nothing in this year to notice, and the
+    // subtotal must not then be named for last year. See MakeUpArgs.
+    setOtherLastYear(otherInGrossForYear(allItems as never, year - 1));
   }, [supabase, id, year]);
 
   /**
@@ -2913,7 +2920,7 @@ export default function PayrollEmployeePage() {
         <YearlySheetModal
           emp={emp} year={year}
           monthLines={monthLines} thirteenth={thirteenth}
-          pcbArr={pcbFinal} customItemsByMonth={customItemsByMonth}
+          pcbArr={pcbFinal} customItemsByMonth={customItemsByMonth} otherLastYear={otherLastYear}
           effMonth={effMonth} grossParts={monthLines.map((l, i) => grossPartsFor(i + 1, l))}
           qualificationLabel={qualificationLabel} qualificationAmount={qualificationAmount}
           ptptnClosing={ptptnBalance(13)}
@@ -2927,7 +2934,7 @@ export default function PayrollEmployeePage() {
 }
 
 // ─── Yearly Sheet Modal ──────────────────────────────────────────────────────
-function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customItemsByMonth, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, adjustments, loans, dateJoined, postings, onClose }: {
+function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customItemsByMonth, otherLastYear, effMonth, grossParts, qualificationLabel, qualificationAmount, ptptnClosing, adjustments, loans, dateJoined, postings, onClose }: {
   emp: PayrollEmployee;
   /**
    * When they joined LCM, and where they have served — both from the
@@ -2942,6 +2949,8 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
   thirteenth: CalcLine | null;
   pcbArr: number[];
   customItemsByMonth: Record<number, PayrollEmployeeCustomItem[]>;
+  /** Last year's in-gross items, a figure a month. Read only by the make-up block. */
+  otherLastYear: number[] | undefined;
   effMonth: number;
   /** What each month's gross is made of, for the footer of the printed sheet. */
   grossParts: (GrossBreakdown | null)[];
@@ -3210,6 +3219,7 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
       const { blob } = await renderOnOnePage(scale => (
         <YearlySheetPDF emp={emp} year={year} monthLines={monthLines}
           thirteenth={thirteenth} pcbArr={pcbArr} customItemsByMonth={customItemsByMonth}
+          otherLastYear={otherLastYear}
           effMonth={effMonth} grossParts={grossParts}
           qualificationLabel={qualificationLabel} qualificationAmount={qualificationAmount}
           ptptnClosing={ptptnClosing}
@@ -3316,7 +3326,7 @@ function YearlySheetModal({ emp, year, monthLines, thirteenth, pcbArr, customIte
               places for exactly that reason. */}
           <YearlySheetView id="ys-print-area"
             emp={emp} year={year} monthLines={monthLines} thirteenth={thirteenth}
-            pcbArr={pcbArr} customItemsByMonth={customItemsByMonth} effMonth={effMonth}
+            pcbArr={pcbArr} customItemsByMonth={customItemsByMonth} otherLastYear={otherLastYear} effMonth={effMonth}
             grossParts={grossParts} qualificationLabel={qualificationLabel}
             qualificationAmount={qualificationAmount} ptptnClosing={ptptnClosing}
             adjustments={adjustments} loans={loans} dateJoined={dateJoined}
