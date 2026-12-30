@@ -331,8 +331,8 @@ export const NAV_GROUPS: NavGroup[] = [
           || !!u.isMinistryVerifier || isAdmin(u),
       },
       {
-        href: "/church/resolutions", label: "EXCO Resolutions",
-        desc: "The minute book: every meeting, and what it resolved",
+        href: "/church/resolutions", label: "EXCO Minutes",
+        desc: "The minute book: every meeting, and its minutes",
         // Whoever can see a budget can see the authority cited on it. A
         // citation nobody is able to look up is decoration, which is what it
         // was while the field held typed text. The Secretary keeps the

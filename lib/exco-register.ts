@@ -123,3 +123,13 @@ export function nextResolutionRef(meetingRef: string, existing: readonly string[
  */
 export const carriedIn = (row: { recorded_by?: string | null }): boolean =>
   (row.recorded_by ?? "").trim().toLowerCase() === "backfill";
+
+/**
+ * Who keeps the register. It lived in the resolution picker, which went when
+ * budget decisions stopped citing resolutions and started carrying the minutes
+ * themselves; the list belongs with the rest of the register anyway.
+ */
+export const KEEPS_REGISTER = [
+  "SECRETARY", "BISHOP", "TREASURER", "GENERAL_MANAGER", "ADMINISTRATOR",
+  "FINANCE_ADMIN", "FINANCE_ADMIN_2", "FINANCE_ADMIN_3",
+];
