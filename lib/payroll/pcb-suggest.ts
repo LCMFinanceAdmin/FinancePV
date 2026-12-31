@@ -156,6 +156,25 @@ export function suggestPcb(
   // EPF relief is capped for the year, not for the month, so the cap is
   // applied to the total rather than month by month — relieving 11% of every
   // month and then capping would understate the chargeable income.
+  //
+  // THE CAP IS RM 4,000, AND THE SPECIFICATION SAYS 6,000 IN FOUR PLACES.
+  // Verified against LHDN's "Specification for MTD Calculations using
+  // Computerized Calculation for 2027" on 31 December 2026, because the
+  // discrepancy had been left as an open judgement. It is a stale heading.
+  // In the additional-remuneration examples the heading reads
+  //
+  //   *Total EPF = K + K1 + Kt + (K2 x n)   RM 6,000.00 (limit)
+  //
+  // and the three lines computing it directly beneath read "RM 4,000.00
+  // (limit)", with the total landing on exactly RM 4,000.00. K2 is derived as
+  // [RM4,000.00 (limited) − (K + K1 + Kt)] / n. The body of the spec agrees:
+  // "the total amount of K1 shall not exceed RM 4,000", and the deductions
+  // table gives EPF relief as 4,000.00.
+  //
+  // A trap worth naming, because it reads like confirmation of the 6,000: the
+  // worked examples subtract [RM12,000.00 + RM6,000.00]. That 6,000 is CHILD
+  // RELIEF — the line above it is RM2,000.00(3), three children — not the EPF
+  // cap. Do not "correct" this to 6,000 on the strength of the heading.
   const epfClaimed = Math.min(
     reliefs.epfCap,
     priorEpf + monthEpf + futureMonthEpf * monthsRemaining,
