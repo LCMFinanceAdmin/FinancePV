@@ -14,7 +14,7 @@
 // month in practice, so this is an estimate on the generous side, and the
 // panel says so rather than letting it pass as exact.
 
-import { calcLine, ageAt, fullGross, type RateConfig, type ContributionBand } from "@/lib/payroll/calc";
+import { calcLine, ageAt, perkesoAgeAt, fullGross, type RateConfig, type ContributionBand } from "@/lib/payroll/calc";
 import type { EmployeeLoan, PayrollEmployee, PayrollSalary } from "@/lib/types";
 
 export interface Affordability {
@@ -59,6 +59,7 @@ export function affordabilityOf(
   const line = calcLine({
     gross,
     age: ageAt(employee.dob, year, month),
+    perkesoAge: perkesoAgeAt(employee.dob, year, month),
     month,
     payrollCategory,
     isOrangAsli: employee.is_orang_asli,

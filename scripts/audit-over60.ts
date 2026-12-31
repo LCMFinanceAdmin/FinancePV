@@ -1,10 +1,13 @@
 // Where the payroll disagrees with the over-60 rule.
 //
-// From the month somebody turns 60 their own contributions stop: no employee
-// EPF, no employee SOCSO, and no EIS at all — neither side, because at 60 the
-// scheme ends rather than halving. The employer keeps paying EPF and SOCSO at
-// the over-60 rates. PCB is not touched by any of this and is never proposed
-// here.
+// TWO BOUNDARIES, A MONTH APART, since 31 December 2026. Employee EPF stops
+// from the month somebody turns 60. PERKESO lags by one: the employee's SOCSO
+// share and EIS — neither side, because at 60 the scheme ends rather than
+// halving — run through the birthday month and stop the month after. See
+// `perkesoAgeAt` in lib/payroll/calc.ts for why the two schemes differ.
+//
+// The employer keeps paying EPF and SOCSO at the over-60 rates. PCB is not
+// touched by any of this and is never proposed here.
 //
 // `lib/payroll/calc.ts` already does all of that, so nothing computed fresh is
 // wrong. What can still be wrong is an ADJUSTMENT: a correction keyed by hand
@@ -27,7 +30,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import ExcelJS from "exceljs";
 import {
-  calcLine, ageAt, grossForMonth, monthDays, DEFAULT_RATES, type RateConfig, type ContributionBand, type CalcAdjustment,
+  calcLine, ageAt, perkesoAgeAt, grossForMonth, monthDays, DEFAULT_RATES, type RateConfig, type ContributionBand, type CalcAdjustment,
 } from "../lib/payroll/calc.ts";
 import { inForceOrEarliest } from "../lib/payroll/salary-in-force.ts";
 import { thirteenthMonthFor } from "../lib/payroll/thirteenth-month.ts";
@@ -179,12 +182,16 @@ function audit(p: Payload): Finding[] {
           monthDays(emp.date_commenced, emp.resigned_date, year, month));
 
     // Age in the month being computed; December's for the 13th, which is the
-    // month it is paid against.
+    // month it is paid against. This is the EPF boundary. PERKESO's is a month
+    // later, so `age >= 60` is the wider of the two and skips nothing: in the
+    // birthday month itself the rule still says Category 1, and a sheet that
+    // agrees simply yields no proposal.
     const age = ageAt(emp.dob, year, is13th ? 12 : month);
     if (age < 60) continue;
 
     const base = {
-      gross, age, month: is13th ? undefined : month, bands, rates,
+      gross, age, perkesoAge: perkesoAgeAt(emp.dob, year, is13th ? 12 : month),
+      month: is13th ? undefined : month, bands, rates,
       payrollCategory: categoryByPerson[emp.person_id ?? ""] ?? null,
       isOrangAsli: emp.is_orang_asli,
       voluntaryEpf: n(emp.epf_voluntary_ee_amount),

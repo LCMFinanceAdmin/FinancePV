@@ -35,7 +35,7 @@ import { RunReviewPDF } from "../components/payroll/run-review-pdf.tsx";
 import { generateRunReviewWorkbook } from "../components/payroll/run-review-xlsx.ts";
 import { buildRunReview, type RunReviewInput } from "../lib/payroll/run-review.ts";
 import {
-  calcLine, ageAt, grossForMonth, monthDays, owedForRunMonth, thirteenthMonthItems,
+  calcLine, ageAt, perkesoAgeAt, grossForMonth, monthDays, owedForRunMonth, thirteenthMonthItems,
   type CalcLine, type RateConfig, type ContributionBand,
 } from "../lib/payroll/calc.ts";
 import { itemsForRun, toCalcItem } from "../lib/payroll/custom-items.ts";
@@ -218,6 +218,7 @@ const computed: { emp: PayrollEmployee; line: CalcLine }[] = d.employees
       s + ptptnDue(p, d.ptptn_taken, run.year, run.month, run.id).amount, 0);
     const line = calcLine({
       gross, age: ageAt(e.dob, run.year, ageMonth),
+      perkesoAge: perkesoAgeAt(e.dob, run.year, ageMonth),
       month: run.month, bands: d.bands,
       payrollCategory: categoryByPerson[e.person_id ?? ""] ?? null,
       isOrangAsli: e.is_orang_asli,

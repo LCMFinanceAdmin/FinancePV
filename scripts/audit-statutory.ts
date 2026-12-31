@@ -135,7 +135,13 @@ function expected(
   const epfEr = epfErFlat != null ? r2(epfErFlat) : epfOn(gross, epfErRate, threshold);
 
   // SOCSO, EIS and SKBBK, all off the one schedule.
-  const over60 = age >= 60;
+  //
+  // PERKESO's boundary is a month behind EPF's: Category 2 and the end of EIS
+  // land the month AFTER the birthday month, so what counts here is the age
+  // they were LAST month. Recomputed locally rather than imported, because
+  // this file is independent of lib/payroll/calc.ts on purpose -- see the top.
+  const perkesoAge = month <= 1 ? ageOn(emp.dob, year - 1, 12) : ageOn(emp.dob, year, month - 1);
+  const over60 = perkesoAge >= 60;
   const injuryOnly = over60 || !!e.is_foreigner;
   const inEis = !over60 && !e.is_foreigner && !e.eis_exempt;
   const b = bandOn(bands, gross);

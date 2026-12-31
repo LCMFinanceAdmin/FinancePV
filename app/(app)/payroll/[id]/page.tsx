@@ -5,7 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, Wallet, TrendingUp, TrendingDown, Minus, Clock, Table2, Download, Printer, Plus, X, Share2, ListPlus, Trash2, HandCoins, FolderOpen, User, Receipt, ExternalLink, Scale, Pencil, Repeat, ChevronDown, Church, GraduationCap, AlertTriangle } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { formatCurrency } from "@/lib/utils";
-import { calcLine, ageAt, incrementEffectiveMonth, monthDays, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
+import { calcLine, ageAt, perkesoAgeAt, incrementEffectiveMonth, monthDays, GROSS_PART_KEYS, figureOf, fullGross, type CalcLine, type GrossBreakdown, type RateConfig, type ContributionBand, type SalaryComponents } from "@/lib/payroll/calc";
 import { yearSheetEngine } from "@/lib/payroll/year-sheet-records";
 import { outstandingAfter } from "@/lib/payroll/loan";
 import { groupAdjustments } from "@/lib/payroll/adjustment-range";
@@ -979,6 +979,7 @@ export default function PayrollEmployeePage() {
     return calcLine({
       gross,
       age: ageAt(emp.dob, year, is13 ? 12 : m),
+      perkesoAge: perkesoAgeAt(emp.dob, year, is13 ? 12 : m),
       month: is13 ? undefined : m,
       payrollCategory, isOrangAsli: emp.is_orang_asli,
       voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
@@ -3797,6 +3798,7 @@ function RevisionModal({ employeeId, latest, emp, payrollCategory, rates, bands,
     const after = fullGross(components(vals));
     const priced = (gross: number) => calcLine({
       gross, age: ageAt(emp.dob, effYear, effMonth), month: effMonth,
+      perkesoAge: perkesoAgeAt(emp.dob, effYear, effMonth),
       payrollCategory, isOrangAsli: emp.is_orang_asli,
       voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
       skbbkOptedOut: emp.skbbk_opted_out, epfOver60Contributing: emp.epf_over60_contributing,

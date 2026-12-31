@@ -35,7 +35,7 @@
 // figure wins over this one.
 
 import {
-  ageAt, calcLine, grossForMonth, thirteenthMonthItems,
+  ageAt, perkesoAgeAt, calcLine, grossForMonth, thirteenthMonthItems,
   type ContributionBand, type RateConfig, type SalaryComponents,
 } from "@/lib/payroll/calc";
 import { inForceOrEarliest } from "@/lib/payroll/salary-in-force";
@@ -111,6 +111,7 @@ export function yearOfOrdinaryPay(
     if (gross <= 0) continue;
     const line = calcLine({
       gross, age: ageAt(emp.dob, year, m),
+      perkesoAge: perkesoAgeAt(emp.dob, year, m),
       payrollCategory, isOrangAsli: !!emp.is_orang_asli,
       voluntaryEpf: 0, manualPcb: 0, eplDeduction: 0, is13thMonth: false, month: m,
       skbbkOptedOut: !!emp.skbbk_opted_out, isForeigner: !!emp.is_foreigner,
@@ -154,6 +155,7 @@ export function bonusPcbForYear(args: BonusTaxArgs): number {
   // year's total before the cap.
   const bonusLine = calcLine({
     gross: bonusGross, age: ageAt(emp.dob, args.year, 12),
+    perkesoAge: perkesoAgeAt(emp.dob, args.year, 12),
     payrollCategory: args.payrollCategory, isOrangAsli: !!emp.is_orang_asli,
     voluntaryEpf: 0, manualPcb: 0, eplDeduction: 0, is13thMonth: true,
     skbbkOptedOut: !!emp.skbbk_opted_out, isForeigner: !!emp.is_foreigner,

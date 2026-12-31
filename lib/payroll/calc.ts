@@ -200,6 +200,16 @@ export interface CalcInput {
   gross: number;
   age: number;                 // age in the month being computed
   /**
+   * Age for PERKESO's age-60 boundary only -- `perkesoAgeAt`, which is the
+   * age they were LAST month. Omitted, it falls back to `age`, which is the
+   * older convention and one month early; every caller that has a date of
+   * birth passes it, and tests/age-boundary.test.ts checks that they do.
+   *
+   * EPF deliberately does NOT read this. The two schemes part company here:
+   * see the note on `perkesoAgeAt`.
+   */
+  perkesoAge?: number;
+  /**
    * The directory category — `people.category`, reached through
    * `payroll_employees.person_id`. Sets the EPF retirement age and nothing
    * else here.
@@ -1269,7 +1279,9 @@ export function calcLine(input: CalcInput): CalcLine {
   let eis: StatPortion = { ee: 0, er: 0, total: 0 };
   let skbbk = 0;
   if (!is13thMonth && !wholeMonthUnpaid) {
-    const over60 = input.age >= 60;
+    // Category 2 and the end of EIS land the month AFTER the birthday month.
+    // `perkesoAge` is the age they were last month; see `perkesoAgeAt`.
+    const over60 = (input.perkesoAge ?? input.age) >= 60;
     // PERKESO's schedule where it covers this wage; the percentage otherwise.
     // The band's figures already account for the midpoint and the schedule's
     // own rounding, so nothing here rounds them again.
@@ -1431,42 +1443,10 @@ export function calcLine(input: CalcInput): CalcLine {
  * MONTH. Born the 7th of October, they are 60 for the whole of October,
  * including the first six days of it. The day of the month is never read.
  *
- * That is not a rounding convenience. It decides the month in which EIS
- * stops, the month the employee's SOCSO share stops and PERKESO's Category 2
- * begins, the month EPF steps down at the retirement age, and the month EPF
- * closes at 75. Every one of those is a statutory boundary and this line is
- * where the payroll puts it.
- *
- * AND IT IS SETTLED, as of December 2026: in the month somebody turns 60 they
- * are already on Category 2. The contribution for the birthday month itself
- * is injury-only, with no employee share, and EIS has stopped by then. The
- * convention above is therefore correct and the two people who reach 60 in
- * late 2027 need nothing keyed for them.
- *
- * It had arrived as a side effect of computing age by month rather than as
- * anybody's decision, and PERKESO's published tables give the rates at 60
- * while saying nothing about the month the change lands in, so for a while
- * this comment recorded a question instead of an answer. The question was put
- * and this is the answer; what follows is what the answer costs.
- *
- * FINANCE KEYED THE OTHER READING ONCE, and those entries are now known to be
- * wrong. For one employee who reached 60 partway through a month in 2026,
- * three adjustments put the EIS, both sides, and the employee's SOCSO share
- * back for that month -- contributing through the birthday month and stopping
- * the month after. On the settled rule none of those three contributions was
- * due. It is the only disagreement the over-60 audit finds in the whole of
- * 2026. The 2026 book is closed, so they stay where they are and the
- * over-payment is a matter to raise with PERKESO, not to reverse here.
- *
- * That month was internally contradictory as keyed, which is the tell: the
- * employer sat at the injury-only rate while the employee's own share was
- * back on. Category 2 is injury only AND no employee share, so those two go
- * together on either reading of the boundary, and no reading produces what
- * was keyed.
- *
- * The rule lives here and in one place only. Were it ever to change, it
- * belongs on the rate schedule beside `epf_step_down_age` rather than in a
- * second copy of this helper. tests/age-boundary.test.ts pins it.
+ * EPF reads this: the month it steps down at the retirement age, and the
+ * month it closes at 75. PERKESO NO LONGER DOES -- see `perkesoAgeAt` below,
+ * which lags this by a month, and the note there for why the two schemes
+ * stopped sharing a boundary.
  */
 export function ageAt(dob: string | null, year: number, month: number): number {
   if (!dob) return 0;
@@ -1475,6 +1455,59 @@ export function ageAt(dob: string | null, year: number, month: number): number {
   // month is 1-based; birthday not yet reached this month → subtract one
   if (month < d.getMonth() + 1) age--;
   return age;
+}
+
+/**
+ * Age for PERKESO's age-60 boundary: the age they were LAST month.
+ *
+ * SOCSO'S CATEGORY 2, AND THE END OF EIS, LAND THE MONTH AFTER THE BIRTHDAY
+ * MONTH. Born the 7th of October, the October contribution is still Category
+ * 1 -- the employee's share running, EIS running on both sides -- and
+ * November is the first month on injury-only with no employee share.
+ *
+ * DECIDED 31 DECEMBER 2026, AND IT REVERSES WHAT THIS FILE SAID IN DECEMBER.
+ * The earlier note recorded the opposite as settled; it was wrong, and the
+ * reasoning that produced it is worth keeping because it is the better
+ * argument on the statute alone:
+ *
+ *   - Act 4 s.6(2) and First Schedule (12)(ii) drop an employee from the
+ *     invalidity scheme once they have "attained the age of sixty years",
+ *     which is what puts them in Category 2. Act 800 First Schedule 8 and
+ *     s.20(2) end EIS "when the employee attains the minimum retirement age".
+ *   - Neither Act says WHICH MONTH, and neither does anything PERKESO
+ *     publishes -- their contributions page, FAQ, rate-of-contribution page
+ *     and act-regulation page were all checked.
+ *   - Act 800 s.21(2) does distinguish "on the month following the month" from
+ *     "for the month in which" in adjacent paragraphs, so the drafters had
+ *     both phrases to hand and chose neither here. That reads as the moment of
+ *     attaining, inside the birthday month.
+ *
+ * What settles it instead is the practice this payroll has to agree with.
+ * Finance keyed the month-after reading by hand for the one employee who
+ * reached 60 partway through a month in 2026 -- three adjustments putting
+ * back the EIS, both sides, and the employee's SOCSO share for the birthday
+ * month -- and that is what was filed. A church payroll that computes a
+ * different boundary from the one its own filings use produces a reconciling
+ * item every time somebody turns 60, which is worse than either reading.
+ *
+ * SO THOSE THREE ADJUSTMENTS WERE RIGHT, not wrong as the old note claimed.
+ * One thing about that month still is not: the employer's SOCSO sat at the
+ * injury-only rate while the employee's share was back on, and Category 2 is
+ * injury-only AND no employee share, so no reading produces that pair. On
+ * this rule the employer's share for that month was understated. The 2026
+ * book is closed, so it stays as filed and is a matter to raise with PERKESO.
+ *
+ * EPF IS UNTOUCHED BY THIS. Act 452 is a different statute and LCM's own
+ * step-down ages (60, or 70 for ministry) are policy on top of it; nobody has
+ * asked for that boundary to move, so it still reads `ageAt`. If it ever
+ * should move, it moves here, not in a third copy of the arithmetic.
+ *
+ * tests/age-boundary.test.ts pins all of this.
+ */
+export function perkesoAgeAt(dob: string | null, year: number, month: number): number {
+  // January looks back to December of the year before; the 13th month looks
+  // at December, though SOCSO and EIS are skipped for it either way.
+  return month <= 1 ? ageAt(dob, year - 1, 12) : ageAt(dob, year, Math.min(month, 13) - 1);
 }
 
 /**

@@ -44,7 +44,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import ExcelJS from "exceljs";
 import {
-  calcLine, ageAt, grossForMonth, monthDays, DEFAULT_RATES,
+  calcLine, ageAt, perkesoAgeAt, grossForMonth, monthDays, DEFAULT_RATES,
   type RateConfig, type ContributionBand, type CalcAdjustment, type CalcInput,
 } from "../lib/payroll/calc.ts";
 import { inForceOrEarliest } from "../lib/payroll/salary-in-force.ts";
@@ -193,6 +193,7 @@ function audit(p: Payload, onlyYear: number | null): Finding[] {
 
     const base = {
       gross, age: ageAt(emp.dob, year, is13 ? 12 : month), month: is13 ? undefined : month,
+      perkesoAge: perkesoAgeAt(emp.dob, year, is13 ? 12 : month),
       payrollCategory: emp.payroll_category, isOrangAsli: emp.is_orang_asli,
       voluntaryEpf: n(emp.epf_voluntary_ee_amount),
       skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner ?? false, eisExempt: emp.eis_exempt ?? false, epfEmployerStatutoryOnly: emp.epf_employer_statutory_only ?? false,

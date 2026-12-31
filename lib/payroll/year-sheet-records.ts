@@ -17,7 +17,7 @@
 // production without a browser, which is how it is checked.
 
 import {
-  ageAt, calcLine, grossBreakdownForMonth, grossForMonth, incrementAwardYear,
+  ageAt, perkesoAgeAt, calcLine, grossBreakdownForMonth, grossForMonth, incrementAwardYear,
   incrementEffectiveMonth, monthDays, thirteenthMonthItems,
   type CalcAdjustment, type CalcLine, type ContributionBand, type GrossBreakdown,
   type RateConfig,
@@ -352,6 +352,7 @@ export function yearSheetEngine(src: YearSheetSource): YearSheetEngine {
           thirteenthDue.fraction,
         ),
         age: ageAt(emp.dob, year, 12),
+        perkesoAge: perkesoAgeAt(emp.dob, year, 12),
         payrollCategory, isOrangAsli: emp.is_orang_asli,
         voluntaryEpf: Number(emp.epf_voluntary_ee_amount) || 0,
         skbbkOptedOut: emp.skbbk_opted_out, isForeigner: emp.is_foreigner, eisExempt: emp.eis_exempt, epfEmployerStatutoryOnly: emp.epf_employer_statutory_only,
@@ -377,6 +378,7 @@ export function yearSheetEngine(src: YearSheetSource): YearSheetEngine {
       // rather than folded into the gross above. See calc.ts.
       unpaidLeave: { days: Number(unpaidByMonth[m]?.days) || 0, daysInMonth: days.daysInMonth },
       age: ageAt(emp.dob, year, m),
+      perkesoAge: perkesoAgeAt(emp.dob, year, m),
       month: m,
       bands,
       payrollCategory, isOrangAsli: emp.is_orang_asli,

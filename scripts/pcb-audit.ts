@@ -44,7 +44,7 @@ import { readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import ExcelJS from "exceljs";
 import {
-  ageAt, calcLine, grossForMonth, incrementEffectiveMonth,
+  ageAt, perkesoAgeAt, calcLine, grossForMonth, incrementEffectiveMonth,
   type ContributionBand, type RateConfig,
 } from "@/lib/payroll/calc";
 import { bandFor, categoryFor, roundPcb, type PcbBand } from "@/lib/payroll/pcb-suggest";
@@ -224,6 +224,7 @@ async function main() {
         { year: YEAR, effectiveFrom: salRow.effective_from });
       const line = calcLine({
         gross, age: ageAt(emp.dob, YEAR, m),
+        perkesoAge: perkesoAgeAt(emp.dob, YEAR, m),
         employmentType: (emp.employment_type || "PERMANENT") as EmploymentType,
         isOrangAsli: emp.is_orang_asli, voluntaryEpf: n(emp.epf_voluntary_ee_amount),
         manualPcb: 0, eplDeduction: 0, is13thMonth: false, month: m,

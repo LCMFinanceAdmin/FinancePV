@@ -9,7 +9,7 @@ import { PayslipPDF } from "@/components/payroll/payslip-pdf";
 import { BankExportModal, buildBankRows, generateWorkbook } from "@/components/payroll/bank-export-modal";
 import { generateStatutorySummary } from "@/components/payroll/statutory-summary";
 import { buildRunReview, type RunReviewInput } from "@/lib/payroll/run-review";
-import { calcLine, ageAt, grossForMonth, monthDays, owedForRunMonth, thirteenthMonthItems, type CalcLine, type RateConfig, type ContributionBand } from "@/lib/payroll/calc";
+import { calcLine, ageAt, perkesoAgeAt, grossForMonth, monthDays, owedForRunMonth, thirteenthMonthItems, type CalcLine, type RateConfig, type ContributionBand } from "@/lib/payroll/calc";
 import { itemsForRun, toCalcItem } from "@/lib/payroll/custom-items";
 import { thirteenthMonthFor, type ThirteenthEntitlement } from "@/lib/payroll/thirteenth-month";
 import { bonusPcbForYear } from "@/lib/payroll/bonus-tax";
@@ -416,6 +416,7 @@ export default function PayrollRunDetailPage() {
         s + ptptnDue(d, ptptnTaken, run.year, run.month, run.id).amount, 0);
       const line = calcLine({
         gross, age: ageAt(e.dob, run.year, ageMonth),
+        perkesoAge: perkesoAgeAt(e.dob, run.year, ageMonth),
         month: run.month, bands,
         payrollCategory: e.person_id ? categoryByPerson[e.person_id] ?? null : null,
         isOrangAsli: e.is_orang_asli,
